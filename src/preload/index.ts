@@ -82,7 +82,10 @@ const api: RendererApi = {
   },
 
   connection: {
-    test: () => invoke(InvokeChannels.CONNECTION_TEST) as Promise<Result<IpcResponse<typeof InvokeChannels.CONNECTION_TEST>>>,
+    test: () =>
+      invoke(InvokeChannels.CONNECTION_TEST) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.CONNECTION_TEST>>
+      >,
     getCredentialsStatus: () =>
       invoke(InvokeChannels.CREDENTIALS_GET) as Promise<
         Result<IpcResponse<typeof InvokeChannels.CREDENTIALS_GET>>
@@ -244,6 +247,25 @@ const api: RendererApi = {
     remove: (kind, itemId) =>
       invoke(InvokeChannels.FAVORITES_REMOVE, { kind, itemId }) as Promise<
         Result<IpcResponse<typeof InvokeChannels.FAVORITES_REMOVE>>
+      >
+  },
+
+  reco: {
+    forYou: (req) =>
+      invoke(InvokeChannels.RECO_FOR_YOU, req ?? {}) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_FOR_YOU>>
+      >,
+    similar: (req) =>
+      invoke(InvokeChannels.RECO_SIMILAR, req) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_SIMILAR>>
+      >,
+    dismiss: (kind, itemId) =>
+      invoke(InvokeChannels.RECO_DISMISS, { kind, itemId }) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_DISMISS>>
+      >,
+    resetDismissed: () =>
+      invoke(InvokeChannels.RECO_RESET_DISMISSED) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_RESET_DISMISSED>>
       >
   },
 

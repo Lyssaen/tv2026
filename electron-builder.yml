@@ -48,6 +48,11 @@ win:
         - 'index.html'
         - 'css/**/*'
         - 'js/**/*'
+    # LG webOS OTA bundle = tizen-app UI + this player (see src/main/remoteServer/tizenBundle.ts)
+    - from: webos-app
+      to: webos-app
+      filter:
+        - 'js/player-webos.js'
   # Multi-resolution app icon (build/icon.ico, 16→256). Used for the .exe, the
   # installed app, and shortcuts. build/ is the buildResources dir above, so this
   # is also picked up by convention, but we set it explicitly for clarity.
@@ -90,6 +95,11 @@ linux:
         - 'index.html'
         - 'css/**/*'
         - 'js/**/*'
+    # LG webOS OTA bundle = tizen-app UI + this player (see src/main/remoteServer/tizenBundle.ts)
+    - from: webos-app
+      to: webos-app
+      filter:
+        - 'js/player-webos.js'
   synopsis: Parcourir, télécharger et lire les films d'un fournisseur IPTV
   maintainer: charles331
   target:

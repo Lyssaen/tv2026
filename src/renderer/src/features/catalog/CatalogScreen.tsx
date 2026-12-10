@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react'
+import type { RecoItem } from '@shared/index'
 import { displayName } from '@shared/displayName'
 import type { FavoriteItem, VodCategory, VodStream, WatchProgress } from '@shared/index'
 import { api, unwrap } from '../../lib/ipc'
@@ -16,13 +17,15 @@ import {
   IconFilm,
   LoadingState,
   EmptyState,
-  ErrorState,
-  SelectMenu
+  ErrorState
 } from '../../components/ui'
 import { FocusZone, useFocusWhenReady } from '../../lib/remote/focus'
 import { CategorySidebar } from './CategorySidebar'
 import { PosterGrid } from './PosterGrid'
 import { useStreamFeed } from './useStreamFeed'
+import { ForYouGrid } from './ForYouGrid'
+import { BrowseTitle, Chip, FOR_YOU_CATEGORY_ID } from './BrowseHeader'
+import { recoToVod } from '../home/HomeScreen'
 
 type SortBy = 'name' | 'addedAt' | 'rating' | 'year'
 
@@ -73,7 +76,9 @@ export function CatalogScreen({
   // own (no catalogue query, no search / sort).
   const inProgressCount = useProgress().inProgress('movie').length
   const isContinue = categoryId === CONTINUE_CATEGORY_ID
-  const isPinned = isFavorites || isContinue
+  const isForYou = categoryId === FOR_YOU_CATEGORY_ID
+  const isPinned = isFavorites || isContinue || isForYou
+  const [forYouCount, setForYouCount] = useState<number | null>(null)
 
   const categoriesState = useAsync<VodCategory[]>(
     () => api().catalog.listCategories().then(unwrap),
@@ -92,6 +97,8 @@ export function CatalogScreen({
   useFocusWhenReady('catalog-grid', !isPinned && feed.items.length > 0, 'screen-catalog')
 
   const isSearching = query.trim().length > 0
+  const categories = categoriesState.data ?? []
+  const catalogueTotal = categories.reduce((n, c) => n + (c.streamCount ?? 0), 0)
   const selectedCategoryName =
     categoryId == null
       ? 'Tous les films'
@@ -112,6 +119,7 @@ export function CatalogScreen({
           setCategoryId(id)
           setRawQuery('')
         }}
+        leading={[{ id: FOR_YOU_CATEGORY_ID, label: 'Pour toi' }]}
         favoritesCount={favorites.count('movie')}
         pinned={
           inProgressCount > 0 || isContinue
@@ -121,63 +129,92 @@ export function CatalogScreen({
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Toolbar */}
+        {/* Title + search + sort chips */}
         <FocusZone
           focusKey="catalog-toolbar"
-          className="flex items-center gap-3 border-b border-white/10 px-5 py-3"
+          className="flex flex-col gap-4 border-b border-gray-800 px-8 pb-4 pt-6"
         >
-          <div className="relative max-w-md flex-1">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">
-              <IconSearch size={16} />
-            </span>
-            <TextInput
-              className="pl-9"
-              clearOnBack
-              placeholder="Rechercher un film…"
-              value={rawQuery}
-              onChange={(e) => setRawQuery(e.target.value)}
-              disabled={isPinned}
-            />
-          </div>
-          <SelectMenu
-            focusKey="catalog-sort"
-            value={sort}
-            options={SORT_OPTIONS}
-            onChange={setSort}
-            disabled={isPinned}
-            title="Trier"
+          <BrowseTitle
+            title="Films"
+            subtitle={
+              categories.length > 0
+                ? `${catalogueTotal.toLocaleString('fr-FR')} films · ${categories.length} catégories`
+                : undefined
+            }
+            aside={
+              <div className="relative w-full max-w-sm flex-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">
+                  <IconSearch size={16} />
+                </span>
+                <TextInput
+                  className="pl-9"
+                  clearOnBack
+                  placeholder="Rechercher un film…"
+                  value={rawQuery}
+                  onChange={(e) => setRawQuery(e.target.value)}
+                  disabled={isPinned}
+                />
+              </div>
+            }
           />
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Trier par">
+            <span className="mr-1 text-[13px] text-gray-400">Trier par</span>
+            {SORT_OPTIONS.map((o) => (
+              <Chip
+                key={o.value}
+                focusKey={o.value === SORT_OPTIONS[0]!.value ? 'catalog-sort' : undefined}
+                active={sort === o.value}
+                disabled={isPinned}
+                onClick={() => setSort(o.value)}
+              >
+                {o.label}
+              </Chip>
+            ))}
+          </div>
         </FocusZone>
 
         {/* Header line */}
-        <div className="flex items-center justify-between px-5 pt-3 text-sm text-gray-400">
+        <div className="flex items-center justify-between px-8 pt-4 text-[13px] text-gray-400">
           <span>
-            {isFavorites ? (
+            {isForYou ? (
               <>
-                <span className="text-gray-200">★ Favoris</span>
-                <span className="ml-2 text-gray-600">· {favorites.count('movie')} films</span>
+                <span className="font-medium text-gray-100">Pour toi</span>
+                {forYouCount != null && <span> · {forYouCount} suggestions</span>}
+                <span> · calculé sur ce PC, d’après ce que tu regardes</span>
+              </>
+            ) : isFavorites ? (
+              <>
+                <span className="font-medium text-gray-100">Favoris</span>
+                <span> · {favorites.count('movie')} films</span>
               </>
             ) : isContinue ? (
               <>
-                <span className="text-gray-200">▶ Reprendre</span>
-                <span className="ml-2 text-gray-600">· {inProgressCount} films</span>
+                <span className="font-medium text-gray-100">Reprendre</span>
+                <span> · {inProgressCount} films</span>
               </>
             ) : isSearching ? (
               <>
-                Résultats pour « <span className="text-gray-200">{query.trim()}</span> »
+                Résultats pour « <span className="text-gray-100">{query.trim()}</span> »
               </>
             ) : (
-              <span className="text-gray-200">{displayName(selectedCategoryName)}</span>
+              <span className="font-medium text-gray-100">{displayName(selectedCategoryName)}</span>
             )}
             {!isPinned && !feed.loading && !feed.error && (
-              <span className="ml-2 text-gray-600">· {feed.total} films</span>
+              <span> · {feed.total.toLocaleString('fr-FR')} résultats</span>
             )}
           </span>
         </div>
 
         {/* Grid / states */}
-        <div className="min-h-0 flex-1 px-4 pb-2 pt-2">
-          {isFavorites ? (
+        <div className="min-h-0 flex-1 px-6 pb-2 pt-2">
+          {isForYou ? (
+            <ForYouGrid
+              kind="movie"
+              focusKey="catalog-grid"
+              onCount={setForYouCount}
+              onOpen={(item: RecoItem) => onSelectMovie(recoToVod(item))}
+            />
+          ) : isFavorites ? (
             <FavoritesView kind="movie" onActivate={(f) => onSelectMovie(favToVodStream(f))} />
           ) : isContinue ? (
             <ContinueView kind="movie" onResume={onResume} />

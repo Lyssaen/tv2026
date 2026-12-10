@@ -331,6 +331,18 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE m3u_stream_urls ADD COLUMN user_agent TEXT;
       ALTER TABLE m3u_stream_urls ADD COLUMN referrer   TEXT;
     `
+  },
+  {
+    version: 13,
+    description: 'recommendations: titles the user marked « Pas intéressé »',
+    up: /* sql */ `
+      CREATE TABLE IF NOT EXISTS reco_dismissed (
+        kind         TEXT NOT NULL,      -- 'movie' | 'series'
+        item_id      INTEGER NOT NULL,   -- stream_id / series_id
+        dismissed_at INTEGER NOT NULL,   -- epoch ms
+        PRIMARY KEY (kind, item_id)
+      );
+    `
   }
 ]
 

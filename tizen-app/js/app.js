@@ -95,6 +95,27 @@
     } catch (_e2) {}
   }
 
+  /* --- Platform helpers (Samsung Tizen / LG webOS / desktop preview) --- */
+  function isBackKey(k) {
+    return k === 10009 || k === 461 || k === 27;
+  }
+
+  function exitApp() {
+    try {
+      if (typeof window.tizen !== 'undefined' && window.tizen && window.tizen.application) {
+        window.tizen.application.getCurrentApplication().exit();
+        return;
+      }
+    } catch (_e) {}
+    try {
+      if (typeof window.webOS !== 'undefined' && window.webOS && typeof window.webOS.platformBack === 'function') {
+        window.webOS.platformBack();
+        return;
+      }
+    } catch (_e2) {}
+    try { window.close(); } catch (_e3) {}
+  }
+
   /* --- Spatial D-Pad navigation --- */
   function getActiveScope() {
     if (window.TV2026Player.isActive()) return el('playerOsd');
@@ -348,7 +369,7 @@
     try {
       await window.TV2026Api.pairWithPin(host, port, pin);
       el('pairPin').value = '';
-      toast('TV Samsung connectée à TV2026 !');
+      toast('TV connectée à TV2026 !');
       try { localStorage.removeItem(DIRECT_OPTOUT_KEY); } catch (_e) {}
       showAppShell('library');
     } catch (err) {
@@ -1123,7 +1144,7 @@
       '</div></div><div class="ep-list">' +
       s.episodes.map(function (ep, i) {
         var tag = ep.resumeSecs ? ('(' + fmtTime(ep.resumeSecs) + ')') : ep.watched ? '✓ Vu' : '▶';
-        return '<div class="ep-row-wrap"><button type="button" class="ep-play-btn focusable" data-lib-ep="' + i + '"><span>' + esc(ep.title) + '</span><span style="color:#a5b4fc">' + esc(tag) + '</span></button></div>';
+        return '<div class="ep-row-wrap"><button type="button" class="ep-play-btn focusable" data-lib-ep="' + i + '"><span>' + esc(ep.title) + '</span><span class="ep-tag">' + esc(tag) + '</span></button></div>';
       }).join('') + '</div>';
     openDetail(h);
     el('dBack').onclick = closeDetail;
@@ -1235,7 +1256,7 @@
             var isDone = ep.local || Boolean(queued[ep.id]);
             var tag = ep.resumeSecs ? ('(' + fmtTime(ep.resumeSecs) + ')') : ep.watched ? '✓ Vu' : (ep.local ? 'Local' : '▶');
             return '<div class="ep-row-wrap">' +
-              '<button type="button" class="ep-play-btn focusable" data-ep-idx="' + i + '"><span><strong>' + code + '</strong> — ' + esc(ep.title) + '</span><span style="color:#a5b4fc">' + esc(tag) + '</span></button>' +
+              '<button type="button" class="ep-play-btn focusable" data-ep-idx="' + i + '"><span><strong>' + code + '</strong> — ' + esc(ep.title) + '</span><span class="ep-tag">' + esc(tag) + '</span></button>' +
               (window.TV2026Api.isDirectMode() ? '' : ('<button type="button" class="ep-dl-btn focusable' + (isDone ? ' done' : '') + '" data-ep-dl="' + esc(ep.id) + '"' + (isDone ? ' disabled' : '') + '>' + (ep.local ? '✓ Local' : queued[ep.id] ? '✓ En file' : '⬇ PC') + '</button>')) +
               '</div>';
           }).join('') + '</div>';
@@ -1308,6 +1329,17 @@
     };
   }
 
+  // LG Magic Remote / mouse pointer: hovering a focusable element moves the D-pad focus to it
+  document.addEventListener('mouseover', function (e) {
+    var t = e.target;
+    while (t && t !== document && !(t.classList && t.classList.contains('focusable'))) t = t.parentNode;
+    if (!t || t === document || t === document.activeElement || t.disabled) return;
+    var scope = getActiveScope();
+    if (!scope || !scope.contains(t)) return;
+    if (window.TV2026Player.isActive()) window.TV2026Player.showOsd();
+    try { t.focus(); } catch (_e) {}
+  });
+
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
     var activeTag = document.activeElement ? document.activeElement.tagName : '';
@@ -1315,7 +1347,7 @@
     if (window.TV2026Player.isActive()) {
       var osdWasVisible = window.TV2026Player.isOsdVisible();
       window.TV2026Player.showOsd();
-      if (k === 10009 || k === 27 || k === 413) { // Return / Escape / MediaStop
+      if (isBackKey(k) || k === 413) { // Return (Samsung 10009 / LG 461) / Escape / MediaStop
         e.preventDefault();
         window.TV2026Player.stop();
         return;
@@ -1337,8 +1369,8 @@
       }
     }
 
-    // Back / Return key
-    if (k === 10009 || k === 27) {
+    // Back / Return key (Samsung 10009, LG webOS 461, Escape in desktop preview)
+    if (isBackKey(k)) {
       e.preventDefault();
       if (S.catOpen) { closeCategoryPicker(true); return; }
       if (S.detailOpen) { closeDetail(); return; }
@@ -1346,11 +1378,7 @@
         showAppShell(S.section === 'settings' ? (window.TV2026Api.isDirectMode() ? 'movies' : 'library') : S.section);
         return;
       }
-      try {
-        if (typeof window.tizen !== 'undefined' && window.tizen.application) {
-          window.tizen.application.getCurrentApplication().exit();
-        }
-      } catch (_e) {}
+      exitApp();
       return;
     }
 

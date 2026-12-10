@@ -10,7 +10,8 @@ import {
   IconResume,
   IconRefresh,
   IconX,
-  IconGrip
+  IconGrip,
+  Poster
 } from '../../components/ui'
 import { formatBytes, formatEta, formatPercent, formatSpeed } from '../../lib/format'
 
@@ -67,10 +68,10 @@ export function DownloadRow({
   const pausedForPlayback = isPaused && busyReason === 'playback'
 
   return (
-    <div className="rounded-xl border border-white/10 bg-surface-raised p-4">
-      <div className="flex items-start gap-3">
+    <div className="rounded-2xl border border-gray-800 bg-surface-raised px-4 py-3.5">
+      <div className="flex items-center gap-4">
         {(isQueued || isPaused) && (
-          <div className="flex flex-col gap-0.5 pt-0.5 text-gray-600">
+          <div className="flex flex-col gap-0.5 text-gray-500">
             <FocusButton
               type="button"
               disabled={!canMoveUp}
@@ -94,17 +95,24 @@ export function DownloadRow({
           </div>
         )}
 
+        <span
+          className="block h-16 w-11 shrink-0 overflow-hidden rounded-lg bg-gray-800"
+          aria-hidden="true"
+        >
+          {item.image && <Poster src={item.image} alt="" className="h-full w-full" />}
+        </span>
+
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-3">
             <FocusButton
               type="button"
               onClick={() => onOpen(item)}
-              className="min-w-0 truncate text-left text-sm font-medium text-gray-100 hover:text-accent-hover hover:underline focus-visible:underline focus-visible:outline-none"
+              className="min-w-0 truncate text-left text-sm font-semibold text-gray-100 hover:text-accent-hover hover:underline focus-visible:underline focus-visible:outline-none"
               title={`${item.fileName}\nOuvrir la fiche ${item.kind === 'series' ? 'de la série' : 'du film'}`}
             >
               {displayName(item.name)}
             </FocusButton>
-            <Badge tone={meta.tone}>
+            <Badge tone={pausedForPlayback ? 'warning' : meta.tone}>
               {pausedForPlayback ? 'En pause pour lecture' : meta.label}
             </Badge>
           </div>
@@ -112,19 +120,23 @@ export function DownloadRow({
           <div className="mt-2">
             <ProgressBar
               value={progress}
+              className="bg-gray-800"
               tone={
-                item.status === 'completed'
-                  ? 'success'
-                  : item.status === 'failed'
-                    ? 'danger'
-                    : isActive
-                      ? 'accent'
-                      : 'neutral'
+                item.status === 'failed'
+                  ? 'danger'
+                  : item.status === 'completed' || isActive || pausedForPlayback
+                    ? 'success'
+                    : 'neutral'
               }
             />
           </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-gray-500">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-gray-400">
+            {pausedForPlayback && (
+              <span className="text-amber-300">
+                En pause · reprise automatique après la lecture
+              </span>
+            )}
             <span>
               {formatBytes(received)}
               {total != null ? ` / ${formatBytes(total)}` : ''}
@@ -135,9 +147,7 @@ export function DownloadRow({
             {item.status === 'failed' && item.error && (
               <span className="text-red-300">{item.error}</span>
             )}
-            {isRetrying && item.error && (
-              <span className="text-amber-300">{item.error}</span>
-            )}
+            {isRetrying && item.error && <span className="text-amber-300">{item.error}</span>}
           </div>
         </div>
 

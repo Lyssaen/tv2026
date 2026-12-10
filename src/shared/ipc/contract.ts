@@ -15,11 +15,7 @@
 import type { MpvRemoteKey } from '../mpvRemoteKey'
 import type { Result } from '../types/common'
 import type { LibraryListing, LibraryRefreshResult } from '../types/library'
-import type {
-  RemoteNavEvent,
-  RemoteSearchEvent,
-  RemoteServerStatus
-} from '../types/remoteServer'
+import type { RemoteNavEvent, RemoteSearchEvent, RemoteServerStatus } from '../types/remoteServer'
 import type {
   AppInfo,
   AppSettings,
@@ -62,7 +58,12 @@ import type {
   SearchLiveRequest,
   ShortEpgRequest
 } from '../types/live'
-import type { AddFavoriteRequest, FavoriteItem, FavoriteKind, FavoriteRef } from '../types/favorites'
+import type {
+  AddFavoriteRequest,
+  FavoriteItem,
+  FavoriteKind,
+  FavoriteRef
+} from '../types/favorites'
 import type { ProgressRef, SetWatchedRequest, WatchProgress } from '../types/progress'
 import type { ListLogsRequest, LogEntry, WriteLogRequest } from '../types/logs'
 import type {
@@ -96,6 +97,12 @@ import type {
   VolumeRequest
 } from '../types/player'
 import type { Page } from '../types/common'
+import type {
+  DismissRecoRequest,
+  ForYouRequest,
+  RecoItem,
+  SimilarRequest
+} from '../types/recommendations'
 import type { InvokeChannels, EventChannels } from './channels'
 
 /**
@@ -110,9 +117,15 @@ export interface IpcContract {
   [InvokeChannels.APP_INSTALL_UPDATE]: { request: void; response: { ok: true } }
   [InvokeChannels.APP_GET_UPDATE_STATE]: { request: void; response: UpdateStatusEvent | null }
   [InvokeChannels.APP_TV_MODE_GET]: { request: void; response: { tvMode: boolean } }
-  [InvokeChannels.APP_POWER]: { request: { action: 'quit' | 'sleep' | 'shutdown' }; response: { ok: true } }
+  [InvokeChannels.APP_POWER]: {
+    request: { action: 'quit' | 'sleep' | 'shutdown' }
+    response: { ok: true }
+  }
   [InvokeChannels.APP_LOGIN_ITEM_GET]: { request: void; response: { enabled: boolean } }
-  [InvokeChannels.APP_LOGIN_ITEM_SET]: { request: { enabled: boolean }; response: { enabled: boolean } }
+  [InvokeChannels.APP_LOGIN_ITEM_SET]: {
+    request: { enabled: boolean }
+    response: { enabled: boolean }
+  }
 
   // connection / settings
   [InvokeChannels.CONNECTION_TEST]: { request: void; response: ConnectionTestResult }
@@ -139,7 +152,10 @@ export interface IpcContract {
     request: { streamId: number; manual?: boolean }
     response: FileCheckResult
   }
-  [InvokeChannels.CATALOG_ANALYZE_FILE]: { request: { streamId: number }; response: FileCheckResult }
+  [InvokeChannels.CATALOG_ANALYZE_FILE]: {
+    request: { streamId: number }
+    response: FileCheckResult
+  }
   [InvokeChannels.CATALOG_SEARCH]: { request: SearchRequest; response: Page<VodStream> }
   [InvokeChannels.CATALOG_REFRESH]: {
     request: RefreshCatalogRequest
@@ -176,6 +192,12 @@ export interface IpcContract {
   [InvokeChannels.PROGRESS_LIST]: { request: void; response: WatchProgress[] }
   [InvokeChannels.PROGRESS_CLEAR]: { request: ProgressRef; response: { ok: true } }
   [InvokeChannels.PROGRESS_SET_WATCHED]: { request: SetWatchedRequest; response: { ok: true } }
+
+  // local recommendations
+  [InvokeChannels.RECO_FOR_YOU]: { request: ForYouRequest; response: RecoItem[] }
+  [InvokeChannels.RECO_SIMILAR]: { request: SimilarRequest; response: RecoItem[] }
+  [InvokeChannels.RECO_DISMISS]: { request: DismissRecoRequest; response: { ok: true } }
+  [InvokeChannels.RECO_RESET_DISMISSED]: { request: void; response: { cleared: number } }
 
   // reminders / scheduled recordings
   [InvokeChannels.REMINDERS_LIST]: { request: void; response: Reminder[] }

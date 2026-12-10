@@ -61,6 +61,7 @@ import {
   deriveTizenOtaKey,
   isAuthorizedBearer,
   isAuthorizedCookie,
+  isTvClient,
   isValidLaunchToken,
   isValidPairingPin,
   PairingTokenStore,
@@ -70,7 +71,7 @@ import {
   type RemoteMediaType
 } from './auth'
 import { HlsTranscodeManager, needsTizenAudioTranscode, probeLocalMedia } from './hlsSession'
-import { loadTizenOtaBundle, signTizenOtaBundle } from './tizenBundle'
+import { loadTvOtaBundle, signTizenOtaBundle } from './tizenBundle'
 import { APPLE_TOUCH_ICON_180_PNG, PWA_ICON_512_PNG } from './iconPng'
 import { proxyUpstreamMedia, safeUrlMediaFilename, serveLocalMediaFile } from './mediaStream'
 import { renderMobileAppHtml, renderUnpairedHtml } from './mobileAppHtml'
@@ -1351,8 +1352,8 @@ export class RemoteServer {
         start_url: cookieAuthed ? `/?pair=${encodeURIComponent(derivePwaLaunchToken(token))}` : '/',
         scope: '/',
         display: 'standalone',
-        background_color: '#0b0d12',
-        theme_color: '#0b0d12',
+        background_color: '#100d18',
+        theme_color: '#100d18',
         icons: [
           { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
@@ -1639,11 +1640,11 @@ export class RemoteServer {
       return
     }
 
-    // GET /api/tizen/bundle — HMAC-authenticated atomic OTA update bundle for the Samsung TV client
-    if (method === 'GET' && path === '/api/tizen/bundle') {
-      const bundle = loadTizenOtaBundle()
+    // GET /api/tizen/bundle | /api/webos/bundle — HMAC-authenticated atomic OTA update bundle for the TV client
+    if (method === 'GET' && (path === '/api/tizen/bundle' || path === '/api/webos/bundle')) {
+      const bundle = loadTvOtaBundle(path === '/api/webos/bundle' ? 'webos' : 'tizen')
       if (!bundle) {
-        sendJson(res, 404, { error: 'Client TV Samsung indisponible sur ce serveur.' })
+        sendJson(res, 404, { error: 'Client TV indisponible sur ce serveur.' })
         return
       }
       const mac = signTizenOtaBundle(bundle, deriveTizenOtaKey(pairingToken))
@@ -2125,7 +2126,7 @@ export class RemoteServer {
           throw { status: 409, message: TV_BUSY_MSG } satisfies HttpError
         }
       }
-      const isTizen = body.client === 'tizen'
+      const isTizen = isTvClient(body.client)
       const mediaToken = signMediaToken(pairingToken, {
         type,
         id,
@@ -2258,7 +2259,7 @@ export class RemoteServer {
       }
 
       try {
-        const client = body.client === 'tizen' ? 'tizen' : 'safari'
+        const client = isTvClient(body.client) ? 'tizen' : 'safari'
         const session = await this.hlsManager.start({
           source,
           local,

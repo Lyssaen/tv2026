@@ -135,7 +135,7 @@ export function PhoneRemoteCard({
     : null
 
   return (
-    <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+    <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-medium text-gray-100">Télécommande sur téléphone</h2>
         {status?.running ? (
@@ -206,7 +206,9 @@ export function PhoneRemoteCard({
       {status?.running && status.activities.length > 0 && (
         <div className="mt-3 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
           <p className="font-medium text-emerald-200">
-            {status.activities.length > 1 ? 'Lectures distantes en cours' : 'Lecture distante en cours'}
+            {status.activities.length > 1
+              ? 'Lectures distantes en cours'
+              : 'Lecture distante en cours'}
           </p>
           <ul className="mt-1 space-y-1">
             {status.activities.map((act) => (
@@ -288,15 +290,16 @@ export function PhoneRemoteCard({
                 Windows, autorisez TV2026 sur le <strong>réseau privé</strong> si le pare-feu le
                 demande.
               </p>
-              <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-[11.5px] leading-relaxed text-indigo-100/90">
-                <p className="font-medium text-indigo-200">
+              <div className="rounded-lg border border-accent/25 bg-accent/10 px-3 py-2 text-[11.5px] leading-relaxed text-gray-200">
+                <p className="font-medium text-accent-hover">
                   Créer une app permanente sur l’écran d’accueil iPhone :
                 </p>
-                <p className="mt-1 text-indigo-100/80">
+                <p className="mt-1 text-gray-300">
                   1. Réservez l’IP <code className="text-white">{status.baseUrl}</code> en{' '}
                   <strong>IP fixe (DHCP statique)</strong> sur votre box pour qu’elle ne change pas.
                   <br />
-                  2. Scannez le QR dans Safari, puis touchez <strong>Partager → Sur l’écran d’accueil</strong>.
+                  2. Scannez le QR dans Safari, puis touchez{' '}
+                  <strong>Partager → Sur l’écran d’accueil</strong>.
                   <br />
                   3. L’app reste connectée 1 an (renouvelée automatiquement) ; en cas de rotation du
                   QR, saisissez simplement le code PIN ci-contre.
@@ -331,7 +334,7 @@ export function PhoneRemoteCard({
                 <div className="text-[10px] uppercase tracking-wider text-gray-400">
                   Code PIN (iPhone PWA &amp; TV Samsung)
                 </div>
-                <div className="font-mono text-lg font-bold tracking-[0.22em] text-indigo-200">
+                <div className="font-mono text-lg font-bold tracking-[0.22em] text-accent-hover">
                   {status.pairingPin.slice(0, 3)} {status.pairingPin.slice(3)}
                 </div>
               </div>

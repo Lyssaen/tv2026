@@ -107,7 +107,7 @@ export function ExtraLibraryDirsCard({
   }, [])
 
   return (
-    <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+    <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-medium text-gray-100">
           Dossiers supplémentaires de la bibliothèque (lecture seule)
@@ -170,7 +170,10 @@ export function ExtraLibraryDirsCard({
         </Button>
       </div>
 
-      <form className="mt-3 flex flex-wrap items-center gap-2" onSubmit={(e) => void handleAddNetwork(e)}>
+      <form
+        className="mt-3 flex flex-wrap items-center gap-2"
+        onSubmit={(e) => void handleAddNetwork(e)}
+      >
         <div className="min-w-[16rem] flex-1">
           <TextInput
             type="text"
@@ -180,12 +183,7 @@ export function ExtraLibraryDirsCard({
             disabled={saving}
           />
         </div>
-        <Button
-          type="submit"
-          variant="secondary"
-          loading={saving}
-          disabled={!networkPath.trim()}
-        >
+        <Button type="submit" variant="secondary" loading={saving} disabled={!networkPath.trim()}>
           Ajouter le partage
         </Button>
       </form>
