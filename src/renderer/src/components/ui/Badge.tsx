@@ -9,7 +9,7 @@ const TONES: Record<Tone, string> = {
   success: 'bg-emerald-500/15 text-emerald-300',
   warning: 'bg-amber-500/15 text-amber-300',
   danger: 'bg-red-500/15 text-red-300',
-  info: 'bg-sky-500/15 text-sky-300'
+  info: 'bg-white/[0.08] text-gray-200'
 }
 
 export function Badge({

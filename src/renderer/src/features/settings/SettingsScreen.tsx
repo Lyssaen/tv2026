@@ -31,6 +31,7 @@ import { PhoneRemoteCard } from './PhoneRemoteCard'
 import { ExtraLibraryDirsCard } from './ExtraLibraryDirsCard'
 import { MultiConnectionsCard } from './MultiConnectionsCard'
 import { useConnections } from '../../lib/connections'
+import { RecoSettingsCard } from './RecoSettingsCard'
 import { formatDateFromEpochSecs, formatPercent, formatSpeed } from '../../lib/format'
 
 /**
@@ -699,7 +700,7 @@ export function SettingsScreen({
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-6 p-6 fade-in">
       <header>
-        <h1 className="text-2xl font-semibold tracking-tight text-white">Réglages</h1>
+        <h1 className="text-4xl font-extrabold leading-none text-white">Réglages</h1>
         <p className="mt-1 text-sm text-gray-400">{SETTINGS_TABS[tab].hint}</p>
       </header>
 
@@ -726,7 +727,7 @@ export function SettingsScreen({
       {/* Connexion */}
       {tab === 'connexion' && (
       <>
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-medium text-gray-100">Source IPTV</h2>
@@ -746,7 +747,7 @@ export function SettingsScreen({
                 className={
                   'rounded-md px-3 py-1.5 text-xs font-medium transition-colors ' +
                   (activeSource === kind
-                    ? 'bg-accent text-white'
+                    ? 'bg-accent text-accent-fg'
                     : 'text-gray-300 hover:bg-white/[0.08]')
                 }
                 aria-pressed={activeSource === kind}
@@ -997,7 +998,7 @@ export function SettingsScreen({
 
       {/* Dossier de téléchargement */}
       {tab === 'telechargements' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Dossier de téléchargement</h2>
         <p className="mt-1 text-xs text-gray-500">
           Emplacement où les films seront enregistrés (nommage :{' '}
@@ -1026,7 +1027,7 @@ export function SettingsScreen({
 
       {/* Vitesse de téléchargement (moteur par blocs) */}
       {tab === 'telechargements' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Vitesse de téléchargement</h2>
         <p className="mt-1 text-xs text-gray-500">
           Les fournisseurs envoient une grosse rafale au début puis ralentissent fortement (le débit
@@ -1145,7 +1146,7 @@ export function SettingsScreen({
 
       {/* Rafraîchir le catalogue */}
       {tab === 'catalogues' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Catalogue</h2>
         <p className="mt-1 text-xs text-gray-500">
           Récupère les catégories et l’ensemble des films depuis votre fournisseur vers le cache
@@ -1177,7 +1178,7 @@ export function SettingsScreen({
 
       {/* Rafraîchir les séries */}
       {tab === 'catalogues' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Qualité des films</h2>
         <p className="mt-1 text-xs text-gray-500">
           Le fournisseur n’indique ni la taille ni la résolution des films. À l’ouverture d’une fiche,
@@ -1205,7 +1206,7 @@ export function SettingsScreen({
       )}
 
       {tab === 'catalogues' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Séries</h2>
         <p className="mt-1 text-xs text-gray-500">
           Récupère les catégories et la liste des séries depuis le fournisseur vers le cache local.
@@ -1233,7 +1234,7 @@ export function SettingsScreen({
 
       {/* Rafraîchir le direct */}
       {tab === 'catalogues' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Direct (TV)</h2>
         <p className="mt-1 text-xs text-gray-500">
           Récupère les catégories et la liste des chaînes en direct. Le programme (EPG) est chargé
@@ -1261,7 +1262,7 @@ export function SettingsScreen({
 
       {/* Rappels & enregistrements programmés */}
       {tab === 'telechargements' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Rappels & enregistrements</h2>
         <p className="mt-1 text-xs text-gray-500">
           Réglages par défaut pour les rappels de programmes (Direct → Guide). Les rappels et
@@ -1310,9 +1311,12 @@ export function SettingsScreen({
       </section>
       )}
 
+      {/* Recommandations */}
+      {tab === 'catalogues' && <RecoSettingsCard />}
+
       {/* Notes TMDB */}
       {tab === 'catalogues' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">Notes des films (TMDB)</h2>
         <p className="mt-1 text-xs text-gray-500">
           Par défaut, la note affichée vient du fournisseur (souvent figée ou approximative).
@@ -1378,7 +1382,7 @@ export function SettingsScreen({
       {tab === 'telecommande' && (
         <>
           <PhoneRemoteCard settings={settings} onSettingsUpdated={setSettings} />
-          <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+          <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
             <h2 className="text-base font-medium text-gray-100">Télécommande physique / PC</h2>
             <p className="mt-1 text-sm text-gray-400">
               Vérifiez ce que chaque touche de votre télécommande envoie et si l’application la
@@ -1394,7 +1398,7 @@ export function SettingsScreen({
 
       {/* Application : affichage & démarrage, puis mises à jour & nouveautés */}
       {tab === 'application' && (
-        <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+        <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
           <h2 className="text-base font-medium text-gray-100">Affichage &amp; Démarrage</h2>
           <label className="mt-4 flex cursor-pointer items-start gap-3">
             <FocusCheckbox
@@ -1446,7 +1450,7 @@ export function SettingsScreen({
       )}
 
       {tab === 'application' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <div className="flex items-center gap-3">
           <h2 className="text-base font-medium text-gray-100">Mises à jour &amp; Nouveautés</h2>
           {appVersion && <Badge tone="neutral">Version {appVersion}</Badge>}
@@ -1567,7 +1571,7 @@ export function SettingsScreen({
 
       {/* Mentions légales & Confidentialité */}
       {tab === 'application' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <h2 className="text-base font-medium text-gray-100">
           Mentions légales &amp; Confidentialité
         </h2>
@@ -1587,7 +1591,7 @@ export function SettingsScreen({
 
       {/* Journal de l'application */}
       {tab === 'journal' && (
-      <section className="rounded-xl border border-white/10 bg-surface-raised p-5">
+      <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base font-medium text-gray-100">Journal de l’application</h2>
           <div className="ml-auto flex items-center gap-2">

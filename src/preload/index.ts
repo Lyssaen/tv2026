@@ -82,7 +82,10 @@ const api: RendererApi = {
   },
 
   connection: {
-    test: () => invoke(InvokeChannels.CONNECTION_TEST) as Promise<Result<IpcResponse<typeof InvokeChannels.CONNECTION_TEST>>>,
+    test: () =>
+      invoke(InvokeChannels.CONNECTION_TEST) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.CONNECTION_TEST>>
+      >,
     list: () =>
       invoke(InvokeChannels.CONNECTIONS_LIST) as Promise<
         Result<IpcResponse<typeof InvokeChannels.CONNECTIONS_LIST>>
@@ -161,9 +164,10 @@ const api: RendererApi = {
 
   catalog: {
     listCategories: (sourceScope) =>
-      invoke(InvokeChannels.CATALOG_LIST_CATEGORIES, sourceScope ? { sourceScope } : undefined) as Promise<
-        Result<IpcResponse<typeof InvokeChannels.CATALOG_LIST_CATEGORIES>>
-      >,
+      invoke(
+        InvokeChannels.CATALOG_LIST_CATEGORIES,
+        sourceScope ? { sourceScope } : undefined
+      ) as Promise<Result<IpcResponse<typeof InvokeChannels.CATALOG_LIST_CATEGORIES>>>,
     listStreams: (req) =>
       invoke(InvokeChannels.CATALOG_LIST_STREAMS, req) as Promise<
         Result<IpcResponse<typeof InvokeChannels.CATALOG_LIST_STREAMS>>
@@ -194,9 +198,10 @@ const api: RendererApi = {
 
   series: {
     listCategories: (sourceScope) =>
-      invoke(InvokeChannels.SERIES_LIST_CATEGORIES, sourceScope ? { sourceScope } : undefined) as Promise<
-        Result<IpcResponse<typeof InvokeChannels.SERIES_LIST_CATEGORIES>>
-      >,
+      invoke(
+        InvokeChannels.SERIES_LIST_CATEGORIES,
+        sourceScope ? { sourceScope } : undefined
+      ) as Promise<Result<IpcResponse<typeof InvokeChannels.SERIES_LIST_CATEGORIES>>>,
     list: (req) =>
       invoke(InvokeChannels.SERIES_LIST, req) as Promise<
         Result<IpcResponse<typeof InvokeChannels.SERIES_LIST>>
@@ -221,9 +226,10 @@ const api: RendererApi = {
 
   live: {
     listCategories: (sourceScope) =>
-      invoke(InvokeChannels.LIVE_LIST_CATEGORIES, sourceScope ? { sourceScope } : undefined) as Promise<
-        Result<IpcResponse<typeof InvokeChannels.LIVE_LIST_CATEGORIES>>
-      >,
+      invoke(
+        InvokeChannels.LIVE_LIST_CATEGORIES,
+        sourceScope ? { sourceScope } : undefined
+      ) as Promise<Result<IpcResponse<typeof InvokeChannels.LIVE_LIST_CATEGORIES>>>,
     list: (req) =>
       invoke(InvokeChannels.LIVE_LIST, req) as Promise<
         Result<IpcResponse<typeof InvokeChannels.LIVE_LIST>>
@@ -266,6 +272,25 @@ const api: RendererApi = {
     remove: (kind, itemId, sourceId) =>
       invoke(InvokeChannels.FAVORITES_REMOVE, { kind, itemId, sourceId }) as Promise<
         Result<IpcResponse<typeof InvokeChannels.FAVORITES_REMOVE>>
+      >
+  },
+
+  reco: {
+    forYou: (req) =>
+      invoke(InvokeChannels.RECO_FOR_YOU, req ?? {}) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_FOR_YOU>>
+      >,
+    similar: (req) =>
+      invoke(InvokeChannels.RECO_SIMILAR, req) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_SIMILAR>>
+      >,
+    dismiss: (kind, itemId, sourceId) =>
+      invoke(InvokeChannels.RECO_DISMISS, { kind, itemId, sourceId }) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_DISMISS>>
+      >,
+    resetDismissed: () =>
+      invoke(InvokeChannels.RECO_RESET_DISMISSED) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.RECO_RESET_DISMISSED>>
       >
   },
 

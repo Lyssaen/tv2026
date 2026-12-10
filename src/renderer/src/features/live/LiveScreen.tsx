@@ -12,7 +12,6 @@ import { api, unwrap } from '../../lib/ipc'
 import { useAsync, useDebounced } from '../../lib/hooks'
 import { useFavorites, FAVORITES_CATEGORY_ID } from '../../lib/favorites'
 import { useConnections } from '../../lib/connections'
-import { SourceScopeBar } from '../../components/SourceScopeBar'
 import { FavoritesView } from '../favorites/FavoritesView'
 import { useProgress, RECENT_CATEGORY_ID } from '../../lib/progress'
 import {
@@ -32,6 +31,15 @@ import { LiveChannelRow } from './LiveChannelRow'
 import { ChannelGuide } from './ChannelGuide'
 import { useLiveFeed } from './useLiveFeed'
 import { GuideSearchResults } from './GuideSearchResults'
+import { TonightPanel } from './TonightPanel'
+import { BrowseTitle } from '../catalog/BrowseHeader'
+
+function todayLine(): string {
+  const d = new Date()
+  const day = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+  const clock = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+  return `${day.charAt(0).toUpperCase()}${day.slice(1)} · il est ${clock}`
+}
 
 const GUIDE_SEARCH_KEY = 'tv2026.live.searchGuides'
 function readGuideSearchPref(): boolean {
@@ -180,7 +188,7 @@ export function LiveScreen({
         favoritesCount={favorites.count('live')}
         pinned={
           recentChannels.length > 0 || isRecent
-            ? [{ id: RECENT_CATEGORY_ID, label: '🕘 Récentes', count: recentChannels.length }]
+            ? [{ id: RECENT_CATEGORY_ID, label: 'Récentes', count: recentChannels.length }]
             : []
         }
       />
@@ -188,150 +196,156 @@ export function LiveScreen({
       <div className="flex min-w-0 flex-1 flex-col">
         <FocusZone
           focusKey="live-toolbar"
-          className="flex flex-wrap items-center gap-3 border-b border-white/10 px-5 py-3"
+          className="flex flex-col gap-4 border-b border-gray-800 px-8 pb-4 pt-6"
         >
-          <div className="relative max-w-md flex-1">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">
-              <IconSearch size={16} />
-            </span>
-            <TextInput
-              className="pl-9"
-              clearOnBack
-              placeholder={
-                searchGuides ? 'Rechercher une chaîne ou un programme…' : 'Rechercher une chaîne…'
-              }
-              value={rawQuery}
-              onChange={(e) => setRawQuery(e.target.value)}
-              disabled={isPinned}
-            />
+          <BrowseTitle title="Direct & guide TV" subtitle={todayLine()} />
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="relative max-w-md flex-1">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">
+                <IconSearch size={16} />
+              </span>
+              <TextInput
+                className="pl-9"
+                clearOnBack
+                placeholder={
+                  searchGuides ? 'Rechercher une chaîne ou un programme…' : 'Rechercher une chaîne…'
+                }
+                value={rawQuery}
+                onChange={(e) => setRawQuery(e.target.value)}
+                disabled={isPinned}
+              />
+            </div>
+            <label
+              className="flex cursor-pointer select-none items-center gap-2 text-sm text-gray-300"
+              title="Cherche aussi dans les titres et descriptions des programmes, du programme en cours au dernier jour du guide (≈ 5 jours). Seules les chaînes qui ont un guide sont couvertes."
+            >
+              <FocusCheckbox
+                className="h-4 w-4 accent-accent"
+                checked={searchGuides}
+                onChange={(e) => toggleSearchGuides(e.target.checked)}
+                disabled={isPinned}
+              />
+              Chercher aussi dans les guides
+            </label>
           </div>
-          <SourceScopeBar />
-          <label
-            className="flex cursor-pointer select-none items-center gap-2 text-sm text-gray-300"
-            title="Cherche aussi dans les titres et descriptions des programmes, du programme en cours au dernier jour du guide (≈ 5 jours). Seules les chaînes qui ont un guide sont couvertes."
-          >
-            <FocusCheckbox
-              className="h-4 w-4 accent-accent"
-              checked={searchGuides}
-              onChange={(e) => toggleSearchGuides(e.target.checked)}
-              disabled={isPinned}
-            />
-            Chercher aussi dans les guides
-          </label>
         </FocusZone>
 
-        <div className="flex items-center justify-between px-5 pt-3 text-sm text-gray-400">
+        <div className="flex items-center justify-between px-8 pt-4 text-[13px] text-gray-400">
           <span>
             {isFavorites ? (
               <>
-                <span className="text-gray-200">★ Favoris</span>
-                <span className="ml-2 text-gray-600">· {favorites.count('live')} chaînes</span>
+                <span className="font-medium text-gray-100">Favoris</span>
+                <span> · {favorites.count('live')} chaînes</span>
               </>
             ) : isRecent ? (
               <>
-                <span className="text-gray-200">🕘 Récentes</span>
-                <span className="ml-2 text-gray-600">· {recentChannels.length} chaînes</span>
+                <span className="font-medium text-gray-100">Récentes</span>
+                <span> · {recentChannels.length} chaînes</span>
               </>
             ) : isSearching ? (
               <>
                 Résultats pour « <span className="text-gray-200">{query.trim()}</span> »
               </>
             ) : (
-              <span className="text-gray-200">{displayName(selectedCategoryName)}</span>
+              <span className="font-medium text-gray-100">{displayName(selectedCategoryName)}</span>
             )}
-            {!isPinned && !feed.loading && !feed.error && (
-              <span className="ml-2 text-gray-600">· {feed.total} chaînes</span>
-            )}
+            {!isPinned && !feed.loading && !feed.error && <span> · {feed.total} chaînes</span>}
           </span>
         </div>
 
         {/* "live-grid": the screen's main content (ScreenSlot prefers `<route>-grid`). */}
-        <FocusZone focusKey="live-grid" className="min-h-0 flex-1 overflow-y-auto px-4 pb-2 pt-2">
-          {showGuideResults && (
-            <GuideSearchResults
-              query={query.trim()}
-              sourceScope={scope}
-              onPlayChannel={onPlayChannel}
-            />
-          )}
-          {showGuideResults && (
-            <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-400">
-              Chaînes
-            </h3>
-          )}
-          {isFavorites ? (
-            <FavoritesView
-              kind="live"
-              onActivate={(f) => onPlayChannel(favToLive(f))}
-              onOpenGuide={(f) => setGuideChannel(favToLive(f))}
-            />
-          ) : isRecent ? (
-            recentChannels.length === 0 ? (
-              <EmptyState
-                icon={<IconBroadcast size={36} />}
-                title="Aucune chaîne récente"
-                description="Les chaînes que vous regardez apparaissent ici, la plus récente en premier."
+        <div className="flex min-h-0 flex-1 gap-6">
+          <FocusZone
+            focusKey="live-grid"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pb-2 pt-3"
+          >
+            {showGuideResults && (
+              <GuideSearchResults
+                query={query.trim()}
+                sourceScope={scope}
+                onPlayChannel={onPlayChannel}
               />
+            )}
+            {showGuideResults && (
+              <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-400">
+                Chaînes
+              </h3>
+            )}
+            {isFavorites ? (
+              <FavoritesView
+                kind="live"
+                onActivate={(f) => onPlayChannel(favToLive(f))}
+                onOpenGuide={(f) => setGuideChannel(favToLive(f))}
+              />
+            ) : isRecent ? (
+              recentChannels.length === 0 ? (
+                <EmptyState
+                  icon={<IconBroadcast size={36} />}
+                  title="Aucune chaîne récente"
+                  description="Les chaînes que vous regardez apparaissent ici, la plus récente en premier."
+                />
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {recentChannels.map((p) => (
+                    <LiveChannelRow
+                      key={`${p.sourceId ?? 'default'}:${p.itemId}`}
+                      channel={recentToLive(p)}
+                      onPlay={onPlayChannel}
+                      onOpenGuide={setGuideChannel}
+                    />
+                  ))}
+                </div>
+              )
+            ) : feed.loading ? (
+              <LoadingState label="Chargement des chaînes…" />
+            ) : feed.error ? (
+              <ErrorState message={feed.error} onRetry={feed.reload} retryLabel="Réessayer" />
+            ) : feed.items.length === 0 ? (
+              showGuideResults ? (
+                <p className="rounded-lg border border-white/10 bg-surface-sunken p-3 text-sm text-gray-500">
+                  Aucune chaîne ne porte « {query.trim()} » dans son nom.
+                </p>
+              ) : isSearching ? (
+                <EmptyState
+                  icon={<IconSearch size={36} />}
+                  title="Aucun résultat"
+                  description={`Aucune chaîne ne correspond à « ${query.trim()} ».`}
+                />
+              ) : (
+                <EmptyState
+                  icon={<IconBroadcast size={36} />}
+                  title="Aucune chaîne"
+                  description="Le cache local est vide. Lancez un rafraîchissement du direct depuis les Réglages."
+                  action={
+                    <Button
+                      variant="primary"
+                      icon={<IconRefresh size={16} />}
+                      onClick={onGoToSettings}
+                    >
+                      Aller aux Réglages
+                    </Button>
+                  }
+                />
+              )
             ) : (
-              <div className="space-y-2">
-                {recentChannels.map((p) => (
+              <div className="flex flex-col gap-2.5">
+                {feed.items.map((c) => (
                   <LiveChannelRow
-                    key={`${p.sourceId ?? 'default'}:${p.itemId}`}
-                    channel={recentToLive(p)}
+                    key={`${c.sourceId ?? 'default'}:${c.streamId}`}
+                    channel={c}
                     onPlay={onPlayChannel}
                     onOpenGuide={setGuideChannel}
                   />
                 ))}
+                <div ref={sentinelRef} />
+                {feed.loadingMore && (
+                  <div className="py-3 text-center text-xs text-gray-500">Chargement…</div>
+                )}
               </div>
-            )
-          ) : feed.loading ? (
-            <LoadingState label="Chargement des chaînes…" />
-          ) : feed.error ? (
-            <ErrorState message={feed.error} onRetry={feed.reload} retryLabel="Réessayer" />
-          ) : feed.items.length === 0 ? (
-            showGuideResults ? (
-              <p className="rounded-lg border border-white/10 bg-surface-sunken p-3 text-sm text-gray-500">
-                Aucune chaîne ne porte « {query.trim()} » dans son nom.
-              </p>
-            ) : isSearching ? (
-              <EmptyState
-                icon={<IconSearch size={36} />}
-                title="Aucun résultat"
-                description={`Aucune chaîne ne correspond à « ${query.trim()} ».`}
-              />
-            ) : (
-              <EmptyState
-                icon={<IconBroadcast size={36} />}
-                title="Aucune chaîne"
-                description="Le cache local est vide. Lancez un rafraîchissement du direct depuis les Réglages."
-                action={
-                  <Button
-                    variant="primary"
-                    icon={<IconRefresh size={16} />}
-                    onClick={onGoToSettings}
-                  >
-                    Aller aux Réglages
-                  </Button>
-                }
-              />
-            )
-          ) : (
-            <div className="space-y-2">
-              {feed.items.map((c) => (
-                <LiveChannelRow
-                  key={`${c.sourceId ?? 'default'}:${c.streamId}`}
-                  channel={c}
-                  onPlay={onPlayChannel}
-                  onOpenGuide={setGuideChannel}
-                />
-              ))}
-              <div ref={sentinelRef} />
-              {feed.loadingMore && (
-                <div className="py-3 text-center text-xs text-gray-500">Chargement…</div>
-              )}
-            </div>
-          )}
-        </FocusZone>
+            )}
+          </FocusZone>
+          <TonightPanel />
+        </div>
       </div>
 
       {guideChannel && (

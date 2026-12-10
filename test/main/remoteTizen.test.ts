@@ -6,7 +6,7 @@ import vm from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventChannels, type PlayerStatus, type WatchProgress } from '@shared/index'
 import { ConnectionLock } from '@main/lock/ConnectionLock'
-import { signMediaToken, verifyMediaToken } from '@main/remoteServer/auth'
+import { isTvClient, signMediaToken, verifyMediaToken } from '@main/remoteServer/auth'
 import {
   buildFfmpegHlsArgs,
   chooseHlsVideoMode,
@@ -19,12 +19,16 @@ import {
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
 import { renderMobileAppHtml } from '@main/remoteServer/mobileAppHtml'
 import {
+  canonicalTizenBundlePayload,
   computeTizenBundleHash,
   loadTizenOtaBundle,
+  loadWebosOtaBundle,
   signTizenOtaBundle
 } from '@main/remoteServer/tizenBundle'
 // @ts-expect-error ESM build script without .d.ts
 import { buildWgt, validateTizenApp } from '../../tizen-app/build-wgt.mjs'
+// @ts-expect-error ESM build script without .d.ts
+import { stageWebosApp } from '../../webos-app/build-ipk.mjs'
 
 const IDLE_PLAYER: PlayerStatus = {
   state: 'idle',
@@ -578,7 +582,9 @@ describe('tizen-app/ widget integrity & ES2017 packaging', () => {
       positionSecs: 600,
       durationSecs: 9000
     })
-    const resume = (await api.get('/api/resume')) as { items: Array<{ id: number; image: string | null }> }
+    const resume = (await api.get('/api/resume')) as {
+      items: Array<{ id: number; image: string | null }>
+    }
     expect(resume.items[0]?.id).toBe(777)
     expect(resume.items[0]?.image).toBe('https://img.example/dune.jpg')
 
@@ -602,11 +608,17 @@ describe('tizen-app/ widget integrity & ES2017 packaging', () => {
       positionSecs: 450,
       durationSecs: 2400
     })
-    const coldResume = (await api.get('/api/resume')) as { items: Array<{ id: number; image: string | null }> }
+    const coldResume = (await api.get('/api/resume')) as {
+      items: Array<{ id: number; image: string | null }>
+    }
     expect(coldResume.items[0]?.id).toBe(9001)
     expect(coldResume.items[0]?.image).toBe('https://img.example/andor.jpg')
 
-    const coldEpLink = await api.post('/api/media-link', { type: 'episode', id: 9001, seriesId: 99 })
+    const coldEpLink = await api.post('/api/media-link', {
+      type: 'episode',
+      id: 9001,
+      seriesId: 99
+    })
     expect(coldEpLink.streamUrl).toBe('http://iptv.test:8080/series/alice/s3cr3t/9001.mkv')
     expect(coldEpLink.title).toBe('Kassa')
     expect(coldEpLink.resumeSecs).toBe(445)
@@ -829,7 +841,10 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
 
     const stRes = await fetch(`${baseUrl}/api/state`, { headers: { Cookie: cookie } })
     const st = (await stRes.json()) as {
-      tizen: { online: boolean; player: { active: boolean; title: string; positionSecs: number; audioTrack: string | null } }
+      tizen: {
+        online: boolean
+        player: { active: boolean; title: string; positionSecs: number; audioTrack: string | null }
+      }
     }
     expect(st.tizen.online).toBe(true)
     expect(st.tizen.player.active).toBe(true)
@@ -920,7 +935,9 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
       headers: { Authorization: bearer, 'Content-Type': 'application/json' },
       body: JSON.stringify({ offline: true, waitMs: 0 })
     })
-    const stOff = (await (await fetch(`${baseUrl}/api/state`, { headers: { Cookie: cookie } })).json()) as {
+    const stOff = (await (
+      await fetch(`${baseUrl}/api/state`, { headers: { Cookie: cookie } })
+    ).json()) as {
       tizen: { online: boolean }
     }
     expect(stOff.tizen.online).toBe(false)
@@ -970,7 +987,11 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
     const res = await fetch(`${baseUrl}/api/guide/search?q=Brugge`, { headers: { Cookie: cookie } })
     expect(res.status).toBe(200)
     const data = (await res.json()) as {
-      hits: Array<{ title: string; onAir: boolean; channels: Array<{ id: number; title: string; image: string | null }> }>
+      hits: Array<{
+        title: string
+        onAir: boolean
+        channels: Array<{ id: number; title: string; image: string | null }>
+      }>
       guideProgrammes: number
     }
     expect(searchGuideMock).toHaveBeenCalledWith('Brugge', 60)
@@ -1049,7 +1070,10 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
     // Bearer TV client receives AES-256-GCM ciphertext (never plaintext password)
     const tvRes = await fetch(`${status.baseUrl}/api/tizen/direct-config`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${pairBody.sessionToken}`, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${pairBody.sessionToken}`,
+        'Content-Type': 'application/json'
+      },
       body: '{}'
     })
     expect(tvRes.status).toBe(200)
@@ -1145,7 +1169,13 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
       body: JSON.stringify({
         telemetryOnly: true,
         waitMs: 0,
-        player: { active: true, state: 'paused', title: 'Test', positionSecs: 42, durationSecs: 100 }
+        player: {
+          active: true,
+          state: 'paused',
+          title: 'Test',
+          positionSecs: 42,
+          durationSecs: 100
+        }
       })
     })
     expect(teleRes.status).toBe(200)
@@ -1171,7 +1201,14 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
     fs.mkdirSync(path.join(crlfDir, 'css'), { recursive: true })
     fs.mkdirSync(path.join(crlfDir, 'js'), { recursive: true })
     const srcDir = path.resolve(process.cwd(), 'tizen-app')
-    for (const rel of ['index.html', 'css/app.css', 'js/xtream.js', 'js/api.js', 'js/avplay.js', 'js/app.js']) {
+    for (const rel of [
+      'index.html',
+      'css/app.css',
+      'js/xtream.js',
+      'js/api.js',
+      'js/avplay.js',
+      'js/app.js'
+    ]) {
       const content = fs.readFileSync(path.join(srcDir, rel), 'utf8').replace(/\r?\n/g, '\r\n')
       fs.writeFileSync(path.join(crlfDir, rel), content, 'utf8')
     }
@@ -1309,7 +1346,10 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
         durationSecs: 2400
       }
     ])
-    expect(emit).toHaveBeenCalledWith(EventChannels.REMOTE_SERVER_STATUS, expect.objectContaining({ tizenOnline: true }))
+    expect(emit).toHaveBeenCalledWith(
+      EventChannels.REMOTE_SERVER_STATUS,
+      expect.objectContaining({ tizenOnline: true })
+    )
 
     // 2. Samsung TV pauses -> state updates immediately
     await fetch(`${initial.baseUrl}/api/tizen/poll`, {
@@ -2134,5 +2174,130 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
       await srv.stop()
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('LG webOS OTA bundle & client kind', () => {
+  const webosPlayer = fs
+    .readFileSync(path.resolve(__dirname, '../../webos-app/js/player-webos.js'), 'utf8')
+    .replace(/\r\n/g, '\n')
+  const samsungPlayer = fs
+    .readFileSync(path.resolve(__dirname, '../../tizen-app/js/avplay.js'), 'utf8')
+    .replace(/\r\n/g, '\n')
+
+  /** Same check as tizen-app/js/loader.js verifyBundleAuthenticity (SHA-256 prefix + HMAC-SHA256). */
+  const verifiesLikeLoader = (
+    bundle: { hash: string; mac?: string } & Parameters<typeof canonicalTizenBundlePayload>[0],
+    otaKey: string
+  ): boolean => {
+    const canonical = canonicalTizenBundlePayload(bundle)
+    const hash = crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 16)
+    const mac = crypto
+      .createHmac('sha256', Buffer.from(otaKey, 'utf8'))
+      .update(canonical)
+      .digest('hex')
+    return hash === bundle.hash && mac === bundle.mac
+  }
+
+  it('accepts tizen and webos as TV client kinds only', () => {
+    expect(isTvClient('tizen')).toBe(true)
+    expect(isTvClient('webos')).toBe(true)
+    for (const v of ['phone', 'safari', 'WEBOS', '', null, undefined, 1])
+      expect(isTvClient(v)).toBe(false)
+  })
+
+  it('assembles the webOS bundle with the LG player, without AVPlay, matching the staged .ipk hash', () => {
+    const tizen = loadTizenOtaBundle()
+    const webos = loadWebosOtaBundle()
+    expect(tizen).not.toBeNull()
+    expect(webos).not.toBeNull()
+    if (!tizen || !webos) return
+    expect(webos.scripts.avplay).toBe(webosPlayer)
+    expect(webos.scripts.avplay).not.toBe(samsungPlayer)
+    expect(webos.scripts.avplay).not.toContain('webapis.avplay')
+    expect(webos.bodyHtml).not.toContain('application/avplayer')
+    expect(tizen.bodyHtml).toContain('application/avplayer')
+    expect(webos.scripts.app).toBe(tizen.scripts.app)
+    expect(webos.css).toBe(tizen.css)
+    expect(webos.hash).not.toBe(tizen.hash)
+    expect(webos.hash).toBe(computeTizenBundleHash(webos))
+
+    const otaKey = 'k'.repeat(64)
+    const signed = { ...webos, mac: signTizenOtaBundle(webos, otaKey) }
+    expect(verifiesLikeLoader(signed, otaKey)).toBe(true)
+    expect(
+      verifiesLikeLoader(
+        { ...signed, scripts: { ...signed.scripts, avplay: samsungPlayer } },
+        otaKey
+      )
+    ).toBe(false)
+
+    // build-ipk.mjs stamps the same hash and points the loader at the webOS endpoint
+    const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv2026-webos-stage-'))
+    tmpDirs.push(stageDir)
+    stageWebosApp(stageDir)
+    const loader = fs.readFileSync(path.join(stageDir, 'js/loader.js'), 'utf8')
+    expect(loader).toContain(`var EMBEDDED_HASH = '${webos.hash}';`)
+    expect(loader).toContain("'/api/webos/bundle'")
+    expect(loader).not.toContain("'/api/tizen/bundle'")
+    expect(loader).toContain("'js/player-webos.js'")
+    expect(fs.existsSync(path.join(stageDir, 'js/avplay.js'))).toBe(false)
+    expect(
+      fs.readFileSync(path.join(stageDir, 'js/player-webos.js'), 'utf8').replace(/\r\n/g, '\n')
+    ).toBe(webosPlayer)
+  })
+
+  it('serves a signed /api/webos/bundle and applies the TV codec profile to client webos', async () => {
+    const srv = new RemoteServer(null, '127.0.0.1')
+    servers.push(srv)
+    srv.attach(makeDeps())
+    const st = await srv.configure({ enabled: true, port: 0 })
+
+    const unauth = await fetch(`${st.baseUrl}/api/webos/bundle`, { headers: { Origin: 'file://' } })
+    expect(unauth.status).toBe(401)
+
+    const pairRes = await fetch(`${st.baseUrl}/pair-pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'file://' },
+      body: JSON.stringify({ pin: st.pairingPin, bearer: true })
+    })
+    const { sessionToken, otaKey } = (await pairRes.json()) as {
+      sessionToken: string
+      otaKey: string
+    }
+    const auth = { Authorization: `Bearer ${sessionToken}`, Origin: 'file://' }
+
+    const bundleRes = await fetch(`${st.baseUrl}/api/webos/bundle`, { headers: auth })
+    expect(bundleRes.status).toBe(200)
+    const bundle = (await bundleRes.json()) as Parameters<typeof verifiesLikeLoader>[0]
+    expect(bundle.scripts.avplay).toBe(webosPlayer)
+    expect(verifiesLikeLoader(bundle, otaKey)).toBe(true)
+
+    const tizenRes = await fetch(`${st.baseUrl}/api/tizen/bundle`, { headers: auth })
+    const tizenBundle = (await tizenRes.json()) as Parameters<typeof verifiesLikeLoader>[0]
+    expect(tizenBundle.scripts.avplay).toBe(samsungPlayer)
+    expect(tizenBundle.hash).not.toBe(bundle.hash)
+
+    const linkRes = await fetch(`${st.baseUrl}/api/media-link`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'library', id: 10, client: 'webos' })
+    })
+    expect(linkRes.status).toBe(200)
+    const link = (await linkRes.json()) as {
+      streamUrl: string
+      resumeSecs: number
+      needsAudioTranscode: boolean
+    }
+    expect(link.resumeSecs).toBe(1415)
+    expect(typeof link.needsAudioTranscode).toBe('boolean')
+
+    // Non-TV clients do not get the TV profile metadata
+    const phoneRes = await fetch(`${st.baseUrl}/api/media-link`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'library', id: 10, client: 'lg' })
+    })
+    expect(((await phoneRes.json()) as { resumeSecs?: number }).resumeSecs).toBeUndefined()
   })
 })

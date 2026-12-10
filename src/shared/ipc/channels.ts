@@ -82,6 +82,12 @@ export const InvokeChannels = {
   PROGRESS_CLEAR: 'progress:clear',
   PROGRESS_SET_WATCHED: 'progress:setWatched',
 
+  // --- local recommendations (« Pour toi », « Si tu aimes… ») ---
+  RECO_FOR_YOU: 'reco:forYou',
+  RECO_SIMILAR: 'reco:similar',
+  RECO_DISMISS: 'reco:dismiss',
+  RECO_RESET_DISMISSED: 'reco:resetDismissed',
+
   // --- reminders / scheduled recordings ---
   REMINDERS_LIST: 'reminders:list',
   REMINDERS_ADD: 'reminders:add',

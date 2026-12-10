@@ -573,6 +573,24 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE programme_reminders ADD COLUMN source_id TEXT NOT NULL DEFAULT 'default';
       ALTER TABLE library_items     ADD COLUMN source_id TEXT NOT NULL DEFAULT 'default';
     `
+  },
+  {
+    version: 14,
+    description: 'recommendations: titles the user marked « Pas intéressé »',
+    up: /* sql */ `
+      CREATE TABLE IF NOT EXISTS reco_dismissed (
+        source_id    TEXT NOT NULL DEFAULT 'default',
+        kind         TEXT NOT NULL,      -- 'movie' | 'series'
+        item_id      INTEGER NOT NULL,   -- stream_id / series_id
+        dismissed_at INTEGER NOT NULL,   -- epoch ms
+        PRIMARY KEY (source_id, kind, item_id)
+      );
+      -- Recommendation pools: best rated / latest first within a source+category.
+      CREATE INDEX IF NOT EXISTS idx_vod_streams_reco
+        ON vod_streams(source_id, category_id, rating DESC, added_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_series_reco
+        ON series(source_id, category_id, rating DESC, last_modified DESC);
+    `
   }
 ]
 

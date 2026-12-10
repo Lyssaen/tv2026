@@ -214,3 +214,9 @@ export const IconGrip = (p: IconProps): ReactElement => (
     <circle cx="15" cy="18" r="1.3" fill="currentColor" stroke="none" />
   </svg>
 )
+
+export const IconHome = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
+  </svg>
+)

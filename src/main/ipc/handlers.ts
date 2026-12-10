@@ -59,6 +59,7 @@ import {
   liveRepo,
   favoritesRepo,
   progressRepo,
+  recoRepo,
   downloadsRepo,
   remindersRepo,
   libraryRepo
@@ -85,16 +86,16 @@ import {
   testM3uConnection
 } from '../m3u/m3uService'
 import { getXtreamClient, XtreamError, toErrorCode } from '../xtream'
-import { refreshCatalog, getVodInfo, checkMovieFile, analyzeMovieFile } from '../xtream/catalogService'
+import {
+  refreshCatalog,
+  getVodInfo,
+  checkMovieFile,
+  analyzeMovieFile
+} from '../xtream/catalogService'
 import { refreshSeries, getSeriesInfo } from '../xtream/seriesService'
 import { refreshLive, getShortEpg, getFullEpg, searchGuide } from '../xtream/liveService'
 import type { AddReminderRequest, ReminderMode } from '@shared/index'
-import {
-  checkForUpdatesNow,
-  downloadUpdateNow,
-  getUpdateState,
-  installUpdateNow
-} from '../updater'
+import { checkForUpdatesNow, downloadUpdateNow, getUpdateState, installUpdateNow } from '../updater'
 import { appLog } from '../log/logger'
 import {
   assert,
@@ -119,6 +120,13 @@ function fromXtreamError(e: unknown): ReturnType<typeof err> {
     return err(toErrorCode(e.kind), e.message, e.details)
   }
   throw e
+}
+
+/** Validate the `kind` of a recommendation request. */
+function requireRecoKind(req: Record<string, unknown>): 'movie' | 'series' {
+  const kind = requireString(req, 'kind', 16)
+  assert(kind === 'movie' || kind === 'series', 'invalid kind')
+  return kind
 }
 
 /** Validate the `kind` of a watch-progress request. */
@@ -388,7 +396,10 @@ export const handlers: IpcHandlers = {
       password: requireString(req, 'password', 256)
     }
     if (!credentials.isEncryptionAvailable()) {
-      return err('UNKNOWN', 'OS encryption (safeStorage) is unavailable; cannot store credentials securely.')
+      return err(
+        'UNKNOWN',
+        'OS encryption (safeStorage) is unavailable; cannot store credentials securely.'
+      )
     }
     credentials.setCredentials(creds)
     return ok(credentials.getCredentialsStatus())
@@ -650,10 +661,7 @@ export const handlers: IpcHandlers = {
       })
     }
     if ('remoteServerEnabled' in patch || 'remoteServerKeepAwake' in patch) {
-      setSystemKeepAwake(
-        'remote-server',
-        saved.remoteServerEnabled && saved.remoteServerKeepAwake
-      )
+      setSystemKeepAwake('remote-server', saved.remoteServerEnabled && saved.remoteServerKeepAwake)
     }
     if ('minimizeToTray' in patch || 'remoteServerEnabled' in patch) {
       syncAppTray()
@@ -687,7 +695,10 @@ export const handlers: IpcHandlers = {
     assert(isObject(req), 'request must be an object')
     const key = requireString(req, 'key', 128)
     if (key.trim() && !tmdbKey.isEncryptionAvailable()) {
-      return err('UNKNOWN', 'OS encryption (safeStorage) is unavailable; cannot store the key securely.')
+      return err(
+        'UNKNOWN',
+        'OS encryption (safeStorage) is unavailable; cannot store the key securely.'
+      )
     }
     tmdbKey.setTmdbKey(key)
     return ok(tmdbKey.getTmdbKeyStatus())
@@ -977,6 +988,39 @@ export const handlers: IpcHandlers = {
     return ok({ ok: true as const })
   },
 
+  // ---------------- local recommendations (SQLite only) ----------------
+  [InvokeChannels.RECO_FOR_YOU]: (req) => {
+    const r = isObject(req) ? req : {}
+    const kind = r.kind === 'movie' || r.kind === 'series' ? r.kind : undefined
+    const limit = typeof r.limit === 'number' && Number.isInteger(r.limit) ? r.limit : undefined
+    return ok(recoRepo.forYou({ kind, limit }, resolveRequestSourceIds(req)))
+  },
+
+  [InvokeChannels.RECO_SIMILAR]: (req) => {
+    assert(isObject(req), 'request must be an object')
+    const kind = requireRecoKind(req)
+    const limit =
+      typeof req.limit === 'number' && Number.isInteger(req.limit) ? req.limit : undefined
+    return ok(
+      recoRepo.similar(
+        { kind, itemId: requireInt(req, 'itemId'), limit },
+        resolveRequestSourceId(req)
+      )
+    )
+  },
+
+  [InvokeChannels.RECO_DISMISS]: (req) => {
+    assert(isObject(req), 'request must be an object')
+    recoRepo.dismiss(
+      requireRecoKind(req),
+      requireInt(req, 'itemId'),
+      resolveRequestSourceId(req)
+    )
+    return ok({ ok: true as const })
+  },
+
+  [InvokeChannels.RECO_RESET_DISMISSED]: () => ok({ cleared: recoRepo.resetDismissed() }),
+
   // ---------------- watch progress (local, SQLite) ----------------
   [InvokeChannels.PROGRESS_LIST]: () => ok(progressRepo.listProgress()),
 
@@ -1084,7 +1128,11 @@ export const handlers: IpcHandlers = {
     const limit = optionalNumber(req, 'limit')
     const level = optionalString(req, 'level', 8)
     assert(
-      level === undefined || level === 'all' || level === 'info' || level === 'warn' || level === 'error',
+      level === undefined ||
+        level === 'all' ||
+        level === 'info' ||
+        level === 'warn' ||
+        level === 'error',
       'invalid log level'
     )
     return ok(appLog.list({ limit, level: level as 'all' | 'info' | 'warn' | 'error' | undefined }))
@@ -1228,10 +1276,7 @@ export const handlers: IpcHandlers = {
   [InvokeChannels.LIBRARY_REFRESH]: async () => {
     const { downloadDir, extraLibraryDirs } = settingsRepo.getSettings()
     if (!downloadDir && extraLibraryDirs.length === 0) {
-      return err(
-        'INVALID_INPUT',
-        'Aucun dossier configuré (Réglages → Téléchargements).'
-      )
+      return err('INVALID_INPUT', 'Aucun dossier configuré (Réglages → Téléchargements).')
     }
     const result = await refreshLibraryCatalog('manuel')
     return ok(result)
@@ -1292,8 +1337,7 @@ export const handlers: IpcHandlers = {
     return ok(downloadManager.reorder(ids as number[]))
   },
 
-  [InvokeChannels.DOWNLOAD_RETRY_ALL]: () =>
-    ok({ restarted: downloadManager.retryAllFailed() }),
+  [InvokeChannels.DOWNLOAD_RETRY_ALL]: () => ok({ restarted: downloadManager.retryAllFailed() }),
 
   [InvokeChannels.DOWNLOAD_CLEAR_COMPLETED]: () =>
     ok({ removed: downloadManager.clearCompleted() }),
@@ -1431,7 +1475,11 @@ export const handlers: IpcHandlers = {
 
   [InvokeChannels.PLAYER_FULLSCREEN]: async (req) => {
     assert(isObject(req), 'request must be an object')
-    return ok(await playerController.setFullscreen({ fullscreen: optionalBoolean(req, 'fullscreen') ?? false }))
+    return ok(
+      await playerController.setFullscreen({
+        fullscreen: optionalBoolean(req, 'fullscreen') ?? false
+      })
+    )
   },
 
   [InvokeChannels.PLAYER_STATUS]: () => ok(playerController.getStatus()),
@@ -1462,7 +1510,10 @@ export const handlers: IpcHandlers = {
     assert(isObject(req), 'request must be an object')
     const settings = settingsRepo.getSettings()
     if (!settings.downloadDir) {
-      return err('INVALID_INPUT', 'Aucun dossier de téléchargement configuré pour l’enregistrement.')
+      return err(
+        'INVALID_INPUT',
+        'Aucun dossier de téléchargement configuré pour l’enregistrement.'
+      )
     }
     if (!playerController.canRecord()) {
       return err('INVALID_INPUT', 'Aucune lecture en direct en cours à enregistrer.')
@@ -1552,7 +1603,13 @@ function libraryBusyKeys(): Set<string> {
     recordingController.activePath(),
     ...downloadManager
       .list()
-      .filter((d) => d.status === 'downloading' || d.status === 'retrying' || d.status === 'queued' || d.status === 'paused')
+      .filter(
+        (d) =>
+          d.status === 'downloading' ||
+          d.status === 'retrying' ||
+          d.status === 'queued' ||
+          d.status === 'paused'
+      )
       .map((d) => d.destPath)
   ]
   return new Set(paths.filter((p): p is string => !!p).map((p) => pathKey(p)))

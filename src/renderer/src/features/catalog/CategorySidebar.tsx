@@ -34,7 +34,8 @@ export function CategorySidebar({
   title = 'Catégories',
   allLabel = 'Tous les films',
   favoritesCount,
-  pinned = []
+  pinned = [],
+  leading = []
 }: {
   /** Remote-control zone key, unique per screen (e.g. `catalog-categories`). */
   focusKey: string
@@ -54,6 +55,8 @@ export function CategorySidebar({
   favoritesCount?: number
   /** Other pinned entries under Favoris (e.g. "Reprendre"), each a synthetic id. */
   pinned?: { id: string; label: string; count: number }[]
+  /** Entries above Favoris (e.g. « Pour toi »), count optional. */
+  leading?: { id: string; label: string; count?: number }[]
 }): ReactElement {
   const asideRef = useRef<HTMLElement>(null)
   const [width, setWidth] = useState<number>(() => readStoredWidth())
@@ -110,10 +113,10 @@ export function CategorySidebar({
     >
       <aside
         ref={asideRef}
-        className="relative flex w-full flex-col border-r border-white/10 bg-surface-raised/60"
+        className="relative flex w-full flex-col border-r border-gray-800 bg-surface-raised"
       >
         <div className="px-3 pb-2 pt-3">
-          <h2 className="px-1 text-xs font-semibold uppercase tracking-wider text-gray-500">
+          <h2 className="px-1 text-xs font-semibold uppercase tracking-[0.1em] text-gray-400">
             {title}
           </h2>
           <div className="relative mt-2">
@@ -139,6 +142,18 @@ export function CategorySidebar({
           ) : (
             <ul className="space-y-0.5">
               {/* Pinned, always first, even while filtering. */}
+              {leading.map((entry) => (
+                <li key={entry.id}>
+                  <CategoryButton
+                    onArrow={toContent}
+                    focusKey={keyOf(entry.id)}
+                    label={entry.label}
+                    count={entry.count}
+                    active={selectedId === entry.id}
+                    onClick={() => onSelect(entry.id)}
+                  />
+                </li>
+              ))}
               {favoritesCount !== undefined && (
                 <li>
                   <CategoryButton
@@ -225,15 +240,15 @@ function CategoryButton({
       type="button"
       onClick={onClick}
       className={cn(
-        'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors',
+        'flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors',
         active
-          ? 'bg-accent/20 font-medium text-accent-hover'
+          ? 'bg-surface-overlay font-medium text-white'
           : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
       )}
     >
       <span className="truncate">{label}</span>
       {count != null && (
-        <span className={cn('shrink-0 text-xs', active ? 'text-accent-hover/80' : 'text-gray-600')}>
+        <span className={cn('shrink-0 text-xs', active ? 'text-gray-300' : 'text-gray-500')}>
           {count}
         </span>
       )}

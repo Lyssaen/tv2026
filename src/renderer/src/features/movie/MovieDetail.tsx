@@ -6,6 +6,7 @@ import type { FileCheckResult, VodInfo, VodStream } from '@shared/index'
 import { detectLowQualityTag, fileQuality, resumeStart } from '@shared/index'
 import { api, describeError, unwrap } from '../../lib/ipc'
 import { publishFileCheck } from '../../lib/fileChecks'
+import { SimilarMovies } from './SimilarMovies'
 import { useDownloads } from '../../lib/downloads'
 import { useProgress } from '../../lib/progress'
 import {
@@ -22,7 +23,13 @@ import {
   IconX,
   IconCheck
 } from '../../components/ui'
-import { formatBytes, formatClock, formatDuration, formatRating, trailerUrl } from '../../lib/format'
+import {
+  formatBytes,
+  formatClock,
+  formatDuration,
+  formatRating,
+  trailerUrl
+} from '../../lib/format'
 import { FavoriteButton } from '../favorites/FavoriteButton'
 import { SourceBadge } from '../../components/SourceScopeBar'
 import { FileQualityPill, LowQualityTag, formatMbps, type FilePillState } from './quality'
@@ -35,10 +42,13 @@ import { FileQualityPill, LowQualityTag, formatMbps, type FilePillState } from '
 export function MovieDetail({
   stream,
   onClose,
-  onPlay
+  onPlay,
+  onOpenMovie
 }: {
   stream: VodStream
   onClose: () => void
+  /** Open another movie page (« Si tu aimes… »). */
+  onOpenMovie?: (stream: VodStream) => void
   /** `fromStart` ignores the saved position (default: resume). */
   onPlay: (stream: VodStream, info: VodInfo | null, fromStart?: boolean) => void
 }): ReactElement {
@@ -173,7 +183,11 @@ export function MovieDetail({
   const lowQualityTag = detectLowQualityTag(stream.name) ?? detectLowQualityTag(info?.name)
   const fileVerdict =
     fileState.kind === 'ok'
-      ? fileQuality(fileState.sizeBytes, fileState.durationSecs ?? info?.durationSecs, fileState.video)
+      ? fileQuality(
+          fileState.sizeBytes,
+          fileState.durationSecs ?? info?.durationSecs,
+          fileState.video
+        )
       : null
   const suspect = lowQualityTag !== null || fileVerdict?.level === 'low'
 
@@ -254,7 +268,9 @@ export function MovieDetail({
 
             <div className="min-w-0 flex-1 pt-16 sm:pt-20">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-2xl font-semibold tracking-tight text-white">{displayName(title)}</h2>
+                <h2 className="text-2xl font-semibold tracking-tight text-white">
+                  {displayName(title)}
+                </h2>
                 <SourceBadge sourceId={stream.sourceId} />
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-gray-400">
@@ -366,23 +382,23 @@ export function MovieDetail({
                   </Button>
                 )}
                 {!completedLocally && !inQueue && (
-                <Button
-                  focusKey="movie-detail-download"
-                  variant="secondary"
-                  size="lg"
-                  icon={<IconDownload size={18} />}
-                  loading={adding}
-                  onClick={() => (suspect ? setConfirmLowQuality(true) : void handleDownload())}
-                  title={suspect ? 'Copie probablement de mauvaise qualité' : undefined}
-                  className={suspect ? 'ring-1 ring-red-400/40' : undefined}
-                >
-                  Télécharger
-                  {suspect && (
-                    <span className="ml-1 rounded bg-red-500/80 px-1 text-[10px] font-bold text-white">
-                      !
-                    </span>
-                  )}
-                </Button>
+                  <Button
+                    focusKey="movie-detail-download"
+                    variant="secondary"
+                    size="lg"
+                    icon={<IconDownload size={18} />}
+                    loading={adding}
+                    onClick={() => (suspect ? setConfirmLowQuality(true) : void handleDownload())}
+                    title={suspect ? 'Copie probablement de mauvaise qualité' : undefined}
+                    className={suspect ? 'ring-1 ring-red-400/40' : undefined}
+                  >
+                    Télécharger
+                    {suspect && (
+                      <span className="ml-1 rounded bg-red-500/80 px-1 text-[10px] font-bold text-white">
+                        !
+                      </span>
+                    )}
+                  </Button>
                 )}
                 <FavoriteButton
                   size="lg"
@@ -443,6 +459,15 @@ export function MovieDetail({
             ) : (
               <p className="py-6 text-sm text-gray-500">Aucun détail disponible.</p>
             )}
+            {onOpenMovie && (
+              <SimilarMovies
+                key={`${stream.sourceId ?? 'default'}:${stream.streamId}`}
+                streamId={stream.streamId}
+                sourceId={stream.sourceId}
+                title={title}
+                onOpen={onOpenMovie}
+              />
+            )}
           </div>
         </div>
 
@@ -464,7 +489,9 @@ export function MovieDetail({
                   !
                 </div>
                 <div>
-                  <h3 className="font-semibold text-white">Copie probablement de mauvaise qualité</h3>
+                  <h3 className="font-semibold text-white">
+                    Copie probablement de mauvaise qualité
+                  </h3>
                   <p className="mt-1 text-sm text-gray-400">
                     « {title} »{' '}
                     {lowQualityTag && (
@@ -480,7 +507,8 @@ export function MovieDetail({
                           {formatBytes(fileState.sizeBytes)} pour{' '}
                           {formatDuration(fileState.durationSecs ?? info?.durationSecs)}
                         </b>{' '}
-                        (≈ {formatMbps(fileVerdict.mbps)}). Une copie normale en 1080p fait plutôt 2 à 5 Go.
+                        (≈ {formatMbps(fileVerdict.mbps)}). Une copie normale en 1080p fait plutôt 2
+                        à 5 Go.
                       </>
                     )}
                   </p>
@@ -508,7 +536,12 @@ export function MovieDetail({
 
 function toPillState(res: FileCheckResult): FilePillState {
   if (res.status === 'ok') {
-    return { kind: 'ok', sizeBytes: res.sizeBytes, durationSecs: res.durationSecs, video: res.video }
+    return {
+      kind: 'ok',
+      sizeBytes: res.sizeBytes,
+      durationSecs: res.durationSecs,
+      video: res.video
+    }
   }
   return res.status === 'error' ? { kind: 'error', message: res.message } : { kind: res.status }
 }

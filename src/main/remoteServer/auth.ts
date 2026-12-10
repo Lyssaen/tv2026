@@ -24,6 +24,14 @@ export const MEDIA_TOKEN_TTL_SECS = 6 * 60 * 60
 export type RemoteMediaType = 'library' | 'movie' | 'episode' | 'live'
 export type RemoteMediaClient = 'phone' | 'tizen'
 
+/** TV web clients (Samsung Tizen, LG webOS): same codec profile, no DTS/TrueHD passthrough. */
+export type TvClientKind = 'tizen' | 'webos'
+
+/** True for any TV client kind sent by the TV apps (`client` in /api/media-link, /api/hls/start). */
+export function isTvClient(value: unknown): value is TvClientKind {
+  return value === 'tizen' || value === 'webos'
+}
+
 export interface MediaTokenPayload {
   type: RemoteMediaType
   id: number
@@ -51,7 +59,11 @@ export function signMediaToken(
     i: input.id,
     exp: nowSecs + ttlSecs
   }
-  if (typeof input.seriesId === 'number' && Number.isInteger(input.seriesId) && input.seriesId > 0) {
+  if (
+    typeof input.seriesId === 'number' &&
+    Number.isInteger(input.seriesId) &&
+    input.seriesId > 0
+  ) {
     payloadObj.s = input.seriesId
   }
   if (typeof input.sourceId === 'string' && input.sourceId.length > 0 && input.sourceId.length <= 64) {
@@ -157,7 +169,9 @@ export function deriveTizenOtaKey(token: string): string {
 /** True iff `provided` matches either the QR pairing token or the derived PWA launch token. */
 export function isValidLaunchToken(provided: string, token: string): boolean {
   if (!token || !provided) return false
-  return constantTimeEqual(provided, token) || constantTimeEqual(provided, derivePwaLaunchToken(token))
+  return (
+    constantTimeEqual(provided, token) || constantTimeEqual(provided, derivePwaLaunchToken(token))
+  )
 }
 
 /**
@@ -199,7 +213,10 @@ export class PinRateLimiter {
     this.maxGlobalAttempts = maxGlobalAttempts
   }
 
-  check(key: string, now = Date.now()): { allowed: true } | { allowed: false; retryAfterSecs: number } {
+  check(
+    key: string,
+    now = Date.now()
+  ): { allowed: true } | { allowed: false; retryAfterSecs: number } {
     this.pruneGlobal(now)
     if (this.globalFailures.length >= this.maxGlobalAttempts) {
       const oldest = this.globalFailures[0]!

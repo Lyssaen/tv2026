@@ -1,0 +1,15 @@
+{
+  "id": "com.tv2026.app",
+  "version": "1.0.0",
+  "vendor": "TV2026",
+  "type": "web",
+  "main": "index.html",
+  "title": "TV2026",
+  "icon": "icon.png",
+  "largeIcon": "icon.png",
+  "bgColor": "#100D18",
+  "iconColor": "#100D18",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "uiRevision": 2
+}

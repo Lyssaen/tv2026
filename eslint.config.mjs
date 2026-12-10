@@ -18,6 +18,7 @@ export default tseslint.config(
       'release/',
       'resources/',
       'tizen-app/dist/',
+      'webos-app/dist/',
       '**/*.config.*',
       'eslint.config.mjs'
     ]
@@ -54,7 +55,8 @@ export default tseslint.config(
   },
   {
     // Samsung Tizen 5.5 (2020 TU7xxx) runs Chromium 69 — enforce ES2017 syntax!
-    files: ['tizen-app/js/**/*.js'],
+    // LG webOS shares the same constraint (old webOS Chromium): same rules.
+    files: ['tizen-app/js/**/*.js', 'webos-app/js/**/*.js'],
     languageOptions: {
       ecmaVersion: 2017,
       sourceType: 'script',
@@ -62,6 +64,7 @@ export default tseslint.config(
         ...globals.browser,
         webapis: 'readonly',
         tizen: 'readonly',
+        webOS: 'readonly',
         TV2026Api: 'writable',
         TV2026Xtream: 'writable',
         TV2026Player: 'writable'
@@ -77,7 +80,7 @@ export default tseslint.config(
     }
   },
   {
-    files: ['tizen-app/build-wgt.mjs'],
+    files: ['tizen-app/build-wgt.mjs', 'webos-app/build-ipk.mjs', 'webos-app/webos-assembly.mjs'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

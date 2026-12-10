@@ -14,6 +14,7 @@ import {
   IconRefresh
 } from '../../components/ui'
 import { DownloadRow } from './DownloadRow'
+import { PlaybackPauseBanner } from './PlaybackPauseBanner'
 
 const ACTIVE: ReadonlySet<DownloadItem['status']> = new Set([
   'queued',
@@ -101,19 +102,12 @@ export function DownloadsScreen({
   )
 
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col p-6 fade-in">
-      <header className="mb-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white">Téléchargements</h1>
-          <p className="mt-1 text-sm text-gray-400">
-            File séquentielle (une connexion à la fois).
-            {busy.busy && busy.reason === 'playback' && (
-              <span className="text-amber-300">
-                {remoteStreaming
-                  ? ` En pause : ${remoteStreaming.device === 'samsung' ? '📺' : '📱'} ${remoteActivityDeviceLabel(remoteStreaming)} lit « ${remoteStreaming.title} ».`
-                  : ' En pause pour lecture.'}
-              </span>
-            )}
+    <div className="mx-auto flex h-full max-w-4xl flex-col px-8 py-7 fade-in">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1.5">
+          <h1 className="text-4xl font-extrabold leading-none text-white">Téléchargements</h1>
+          <p className="text-sm text-gray-400">
+            Un à la fois : la file partage la connexion du fournisseur avec la lecture.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -136,6 +130,12 @@ export function DownloadsScreen({
         </div>
       </header>
 
+      <PlaybackPauseBanner
+        className="mb-6"
+        title={busy.busy && busy.reason === 'playback' ? remoteStreaming?.title : null}
+        device={remoteStreaming ? remoteActivityDeviceLabel(remoteStreaming) : null}
+      />
+
       {actionError && (
         <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
           {actionError}
@@ -156,10 +156,13 @@ export function DownloadsScreen({
         ) : (
           <>
             {active.length > 0 && (
-              <section className="space-y-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  File active ({active.length})
-                </h2>
+              <section className="flex flex-col gap-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="text-[22px] font-extrabold">File d’attente</h2>
+                  <span className="text-[13px] text-gray-400">
+                    {active.length} élément{active.length > 1 ? 's' : ''} · un à la fois
+                  </span>
+                </div>
                 {active.map((item, i) => (
                   <DownloadRow
                     key={item.id}
@@ -180,9 +183,9 @@ export function DownloadsScreen({
             )}
 
             {history.length > 0 && (
-              <section className="space-y-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  Historique ({history.length})
+              <section className="flex flex-col gap-3">
+                <h2 className="text-[22px] font-extrabold">
+                  Historique <span className="text-gray-400">· {history.length}</span>
                 </h2>
                 {history.map((item) => (
                   <DownloadRow
