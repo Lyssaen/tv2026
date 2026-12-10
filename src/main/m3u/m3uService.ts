@@ -14,8 +14,9 @@
 
 import { readFile, stat } from 'node:fs/promises'
 import type { ConnectionTestResult, SourceType } from '@shared/index'
-import { catalogRepo, epgRepo, getDb, liveRepo, m3uRepo, seriesRepo, settingsRepo } from '../store'
-import { getM3uConfig } from '../secrets/m3uConfig'
+import { catalogRepo, epgRepo, getDb, liveRepo, m3uRepo, seriesRepo } from '../store'
+import { getM3uConfig, type M3uConfig } from '../secrets/m3uConfig'
+import { getActiveSource } from '../secrets/sourceRegistry'
 import { streamUrlTransform } from '../secrets/urlCipher'
 import { getXtreamClient, XtreamError } from '../xtream'
 import { clearEpgMemoryCache } from '../xtream/liveService'
@@ -32,11 +33,12 @@ const IMPORT_DEDUP_MS = 15_000
 let lastImportAt = 0
 let importInFlight: Promise<ParsedM3uPlaylist> | null = null
 
-/** Active source mode persisted in SQLite settings ('xtream' by default). */
+/** Type of the active IPTV source ('xtream' when none is configured). */
 export function getActiveSourceType(): SourceType {
   try {
-    return settingsRepo.getSettings().sourceType
+    return getActiveSource()?.type ?? 'xtream'
   } catch {
+    // Registry unreadable (no userData yet, e.g. unit tests): default mode.
     return 'xtream'
   }
 }
@@ -64,8 +66,7 @@ export function invalidateM3uImportCache(): void {
   lastImportAt = 0
 }
 
-async function readM3uText(): Promise<string> {
-  const cfg = getM3uConfig()
+async function readM3uText(cfg: M3uConfig | null = getM3uConfig()): Promise<string> {
   if (!cfg) {
     throw new XtreamError(
       'NO_CREDENTIALS',
@@ -136,8 +137,10 @@ async function readM3uText(): Promise<string> {
 }
 
 /** Fetch/read & parse the configured M3U playlist without mutating SQLite. */
-export async function loadM3uPlaylist(): Promise<ParsedM3uPlaylist> {
-  const text = await readM3uText()
+export async function loadM3uPlaylist(
+  cfg: M3uConfig | null = getM3uConfig()
+): Promise<ParsedM3uPlaylist> {
+  const text = await readM3uText(cfg)
   const parsed = parseM3u(text)
   if (parsed.streamUrls.length === 0) {
     throw new XtreamError(
@@ -152,9 +155,10 @@ export async function loadM3uPlaylist(): Promise<ParsedM3uPlaylist> {
  * Test the configured M3U playlist: reads & parses it and returns counts of
  * detected live channels, movies, series and whether an XMLTV EPG URL is known.
  */
-export async function testM3uConnection(): Promise<ConnectionTestResult> {
-  const cfg = getM3uConfig()
-  const parsed = await loadM3uPlaylist()
+export async function testM3uConnection(
+  cfg: M3uConfig | null = getM3uConfig()
+): Promise<ConnectionTestResult> {
+  const parsed = await loadM3uPlaylist(cfg)
   return {
     status: 'active',
     expiresAt: null,

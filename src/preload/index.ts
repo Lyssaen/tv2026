@@ -90,26 +90,38 @@ const api: RendererApi = {
       invoke(InvokeChannels.CREDENTIALS_GET) as Promise<
         Result<IpcResponse<typeof InvokeChannels.CREDENTIALS_GET>>
       >,
-    setCredentials: (creds) =>
-      invoke(InvokeChannels.CREDENTIALS_SET, creds) as Promise<
-        Result<IpcResponse<typeof InvokeChannels.CREDENTIALS_SET>>
-      >,
-    clearCredentials: () =>
-      invoke(InvokeChannels.CREDENTIALS_CLEAR) as Promise<
-        Result<IpcResponse<typeof InvokeChannels.CREDENTIALS_CLEAR>>
-      >,
-    setM3uConfig: (cfg) =>
-      invoke(InvokeChannels.M3U_SET, cfg) as Promise<
-        Result<IpcResponse<typeof InvokeChannels.M3U_SET>>
-      >,
-    clearM3uConfig: () =>
-      invoke(InvokeChannels.M3U_CLEAR) as Promise<
-        Result<IpcResponse<typeof InvokeChannels.M3U_CLEAR>>
-      >,
     pickM3uFile: () =>
       invoke(InvokeChannels.M3U_PICK_FILE) as Promise<
         Result<IpcResponse<typeof InvokeChannels.M3U_PICK_FILE>>
       >
+  },
+
+  sources: {
+    list: () =>
+      invoke(InvokeChannels.SOURCES_LIST) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.SOURCES_LIST>>
+      >,
+    add: (req) =>
+      invoke(InvokeChannels.SOURCES_ADD, req) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.SOURCES_ADD>>
+      >,
+    update: (req) =>
+      invoke(InvokeChannels.SOURCES_UPDATE, req) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.SOURCES_UPDATE>>
+      >,
+    remove: (id) =>
+      invoke(InvokeChannels.SOURCES_REMOVE, { id }) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.SOURCES_REMOVE>>
+      >,
+    activate: (req) =>
+      invoke(InvokeChannels.SOURCES_ACTIVATE, req) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.SOURCES_ACTIVATE>>
+      >,
+    test: (id) =>
+      invoke(InvokeChannels.SOURCES_TEST, { id }) as Promise<
+        Result<IpcResponse<typeof InvokeChannels.SOURCES_TEST>>
+      >,
+    onChanged: (cb) => subscribe(EventChannels.SOURCES_CHANGED, cb)
   },
 
   settings: {

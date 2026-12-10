@@ -1,6 +1,7 @@
 import { useState, type ReactElement, type ReactNode } from 'react'
 import { useTvMode } from '../lib/tvMode'
 import { PowerMenu } from '../features/power/PowerMenu'
+import { SourceSwitcher } from './SourceSwitcher'
 import { FocusZone, useFocusItem } from '../lib/remote/focus'
 import {
   cn,
@@ -82,6 +83,7 @@ export function AppNav({
         )}
       >
         <HomeButton onClick={() => onNavigate('home')} wide={wide} />
+        <SourceSwitcher wide={wide} onManage={() => onNavigate('settings')} />
         {item('home', 'nav-home-screen', 'Accueil', <IconHome size={20} />)}
         {item(
           'search',

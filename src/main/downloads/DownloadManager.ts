@@ -61,11 +61,7 @@ import {
   nextRetryState,
   type RetryState
 } from './retryPolicy'
-import {
-  runBlockDownload,
-  type BlockEngineOutcome,
-  type BlockResponse
-} from './blockEngine'
+import { runBlockDownload, type BlockEngineOutcome, type BlockResponse } from './blockEngine'
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) tv2026/0.1 Safari/537.36'
@@ -76,9 +72,7 @@ const USER_AGENT =
 const PLAYER_USER_AGENT = 'VLC/3.0.20 LibVLC/3.0.20'
 
 export function transferUserAgent(): string {
-  return settingsRepo.getSettings().downloadUserAgent === 'player'
-    ? PLAYER_USER_AGENT
-    : USER_AGENT
+  return settingsRepo.getSettings().downloadUserAgent === 'player' ? PLAYER_USER_AGENT : USER_AGENT
 }
 
 /** ms between throttled progress events to the renderer. */
@@ -120,9 +114,7 @@ export type DownloadEventEmitter = EventEmitterFn
 
 /** Raised internally to abort the active transfer for a known reason. */
 class TransferInterrupt extends Error {
-  constructor(
-    readonly reason: 'paused' | 'canceled' | 'playback' | 'shutdown'
-  ) {
+  constructor(readonly reason: 'paused' | 'canceled' | 'playback' | 'shutdown') {
     super(`transfer interrupted: ${reason}`)
     this.name = 'TransferInterrupt'
   }
@@ -151,6 +143,8 @@ export class DownloadManager {
   /** Single timer that wakes the queue when the earliest retry becomes due. */
   private retryTimer: NodeJS.Timeout | null = null
   private started = false
+  /** Set by suspend(): the queue loop picks nothing until start(). */
+  private suspended = false
   /**
    * Set when playback is preempting / holds the connection. While true the queue
    * loop will not start a new transfer, so playback wins the single connection.
@@ -173,6 +167,7 @@ export class DownloadManager {
   start(): void {
     if (this.started) return
     this.started = true
+    this.suspended = false
 
     // PREEMPTION (the effective playback-priority mechanism). Fires the moment a
     // higher-priority holder (playback) is queued behind our in-progress
@@ -222,6 +217,31 @@ export class DownloadManager {
     // 'retrying' rows on the next launch, so nothing is stranded.
     this.retries.clear()
     this.started = false
+  }
+
+  /**
+   * IPTV source switch: pause the active transfer (its `.part` is kept, the item
+   * becomes 'paused' in the CURRENT source database), stop picking new items,
+   * and resolve once the queue loop has fully settled — so no write can land in
+   * the next source's database. start() resumes on the new one.
+   */
+  async suspend(timeoutMs = 10_000): Promise<void> {
+    this.suspended = true
+    this.unsubscribePreempt?.()
+    this.unsubscribePreempt = null
+    this.unsubscribeBusy?.()
+    this.unsubscribeBusy = null
+    this.interruptActive('paused')
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+    this.retries.clear()
+    this.started = false
+    const deadline = Date.now() + timeoutMs
+    while ((this.looping || this.active) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50))
+    }
   }
 
   // ---------------------------------------------------------------- queue API
@@ -365,9 +385,8 @@ export class DownloadManager {
 
     const now = Date.now()
     return (
-      items.find(
-        (i) => i.status === 'retrying' && (this.retries.get(i.id)?.retryAt ?? 0) <= now
-      ) ?? null
+      items.find((i) => i.status === 'retrying' && (this.retries.get(i.id)?.retryAt ?? 0) <= now) ??
+      null
     )
   }
 
@@ -456,6 +475,7 @@ export class DownloadManager {
     this.looping = true
     try {
       while (true) {
+        if (this.suspended) return
         if (this.playbackActive || connectionLock.current() === 'playback') return
         const next = this.nextQueued()
         if (!next) return
@@ -650,8 +670,7 @@ export class DownloadManager {
         onBlockDone: (offset, total) => downloadsRepo.updateProgress(item.id, offset, total),
         log: (level, message) => appLog[level]('downloads', `#${item.id} ${message}`),
         interruptReason: () => this.active?.interruptReason ?? null,
-        makeInterruptError: (reason) =>
-          new TransferInterrupt(reason as TransferInterrupt['reason'])
+        makeInterruptError: (reason) => new TransferInterrupt(reason as TransferInterrupt['reason'])
       })
     } finally {
       await agent.close().catch(() => undefined)

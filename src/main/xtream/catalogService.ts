@@ -22,6 +22,7 @@ import { getXtreamClient, XtreamError } from './index'
 import { fetchTmdbMovie } from '../tmdb/TmdbClient'
 import { getTmdbKey } from '../secrets/tmdbKey'
 import { isM3uSource, refreshM3uAll, resolveStreamUrl } from '../m3u/m3uService'
+import { trackSourceWork } from '../sources/sourceWork'
 
 /** A populated cache exists if it has at least one stream. */
 export function isCatalogPopulated(): boolean {
@@ -38,7 +39,12 @@ export function isCatalogPopulated(): boolean {
  * `force` is accepted for API symmetry; a non-forced refresh on an already
  * populated cache is a no-op that just reports current counts.
  */
-export async function refreshCatalog(force: boolean): Promise<RefreshCatalogResult> {
+/** Source-bound: blocks a source switch while it runs (see sources/sourceWork). */
+export function refreshCatalog(force: boolean): Promise<RefreshCatalogResult> {
+  return trackSourceWork(() => refreshCatalogImpl(force))
+}
+
+async function refreshCatalogImpl(force: boolean): Promise<RefreshCatalogResult> {
   if (!force && isCatalogPopulated()) {
     const counts = catalogRepo.catalogCounts()
     return { categories: counts.categories, streams: counts.streams, refreshedAt: Date.now() }

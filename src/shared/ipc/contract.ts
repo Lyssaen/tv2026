@@ -21,12 +21,17 @@ import type {
   AppSettings,
   ConnectionTestResult,
   CredentialsStatus,
-  M3uConfigInput,
   TmdbKeyStatus,
   UpdateCheckOutcome,
-  UpdateStatusEvent,
-  XtreamCredentials
+  UpdateStatusEvent
 } from '../types/settings'
+import type {
+  ActivateSourceRequest,
+  ActivateSourceResult,
+  AddSourceRequest,
+  SourcesState,
+  UpdateSourceRequest
+} from '../types/sources'
 import type {
   ListStreamsRequest,
   RefreshCatalogRequest,
@@ -130,10 +135,15 @@ export interface IpcContract {
   // connection / settings
   [InvokeChannels.CONNECTION_TEST]: { request: void; response: ConnectionTestResult }
   [InvokeChannels.CREDENTIALS_GET]: { request: void; response: CredentialsStatus }
-  [InvokeChannels.CREDENTIALS_SET]: { request: XtreamCredentials; response: CredentialsStatus }
-  [InvokeChannels.CREDENTIALS_CLEAR]: { request: void; response: CredentialsStatus }
-  [InvokeChannels.M3U_SET]: { request: M3uConfigInput; response: CredentialsStatus }
-  [InvokeChannels.M3U_CLEAR]: { request: void; response: CredentialsStatus }
+  [InvokeChannels.SOURCES_LIST]: { request: void; response: SourcesState }
+  [InvokeChannels.SOURCES_ADD]: { request: AddSourceRequest; response: SourcesState }
+  [InvokeChannels.SOURCES_UPDATE]: { request: UpdateSourceRequest; response: SourcesState }
+  [InvokeChannels.SOURCES_REMOVE]: { request: { id: string }; response: SourcesState }
+  [InvokeChannels.SOURCES_ACTIVATE]: {
+    request: ActivateSourceRequest
+    response: ActivateSourceResult
+  }
+  [InvokeChannels.SOURCES_TEST]: { request: { id: string }; response: ConnectionTestResult }
   [InvokeChannels.M3U_PICK_FILE]: { request: void; response: { path: string | null } }
   [InvokeChannels.SETTINGS_GET]: { request: void; response: AppSettings }
   [InvokeChannels.SETTINGS_SET]: { request: Partial<AppSettings>; response: AppSettings }
@@ -275,6 +285,7 @@ export interface EventContract {
   [EventChannels.PLAYER_REMOTE]: { action: 'next' | 'previous' }
   [EventChannels.APP_BACK]: Record<string, never>
   [EventChannels.CONNECTION_BUSY]: { busy: boolean; reason: 'download' | 'playback' | null }
+  [EventChannels.SOURCES_CHANGED]: SourcesState
   [EventChannels.REMINDER_UPDATED]: ReminderUpdatedEvent
   [EventChannels.REMINDER_OPEN_CHANNEL]: ReminderOpenChannelEvent
   [EventChannels.REMINDER_PROMPT]: { reminder: Reminder }

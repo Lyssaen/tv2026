@@ -34,11 +34,12 @@ import { remoteServer } from '../remoteServer/RemoteServer'
 import type {
   AppSettings,
   ConnectionTestResult,
-  M3uConfigInput,
+  M3uSourceInput,
   PlayMediaKind,
   PlayRequest,
   PlaySourceKind,
-  XtreamCredentials
+  SourceType,
+  XtreamSourceInput
 } from '@shared/index'
 import { existsSync } from 'fs'
 import { statfs } from 'fs/promises'
@@ -77,15 +78,11 @@ import {
 } from '../downloads/helpers'
 import { playerController } from '../player/PlayerController'
 import * as credentials from '../secrets/credentials'
-import * as m3uConfig from '../secrets/m3uConfig'
+import * as sourceRegistry from '../secrets/sourceRegistry'
+import * as sourceManager from '../sources/sourceManager'
 import * as tmdbKey from '../secrets/tmdbKey'
-import {
-  clearAllCatalogCaches,
-  invalidateM3uImportCache,
-  isM3uSource,
-  testM3uConnection
-} from '../m3u/m3uService'
-import { getXtreamClient, XtreamError, toErrorCode } from '../xtream'
+import { isM3uSource, testM3uConnection } from '../m3u/m3uService'
+import { getXtreamClient, XtreamClient, XtreamError, toErrorCode } from '../xtream'
 import {
   refreshCatalog,
   getVodInfo,
@@ -150,6 +147,91 @@ function joinPath(dir: string, fileName: string): string {
  */
 const ALLOWED_VIDEO_EXT_RE = /^(?:mkv|mp4|avi|ts|m4v|mov|webm|flv|mpg|mpeg|wmv)$/i
 const pickedDownloadDirs = new Set<string>()
+
+/** Account status of an Xtream client (closes it). */
+async function testXtreamAccount(client: XtreamClient): Promise<ConnectionTestResult> {
+  try {
+    const account = await client.getAccountInfo()
+    return {
+      status: account.status,
+      expiresAt: account.expiresAt,
+      maxConnections: account.maxConnections,
+      activeConnections: account.activeConnections,
+      isTrial: account.isTrial
+    }
+  } finally {
+    await client.close()
+  }
+}
+
+function assertValidHttpUrl(raw: string, field: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    assert(false, `"${field}" must be a valid http(s) URL`)
+  }
+  assert(
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0,
+    `"${field}" must be a valid http(s) URL`
+  )
+  return raw
+}
+
+/**
+ * Validate the connection part of a source add/update request. On update
+ * (`editing`), an empty password / M3U location keeps the stored secret.
+ */
+function parseSourceConnection(
+  req: Record<string, unknown>,
+  type: SourceType,
+  editing: boolean
+): { xtream?: XtreamSourceInput; m3u?: M3uSourceInput } {
+  if (type === 'xtream') {
+    const x = req.xtream
+    if (x === undefined && editing) return {}
+    assert(isObject(x), '"xtream" must be an object')
+    const password = optionalString(x, 'password', 256)
+    assert(editing || (password !== undefined && password.length > 0), '"password" is required')
+    return {
+      xtream: {
+        baseUrl: requireBaseUrl(x, 'baseUrl'),
+        username: requireString(x, 'username', 256),
+        ...(password ? { password } : {})
+      }
+    }
+  }
+  const m = req.m3u
+  if (m === undefined && editing) return {}
+  assert(isObject(m), '"m3u" must be an object')
+  const inputKind = requireString(m, 'inputKind', 16)
+  assert(inputKind === 'url' || inputKind === 'file', 'invalid inputKind')
+  const rawLoc = optionalString(m, 'location', 4096)?.trim() ?? ''
+  assert(editing || rawLoc.length > 0, '"location" is required')
+  let location: string | undefined
+  if (rawLoc) {
+    if (inputKind === 'url') {
+      location = assertValidHttpUrl(requireBaseUrl(m, 'location').trim(), 'location')
+    } else {
+      assert(isAbsolute(rawLoc), 'location must be an absolute file path')
+      // eslint-disable-next-line no-control-regex
+      assert(!/\x00/.test(rawLoc), 'location contains invalid characters')
+      location = rawLoc
+    }
+  }
+  let epgUrl: string | null | undefined
+  if ('epgUrl' in m) {
+    const rawEpg = m.epgUrl === null ? '' : (optionalString(m, 'epgUrl', 4096)?.trim() ?? '')
+    epgUrl = rawEpg ? assertValidHttpUrl(rawEpg, 'epgUrl') : null
+  }
+  return {
+    m3u: {
+      inputKind,
+      ...(location !== undefined ? { location } : {}),
+      ...(epgUrl !== undefined ? { epgUrl } : {})
+    }
+  }
+}
 
 export const handlers: IpcHandlers = {
   // ---------------- app (real) ----------------
@@ -218,20 +300,7 @@ export const handlers: IpcHandlers = {
       if (isM3uSource()) {
         return ok(await testM3uConnection())
       }
-      const client = getXtreamClient()
-      try {
-        const account = await client.getAccountInfo()
-        const result: ConnectionTestResult = {
-          status: account.status,
-          expiresAt: account.expiresAt,
-          maxConnections: account.maxConnections,
-          activeConnections: account.activeConnections,
-          isTrial: account.isTrial
-        }
-        return ok(result)
-      } finally {
-        await client.close()
-      }
+      return ok(await testXtreamAccount(getXtreamClient()))
     } catch (e) {
       return fromXtreamError(e)
     }
@@ -239,77 +308,72 @@ export const handlers: IpcHandlers = {
 
   [InvokeChannels.CREDENTIALS_GET]: () => ok(credentials.getCredentialsStatus()),
 
-  [InvokeChannels.CREDENTIALS_SET]: (req) => {
+  // ---------------- IPTV sources ----------------
+  [InvokeChannels.SOURCES_LIST]: () => ok(sourceManager.getSourcesState()),
+
+  [InvokeChannels.SOURCES_ADD]: async (req) => {
     assert(isObject(req), 'request must be an object')
-    const creds: XtreamCredentials = {
-      baseUrl: requireBaseUrl(req, 'baseUrl'),
-      username: requireString(req, 'username', 256),
-      password: requireString(req, 'password', 256)
-    }
-    if (!credentials.isEncryptionAvailable()) {
+    const type = requireString(req, 'type', 16)
+    assert(type === 'xtream' || type === 'm3u', 'invalid type')
+    const name = optionalString(req, 'name', 200)
+    const conn = parseSourceConnection(req, type, false)
+    if (
+      !credentials.isEncryptionAvailable() &&
+      (type === 'xtream' || conn.m3u?.inputKind === 'url' || conn.m3u?.epgUrl)
+    ) {
       return err(
         'UNKNOWN',
-        'OS encryption (safeStorage) is unavailable; cannot store credentials securely.'
+        'Chiffrement OS (safeStorage) indisponible : impossible de stocker la source de façon sécurisée.'
       )
     }
-    credentials.setCredentials(creds)
-    return ok(credentials.getCredentialsStatus())
+    return ok(
+      await sourceManager.addSource({ type, ...(name !== undefined ? { name } : {}), ...conn })
+    )
   },
 
-  [InvokeChannels.CREDENTIALS_CLEAR]: () => {
-    credentials.clearCredentials()
-    return ok(credentials.getCredentialsStatus())
-  },
-
-  [InvokeChannels.M3U_SET]: (req) => {
+  [InvokeChannels.SOURCES_UPDATE]: (req) => {
     assert(isObject(req), 'request must be an object')
-    const inputKind = requireString(req, 'inputKind', 16)
-    assert(inputKind === 'url' || inputKind === 'file', 'invalid inputKind')
-    const assertValidHttpUrl = (raw: string, field: string): string => {
-      let parsed: URL
-      try {
-        parsed = new URL(raw)
-      } catch {
-        assert(false, `"${field}" must be a valid http(s) URL`)
+    const id = requireString(req, 'id', 64)
+    const existing = sourceRegistry.getSource(id)
+    if (!existing) return err('NOT_FOUND', 'Source introuvable.')
+    const name = optionalString(req, 'name', 200)
+    const conn = parseSourceConnection(req, existing.type, true)
+    return ok(sourceManager.updateSource({ id, ...(name !== undefined ? { name } : {}), ...conn }))
+  },
+
+  [InvokeChannels.SOURCES_REMOVE]: async (req) => {
+    assert(isObject(req), 'request must be an object')
+    const id = requireString(req, 'id', 64)
+    if (!sourceRegistry.getSource(id)) return err('NOT_FOUND', 'Source introuvable.')
+    return ok(await sourceManager.removeSource(id))
+  },
+
+  [InvokeChannels.SOURCES_ACTIVATE]: async (req) => {
+    assert(isObject(req), 'request must be an object')
+    const id = requireString(req, 'id', 64)
+    if (!sourceRegistry.getSource(id)) return err('NOT_FOUND', 'Source introuvable.')
+    const force = optionalBoolean(req, 'force') ?? false
+    return ok(await sourceManager.activateSource(id, force))
+  },
+
+  [InvokeChannels.SOURCES_TEST]: async (req) => {
+    assert(isObject(req), 'request must be an object')
+    const id = requireString(req, 'id', 64)
+    const source = sourceRegistry.getSource(id)
+    if (!source) return err('NOT_FOUND', 'Source introuvable.')
+    try {
+      if (source.type === 'm3u') {
+        const cfg = sourceRegistry.decryptM3u(source)
+        if (!cfg) return err('NOT_CONNECTED', 'Configuration M3U illisible : ressaisissez-la.')
+        return ok(await testM3uConnection(cfg))
       }
-      assert(
-        (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0,
-        `"${field}" must be a valid http(s) URL`
-      )
-      return raw
+      const creds = sourceRegistry.decryptXtream(source)
+      if (!creds)
+        return err('NOT_CONNECTED', 'Identifiants illisibles : ressaisissez le mot de passe.')
+      return ok(await testXtreamAccount(new XtreamClient(creds)))
+    } catch (e) {
+      return fromXtreamError(e)
     }
-    let location: string
-    if (inputKind === 'url') {
-      location = assertValidHttpUrl(requireBaseUrl(req, 'location').trim(), 'location')
-    } else {
-      location = requireString(req, 'location', 4096).trim()
-      assert(location.length > 0 && isAbsolute(location), 'location must be an absolute file path')
-      // eslint-disable-next-line no-control-regex
-      assert(!/\x00/.test(location), 'location contains invalid characters')
-    }
-    const rawEpg = optionalString(req, 'epgUrl', 4096)?.trim()
-    let epgUrl: string | null = null
-    if (rawEpg) {
-      epgUrl = assertValidHttpUrl(rawEpg, 'epgUrl')
-    }
-    const needsEncryption = inputKind === 'url' || epgUrl !== null
-    if (needsEncryption && !credentials.isEncryptionAvailable()) {
-      return err(
-        'UNKNOWN',
-        'OS encryption (safeStorage) is unavailable; cannot store M3U URLs securely.'
-      )
-    }
-    const input: M3uConfigInput = { inputKind, location, epgUrl }
-    m3uConfig.setM3uConfig(input)
-    invalidateM3uImportCache()
-    return ok(credentials.getCredentialsStatus())
-  },
-
-  [InvokeChannels.M3U_CLEAR]: () => {
-    m3uConfig.clearM3uConfig()
-    if (isM3uSource()) clearAllCatalogCaches()
-    else invalidateM3uImportCache()
-    return ok(credentials.getCredentialsStatus())
   },
 
   [InvokeChannels.M3U_PICK_FILE]: async () => {
@@ -471,12 +535,7 @@ export const handlers: IpcHandlers = {
       assert(v !== undefined, 'startInBackground must be a boolean')
       patch.startInBackground = v
     }
-    const prevSourceType = settingsRepo.getSettings().sourceType
-    if ('sourceType' in req) {
-      const v = requireString(req, 'sourceType', 16)
-      assert(v === 'xtream' || v === 'm3u', 'invalid sourceType')
-      patch.sourceType = v
-    }
+    // `sourceType` follows the active IPTV source (see sources:activate): ignored here.
     const saved = settingsRepo.setSettings(patch)
     if (patch.extraLibraryDirs !== undefined) {
       // Immediately clean up scanned entries that belonged to a removed extra folder (never touches disk).
@@ -494,9 +553,6 @@ export const handlers: IpcHandlers = {
         )
         .map((it) => it.id)
       libraryRepo.removeLibraryItems(staleIds)
-    }
-    if (patch.sourceType && patch.sourceType !== prevSourceType) {
-      clearAllCatalogCaches()
     }
     refreshTvMode()
     if ('remoteServerEnabled' in patch || 'remoteServerPort' in patch) {

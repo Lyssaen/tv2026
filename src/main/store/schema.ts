@@ -14,6 +14,15 @@
  *  - vod_file_check    real movie file size from a 1-byte request (quality check)
  *  - epg_programmes    full programme guide (xmltv.php) + epg_fts full-text index
  *
+ * Two kinds of database share this module:
+ *  - one PER-SOURCE database (`MIGRATIONS`, e.g. tv2026.db, sources/<id>.db):
+ *    everything that depends on the provider's ids (catalogues, EPG, progress,
+ *    favorites, reminders, downloads, M3U urls, reco). Its `settings`,
+ *    `library_items` and `library_meta` tables are no longer used (kept so
+ *    applied migrations never change): they live in the app database.
+ *  - the APP-WIDE database (`APP_MIGRATIONS`, app.db): settings and the
+ *    Bibliothèque (files on disk stay usable whatever the active source).
+ *
  * NOTE: Xtream credentials are NEVER stored here — they live encrypted via
  * Electron safeStorage (see src/main/secrets).
  */
@@ -345,6 +354,48 @@ export const MIGRATIONS: readonly Migration[] = [
     `
   }
 ]
+
+/**
+ * App-wide database (app.db). Version 1 is created by `initAppDatabase()`,
+ * which also imports the settings and library rows of a pre-existing
+ * single-source tv2026.db in the same transaction.
+ */
+export const APP_MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    description: 'app-wide settings + Bibliothèque (library_items tagged with their source)',
+    up: /* sql */ `
+      CREATE TABLE IF NOT EXISTS settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS library_items (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind                TEXT NOT NULL,
+        source              TEXT NOT NULL,
+        stream_id           INTEGER,
+        series_id           INTEGER,
+        series_name         TEXT,
+        season              INTEGER,
+        episode             INTEGER,
+        title               TEXT NOT NULL,
+        image               TEXT,
+        file_path           TEXT NOT NULL UNIQUE,
+        size_bytes          INTEGER,
+        container_extension TEXT,
+        added_at            INTEGER NOT NULL,
+        source_id           TEXT               -- IPTV source whose ids stream_id/series_id refer to
+      );
+      CREATE INDEX IF NOT EXISTS idx_library_added ON library_items(added_at);
+      CREATE TABLE IF NOT EXISTS library_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    `
+  }
+]
+
+/** Columns copied from a legacy tv2026.db library_items table. */
+export const LIBRARY_COLUMNS =
+  'id, kind, source, stream_id, series_id, series_name, season, episode, title, image, ' +
+  'file_path, size_bytes, container_extension, added_at'
 
 /** The schema version the running code expects (latest migration version). */
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version

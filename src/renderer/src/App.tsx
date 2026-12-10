@@ -17,6 +17,7 @@ import { DownloadsProvider, useDownloads } from './lib/downloads'
 import { useConnectionBusy } from './lib/connectionLock'
 import { useChangelogStatus } from './lib/changelog'
 import { ToastProvider, useToast } from './lib/toast'
+import { SourcesProvider, getRouteAfterSwitch } from './lib/sources'
 import { FavoritesProvider, useFavorites } from './lib/favorites'
 import { RemindersProvider, useReminders } from './lib/reminders'
 import { ProgressProvider, useProgress } from './lib/progress'
@@ -56,22 +57,26 @@ export function App(): ReactElement {
   return (
     <ToastProvider>
       <TvModeProvider>
-        <FavoritesProvider>
-          <RemindersProvider>
-            <DownloadsProvider>
-              <ProgressProvider>
-                <AppShell />
-              </ProgressProvider>
-            </DownloadsProvider>
-          </RemindersProvider>
-        </FavoritesProvider>
+        {/* Keyed by the active IPTV source: a switch remounts (reloads) all below. */}
+        <SourcesProvider>
+          <FavoritesProvider>
+            <RemindersProvider>
+              <DownloadsProvider>
+                <ProgressProvider>
+                  <AppShell />
+                </ProgressProvider>
+              </DownloadsProvider>
+            </RemindersProvider>
+          </FavoritesProvider>
+        </SourcesProvider>
       </TvModeProvider>
     </ToastProvider>
   )
 }
 
 function AppShell(): ReactElement {
-  const [route, setRoute] = useState<Route>('home')
+  // After a source switch the shell remounts: reopen the screen it came from if asked.
+  const [route, setRoute] = useState<Route>(() => (getRouteAfterSwitch() as Route | null) ?? 'home')
   const [creds, setCreds] = useState<CredentialsStatus | null>(null)
   const [credsLoaded, setCredsLoaded] = useState(false)
   const [selected, setSelected] = useState<VodStream | null>(null)

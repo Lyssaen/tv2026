@@ -9,6 +9,7 @@ import { seriesRepo } from '../store'
 import { getXtreamClient, XtreamError } from './index'
 import { withRefreshLog } from './refreshLog'
 import { isM3uSource, refreshM3uAll } from '../m3u/m3uService'
+import { trackSourceWork } from '../sources/sourceWork'
 
 /** A populated series cache exists if it has at least one series. */
 export function isSeriesPopulated(): boolean {
@@ -19,7 +20,12 @@ export function isSeriesPopulated(): boolean {
  * Refresh the series cache from the provider: categories + the full series list.
  * Single-connection-safe (only player_api.php metadata, sequential).
  */
-export async function refreshSeries(force: boolean): Promise<RefreshSeriesResult> {
+/** Source-bound: blocks a source switch while it runs (see sources/sourceWork). */
+export function refreshSeries(force: boolean): Promise<RefreshSeriesResult> {
+  return trackSourceWork(() => refreshSeriesImpl(force))
+}
+
+async function refreshSeriesImpl(force: boolean): Promise<RefreshSeriesResult> {
   if (!force && isSeriesPopulated()) {
     const counts = seriesRepo.seriesCounts()
     return { categories: counts.categories, series: counts.series, refreshedAt: Date.now() }

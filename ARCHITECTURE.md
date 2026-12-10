@@ -69,8 +69,12 @@ Sources :
 | App | `app.getUpdateState()` | `app:getUpdateState` | — | `UpdateStatusEvent \| null` (sync au montage) |
 | Connexion | `connection.test()` | `connection:test` | — | `ConnectionTestResult` |
 | Connexion | `connection.getCredentialsStatus()` | `credentials:get` | — | `CredentialsStatus` |
-| Connexion | `connection.setCredentials(c)` | `credentials:set` | `XtreamCredentials` | `CredentialsStatus` |
-| Connexion | `connection.clearCredentials()` | `credentials:clear` | — | `CredentialsStatus` |
+| Sources | `sources.list()` | `sources:list` | — | `SourcesState` |
+| Sources | `sources.add(r)` | `sources:add` | `AddSourceRequest` | `SourcesState` |
+| Sources | `sources.update(r)` | `sources:update` | `UpdateSourceRequest` | `SourcesState` |
+| Sources | `sources.remove(id)` | `sources:remove` | `{ id }` | `SourcesState` |
+| Sources | `sources.activate(r)` | `sources:activate` | `ActivateSourceRequest` (`{ id, force? }`) | `ActivateSourceResult` |
+| Sources | `sources.test(id)` | `sources:test` | `{ id }` | `ConnectionTestResult` |
 | Réglages | `settings.get()` | `settings:get` | — | `AppSettings` |
 | Réglages | `settings.set(p)` | `settings:set` | `Partial<AppSettings>` | `AppSettings` |
 | Réglages | `settings.pickDownloadDir()` | `settings:pickDownloadDir` | — | `{ path: string \| null }` |
@@ -132,6 +136,7 @@ Sources :
 | `player.onPosition(cb)` | `event:player:position` | `PlayerPositionEvent` |
 | `player.onState(cb)` | `event:player:state` | `PlayerStateEvent` |
 | `connectionLock.onBusyChange(cb)` | `event:connection:busy` | `{ busy: boolean; reason: 'download'\|'playback'\|null }` |
+| `sources.onChanged(cb)` | `event:sources:changed` | `SourcesState` |
 | `reminders.onUpdated(cb)` | `event:reminder:updated` | `ReminderUpdatedEvent` |
 | `reminders.onOpenChannel(cb)` | `event:reminder:openChannel` | `ReminderOpenChannelEvent` |
 | `reminders.onConflict(cb)` | `event:recording:conflict` | `RecordingConflictEvent` |
@@ -154,7 +159,9 @@ canaux listés dans `ALL_EVENT_CHANNELS` (allowlist).
 
 ## Store SQLite
 
-- Connexion unique partagée (`src/main/store/db.ts`), WAL + `foreign_keys = ON`.
+- Deux connexions (`src/main/store/db.ts`), WAL + `foreign_keys = ON` : `getDb()`
+  (base de la source IPTV active) et `getAppDb()` (`app.db` : réglages + Bibliothèque).
+  Voir « Sources IPTV multiples ».
 - Migrations ordonnées dans `schema.ts`, suivies par le PRAGMA `user_version`.
   Pour faire évoluer le schéma : **ajoutez** une migration, n'en modifiez jamais une appliquée.
 - **Tout le SQL vit dans `store/`** ; les autres modules appellent les repos typés
@@ -185,16 +192,81 @@ Repos disponibles :
 - `seriesRepo` / `liveRepo` / `favoritesRepo` / `remindersRepo` — mêmes patterns
   pour les séries, le direct, les favoris et les rappels/enregistrements.
 
-## Secrets (identifiants Xtream)
+## Secrets (identifiants Xtream / playlists M3U)
 
-`src/main/secrets/credentials.ts` — chiffrement via Electron **safeStorage**.
-- Le mot de passe est chiffré (clé OS) et écrit en blob base64 dans
-  `userData/credentials.json` (mode 0600). `baseUrl`/`username` y sont en clair.
+`src/main/secrets/sourceRegistry.ts` — registre des sources dans
+`userData/sources.json` (mode 0600, écriture atomique), chiffrement via Electron
+**safeStorage**.
+- Xtream : le mot de passe est chiffré (blob base64) ; `baseUrl`/`username` en clair.
+- M3U : l'URL distante de la playlist et l'URL XMLTV sont chiffrées ; un fichier
+  local reste un chemin en clair ; seule une URL masquée est affichée.
 - **Jamais** en SQLite, **jamais** dans les logs.
-- `getCredentials()` (déchiffré) est réservé au **main** — ne le passez **pas** par IPC.
-  Le renderer ne voit que `CredentialsStatus` (booléens + baseUrl/username).
-- API : `setCredentials`, `getCredentials`, `clearCredentials`,
-  `getCredentialsStatus`, `isEncryptionAvailable`.
+- `credentials.getCredentials()` / `m3uConfig.getM3uConfig()` renvoient les
+  secrets déchiffrés **de la source active**, réservés au **main** — ne les passez
+  **pas** par IPC. Le renderer ne voit que `CredentialsStatus` / `IptvSourceSummary`.
+- Dev uniquement : tant qu'aucune source n'est enregistrée, `getCredentials()` lit
+  `XTREAM_URL`/`XTREAM_USER`/`XTREAM_PASS` du `.env` du dépôt (jamais en build packagé).
+
+## Sources IPTV multiples
+
+Plusieurs sources nommées (Xtream ou M3U), **une seule active** (contrainte
+1 connexion inchangée). Code : `secrets/sourceRegistry.ts` (registre + chiffrement),
+`sources/sourceManager.ts` (démarrage, ajout/édition/suppression, bascule),
+`sources/wireSources.ts` (branchement aux singletons), `sources/sourceWork.ts`.
+
+**Stockage : une base SQLite par source + une base applicative globale.**
+- `app.db` (`APP_MIGRATIONS`) : `settings` et la Bibliothèque (`library_items`,
+  `library_meta`) — partagés par toutes les sources.
+- Base de la source active (`MIGRATIONS` inchangées) : catalogues, EPG, progression,
+  favoris, rappels, refus de recommandations, file/historique de téléchargements,
+  URLs M3U chiffrées… La première source garde `tv2026.db`, les suivantes
+  `sources/<id>.db`. `getDb()` renvoie toujours la base de la source active.
+- Pourquoi pas une colonne `source_id` : toutes ces tables ont des clés primaires
+  issues des ids du fournisseur (`stream_id`, `series_id`, `(kind, item_id)`…) qui
+  entrent en collision d'une source à l'autre ; il aurait fallu réécrire chaque clé,
+  chaque index, chaque FTS et chaque requête des repos. Un fichier par source isole
+  les données par construction, laisse les repos et migrations intacts, rend la
+  migration gratuite (`tv2026.db` devient la base de la source 1, sans copie) et la
+  suppression triviale (on efface le fichier).
+- Bibliothèque : les fichiers restent listés et lisibles quelle que soit la source.
+  Chaque ligne retient la source de ses ids (`library_items.source_id`) ; sous une
+  autre source, `streamId`/`seriesId` sont masqués (pas de fiche ni de progression
+  croisée) et `findLibraryItemByStream` ne renvoie que les fichiers de la source active.
+- Les tables `settings`/`library_*` des bases de source ne sont plus utilisées
+  (conservées : on ne modifie jamais une migration appliquée).
+
+**Migration (transparente, une fois).** Au premier lancement, `app.db` est créée en
+important les `settings` et la Bibliothèque de `tv2026.db` dans la même transaction.
+Puis `credentials.json` et/ou `m3u.json` deviennent des sources (blobs chiffrés
+recopiés tels quels, sans déchiffrement) : celle du mode actif d'avant passe en
+premier, devient active et adopte `tv2026.db` (catalogue, historique, favoris,
+téléchargements intacts) ; elle est nommée d'après l'hôte (sinon « Source 1 »).
+Les anciens fichiers sont supprimés une fois `sources.json` écrit.
+
+**Bascule (`sources:activate`).** Si la connexion est tenue (`download` ou
+`playback`) et sans `force`, rien ne bouge : `{ switched: false, busy }` et l'UI
+demande confirmation. Sinon (ou forcé) : arrêt du planificateur (un enregistrement
+en cours est gardé dans la Bibliothèque), des flux du serveur téléphone, de la
+lecture (progression sauvée dans l'ancienne base), mise en **pause** du
+téléchargement actif (`DownloadManager.suspend()`, le `.part` est conservé) et
+attente de la libération du verrou ; puis fermeture/ouverture de la base, mise à
+jour de `sources.json`, `reconcileOnStartup()`, purge des caches mémoire (EPG,
+import M3U) et redémarrage de la file et du planificateur. Une bascule est refusée
+pendant un rafraîchissement de catalogue (`trackSourceWork`) pour qu'aucun import
+n'écrive dans la mauvaise base. `event:sources:changed` est émis : le renderer
+(`SourcesProvider`) remonte tout l'arbre sous une clé = id de la source active,
+donc chaque écran recharge ses données. Serveur téléphone et TV (OTA) lisent les
+repos/identifiants à chaque requête : ils suivent la source active.
+
+**Suppression.** Une source inactive est retirée avec sa base. La source active ne
+peut être supprimée que si c'est la dernière (sinon : en activer une autre) ; l'app
+revient alors à une base vide.
+
+**UI.** Réglages › Connexion = liste des sources (ajouter, modifier/renommer,
+tester, activer, supprimer avec confirmation). Barre latérale : sélecteur sous le
+logo (nom + type de la source active, menu avec coche sur l'active et « Gérer les
+sources… »), utilisable à la souris et à la télécommande (zone de focus bornée,
+Retour/Échap ferment).
 
 ## ConnectionLock (limite 1 connexion)
 

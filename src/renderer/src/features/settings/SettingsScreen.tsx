@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import type {
   AppSettings,
-  ConnectionTestResult,
-  CredentialsStatus,
   LogEntry,
   LogLevel,
-  M3uInputKind,
   RefreshCatalogResult,
-  SourceType,
   TmdbKeyStatus,
   UpdateStatusEvent
 } from '@shared/index'
@@ -27,10 +23,11 @@ import {
   FocusCheckbox
 } from '../../components/ui'
 import { RemoteTester } from './RemoteTester'
+import { SourcesSection } from './SourcesSection'
 import { PhoneRemoteCard } from './PhoneRemoteCard'
 import { ExtraLibraryDirsCard } from './ExtraLibraryDirsCard'
 import { RecoSettingsCard } from './RecoSettingsCard'
-import { formatDateFromEpochSecs, formatPercent, formatSpeed } from '../../lib/format'
+import { formatPercent, formatSpeed } from '../../lib/format'
 
 /**
  * Fold an update event into the screen's state: a late 'available' (periodic
@@ -83,17 +80,6 @@ const SETTINGS_TABS: Record<SettingsTab, { label: string; hint: string }> = {
   }
 }
 
-const STATUS_LABELS: Record<
-  ConnectionTestResult['status'],
-  { label: string; tone: 'success' | 'danger' | 'warning' | 'neutral' }
-> = {
-  active: { label: 'Compte actif', tone: 'success' },
-  expired: { label: 'Abonnement expiré', tone: 'danger' },
-  banned: { label: 'Compte banni', tone: 'danger' },
-  disabled: { label: 'Compte désactivé', tone: 'danger' },
-  unknown: { label: 'Statut inconnu', tone: 'neutral' }
-}
-
 export function SettingsScreen({
   onCatalogRefreshed,
   onSourceChanged
@@ -103,31 +89,7 @@ export function SettingsScreen({
 }): ReactElement {
   const [tab, setTab] = useState<SettingsTab>('connexion')
   const [showAllVersions, setShowAllVersions] = useState(false)
-  const [creds, setCreds] = useState<CredentialsStatus | null>(null)
   const [settings, setSettings] = useState<AppSettings | null>(null)
-
-  const [baseUrl, setBaseUrl] = useState('')
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-
-  const [savingCreds, setSavingCreds] = useState(false)
-  const [credsMessage, setCredsMessage] = useState<string | null>(null)
-  const [credsError, setCredsError] = useState<string | null>(null)
-
-  // M3U source form state
-  const [m3uInputKind, setM3uInputKind] = useState<M3uInputKind>('url')
-  const [m3uUrl, setM3uUrl] = useState('')
-  const [m3uFilePath, setM3uFilePath] = useState('')
-  const [m3uEpgUrl, setM3uEpgUrl] = useState('')
-  const [pickingM3u, setPickingM3u] = useState(false)
-  const [savingM3u, setSavingM3u] = useState(false)
-  const [m3uMessage, setM3uMessage] = useState<string | null>(null)
-  const [m3uError, setM3uError] = useState<string | null>(null)
-  const [switchingSource, setSwitchingSource] = useState(false)
-
-  const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null)
-  const [testError, setTestError] = useState<string | null>(null)
 
   const [refreshing, setRefreshing] = useState(false)
   const [refreshResult, setRefreshResult] = useState<RefreshCatalogResult | null>(null)
@@ -205,23 +167,7 @@ export function SettingsScreen({
     }
   }, [])
 
-  // Prefill from stored (non-secret) status.
   useEffect(() => {
-    void api()
-      .connection.getCredentialsStatus()
-      .then((r) => {
-        if (r.ok) {
-          setCreds(r.data)
-          setBaseUrl(r.data.baseUrl ?? '')
-          setUsername(r.data.username ?? '')
-          if (r.data.m3u.inputKind) {
-            setM3uInputKind(r.data.m3u.inputKind)
-            if (r.data.m3u.inputKind === 'file' && r.data.m3u.displayLocation) {
-              setM3uFilePath(r.data.m3u.displayLocation)
-            }
-          }
-        }
-      })
     void api()
       .settings.get()
       .then((r) => {
@@ -244,163 +190,6 @@ export function SettingsScreen({
       })
   }, [])
 
-  const handleSaveCreds = useCallback(
-    async (e: FormEvent) => {
-      e.preventDefault()
-      setSavingCreds(true)
-      setCredsMessage(null)
-      setCredsError(null)
-      try {
-        const trimmedUrl = baseUrl.trim().replace(/\/+$/, '')
-        const status = unwrap(
-          await api().connection.setCredentials({
-            baseUrl: trimmedUrl,
-            username: username.trim(),
-            password
-          })
-        )
-        setCreds(status)
-        setBaseUrl(trimmedUrl)
-        setPassword('')
-        setCredsMessage('Identifiants enregistrés (mot de passe chiffré).')
-        setTestResult(null)
-        onSourceChanged?.(false)
-      } catch (err) {
-        setCredsError(describeError(err))
-      } finally {
-        setSavingCreds(false)
-      }
-    },
-    [baseUrl, username, password, onSourceChanged]
-  )
-
-  const handleClearCreds = useCallback(async () => {
-    setCredsError(null)
-    setCredsMessage(null)
-    try {
-      const status = unwrap(await api().connection.clearCredentials())
-      setCreds(status)
-      setUsername('')
-      setPassword('')
-      setBaseUrl('')
-      setTestResult(null)
-      setCredsMessage('Identifiants effacés.')
-      onSourceChanged?.(false)
-    } catch (err) {
-      setCredsError(describeError(err))
-    }
-  }, [onSourceChanged])
-
-  const handleSwitchSource = useCallback(
-    async (next: SourceType) => {
-      if ((settings?.sourceType ?? creds?.sourceType ?? 'xtream') === next) return
-      setSwitchingSource(true)
-      setTestResult(null)
-      setTestError(null)
-      setCredsMessage(null)
-      setCredsError(null)
-      setM3uMessage(null)
-      setM3uError(null)
-      try {
-        const updated = unwrap(await api().settings.set({ sourceType: next }))
-        setSettings(updated)
-        const status = unwrap(await api().connection.getCredentialsStatus())
-        setCreds(status)
-        onSourceChanged?.(true)
-      } catch (err) {
-        setM3uError(describeError(err))
-      } finally {
-        setSwitchingSource(false)
-      }
-    },
-    [settings?.sourceType, creds?.sourceType, onSourceChanged]
-  )
-
-  const handlePickM3uFile = useCallback(async () => {
-    setPickingM3u(true)
-    setM3uError(null)
-    try {
-      const { path } = unwrap(await api().connection.pickM3uFile())
-      if (path) setM3uFilePath(path)
-    } catch (err) {
-      setM3uError(describeError(err))
-    } finally {
-      setPickingM3u(false)
-    }
-  }, [])
-
-  const handleSaveM3u = useCallback(
-    async (e: FormEvent) => {
-      e.preventDefault()
-      setSavingM3u(true)
-      setM3uMessage(null)
-      setM3uError(null)
-      try {
-        const location = m3uInputKind === 'url' ? m3uUrl.trim() : m3uFilePath.trim()
-        if (!location) {
-          setM3uError(
-            m3uInputKind === 'url'
-              ? 'Saisissez l’URL de la playlist M3U.'
-              : 'Sélectionnez un fichier .m3u ou .m3u8 local.'
-          )
-          return
-        }
-        const status = unwrap(
-          await api().connection.setM3uConfig({
-            inputKind: m3uInputKind,
-            location,
-            epgUrl: m3uEpgUrl.trim() || null
-          })
-        )
-        setCreds(status)
-        if (m3uInputKind === 'url') setM3uUrl('')
-        setM3uEpgUrl('')
-        setTestResult(null)
-        setM3uMessage(
-          m3uInputKind === 'url'
-            ? 'Playlist M3U enregistrée (URL chiffrée localement).'
-            : 'Fichier M3U enregistré.'
-        )
-        onSourceChanged?.(false)
-      } catch (err) {
-        setM3uError(describeError(err))
-      } finally {
-        setSavingM3u(false)
-      }
-    },
-    [m3uInputKind, m3uUrl, m3uFilePath, m3uEpgUrl, onSourceChanged]
-  )
-
-  const handleClearM3u = useCallback(async () => {
-    setM3uError(null)
-    setM3uMessage(null)
-    try {
-      const status = unwrap(await api().connection.clearM3uConfig())
-      setCreds(status)
-      setM3uUrl('')
-      setM3uFilePath('')
-      setM3uEpgUrl('')
-      setTestResult(null)
-      setM3uMessage('Configuration M3U effacée.')
-      onSourceChanged?.(true)
-    } catch (err) {
-      setM3uError(describeError(err))
-    }
-  }, [onSourceChanged])
-
-  const handleTest = useCallback(async () => {
-    setTesting(true)
-    setTestError(null)
-    setTestResult(null)
-    try {
-      setTestResult(unwrap(await api().connection.test()))
-    } catch (err) {
-      setTestError(describeError(err))
-    } finally {
-      setTesting(false)
-    }
-  }, [])
-
   const handlePickDir = useCallback(async () => {
     setPickingDir(true)
     try {
@@ -410,7 +199,7 @@ export function SettingsScreen({
         setSettings(next)
       }
     } catch (err) {
-      setCredsError(describeError(err))
+      setChunkedMessage(describeError(err))
     } finally {
       setPickingDir(false)
     }
@@ -679,10 +468,6 @@ export function SettingsScreen({
     }
   }, [])
 
-  const statusInfo = testResult ? STATUS_LABELS[testResult.status] : null
-  const encryptionUnavailable = creds && !creds.encryptionAvailable
-  const activeSource: SourceType = settings?.sourceType ?? creds?.sourceType ?? 'xtream'
-
   const [testerOpen, setTesterOpen] = useState(false)
 
   return (
@@ -712,264 +497,8 @@ export function SettingsScreen({
         ))}
       </nav>
 
-      {/* Connexion */}
-      {tab === 'connexion' && (
-        <section className="rounded-2xl border border-gray-800 bg-surface-raised p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-medium text-gray-100">Source IPTV</h2>
-              <p className="mt-1 text-xs text-gray-500">
-                {activeSource === 'xtream'
-                  ? 'Le mot de passe est chiffré localement (safeStorage) et n’est jamais renvoyé en clair.'
-                  : 'Les URLs M3U et EPG sont chiffrées localement (safeStorage) et ne sont jamais renvoyées en clair.'}
-              </p>
-            </div>
-            <div className="inline-flex rounded-lg border border-white/10 bg-surface-sunken p-1">
-              {(['xtream', 'm3u'] as const).map((kind) => (
-                <FocusButton
-                  key={kind}
-                  type="button"
-                  disabled={switchingSource}
-                  onClick={() => void handleSwitchSource(kind)}
-                  className={
-                    'rounded-md px-3 py-1.5 text-xs font-medium transition-colors ' +
-                    (activeSource === kind
-                      ? 'bg-accent text-accent-fg'
-                      : 'text-gray-300 hover:bg-white/[0.08]')
-                  }
-                  aria-pressed={activeSource === kind}
-                >
-                  {kind === 'xtream' ? 'Xtream Codes' : 'Playlist M3U'}
-                </FocusButton>
-              ))}
-            </div>
-          </div>
-
-          {encryptionUnavailable && (
-            <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-              Le chiffrement OS n’est pas disponible sur cette machine — les identifiants et URLs
-              distantes ne pourront pas être stockés de façon sécurisée.
-            </div>
-          )}
-
-          {activeSource === 'xtream' ? (
-            <form className="mt-4 space-y-4" onSubmit={handleSaveCreds}>
-              <Field
-                label="URL de base"
-                hint="Ex. http://mon-panel.exemple:8080 (sans barre finale)"
-              >
-                <TextInput
-                  type="url"
-                  inputMode="url"
-                  autoComplete="off"
-                  placeholder="http://exemple.com:8080"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  required
-                />
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Identifiant">
-                  <TextInput
-                    autoComplete="off"
-                    placeholder="utilisateur"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    required
-                  />
-                </Field>
-                <Field
-                  label="Mot de passe"
-                  hint={
-                    creds?.hasXtreamCredentials
-                      ? 'Un mot de passe est déjà enregistré ; ressaisissez-le pour le modifier.'
-                      : undefined
-                  }
-                >
-                  <TextInput
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                  />
-                </Field>
-              </div>
-
-              {credsError && <p className="text-sm text-red-300">{credsError}</p>}
-              {credsMessage && <p className="text-sm text-emerald-300">{credsMessage}</p>}
-
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" variant="primary" loading={savingCreds}>
-                  Enregistrer
-                </Button>
-                <Button type="button" variant="secondary" onClick={handleTest} loading={testing}>
-                  Tester la connexion
-                </Button>
-                {creds?.hasXtreamCredentials && (
-                  <Button type="button" variant="ghost" onClick={handleClearCreds}>
-                    Effacer
-                  </Button>
-                )}
-              </div>
-            </form>
-          ) : (
-            <form className="mt-4 space-y-4" onSubmit={handleSaveM3u}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-gray-400">Type de playlist :</span>
-                {(['url', 'file'] as const).map((k) => (
-                  <FocusButton
-                    key={k}
-                    type="button"
-                    onClick={() => setM3uInputKind(k)}
-                    className={
-                      'rounded-md px-2.5 py-1 text-xs transition-colors ' +
-                      (m3uInputKind === k
-                        ? 'bg-accent/20 font-medium text-accent-hover'
-                        : 'bg-white/[0.06] text-gray-300 hover:bg-white/[0.12]')
-                    }
-                    aria-pressed={m3uInputKind === k}
-                  >
-                    {k === 'url' ? 'URL distante' : 'Fichier local (.m3u / .m3u8)'}
-                  </FocusButton>
-                ))}
-              </div>
-
-              {m3uInputKind === 'url' ? (
-                <Field
-                  label="URL de la playlist M3U / M3U8"
-                  hint={
-                    creds?.m3u.hasConfig && creds.m3u.inputKind === 'url'
-                      ? `Enregistrée (chiffrée) : ${creds.m3u.displayLocation ?? '…'} — saisissez une nouvelle URL pour la remplacer.`
-                      : 'Ex. https://exemple.com/playlist.m3u8 (détection auto Direct / Films / Séries).'
-                  }
-                >
-                  <TextInput
-                    type="url"
-                    inputMode="url"
-                    autoComplete="off"
-                    placeholder="https://exemple.com/playlist.m3u8"
-                    value={m3uUrl}
-                    onChange={(e) => setM3uUrl(e.target.value)}
-                    required
-                  />
-                </Field>
-              ) : (
-                <Field
-                  label="Fichier M3U / M3U8 local"
-                  hint="Sélectionnez un fichier sur cet ordinateur."
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <code className="flex-1 truncate rounded-lg border border-white/10 bg-surface-sunken px-3 py-2 text-sm text-gray-300">
-                      {m3uFilePath || 'Aucun fichier sélectionné'}
-                    </code>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      icon={<IconFolder size={16} />}
-                      onClick={handlePickM3uFile}
-                      loading={pickingM3u}
-                    >
-                      Choisir…
-                    </Button>
-                  </div>
-                </Field>
-              )}
-
-              <Field
-                label="URL du guide EPG XMLTV (optionnel)"
-                hint={
-                  creds?.m3u.displayEpgUrl
-                    ? `Guide configuré (chiffré) : ${creds.m3u.displayEpgUrl} — laissez vide pour supprimer, ou saisissez une nouvelle URL.`
-                    : 'Supporte .xml et .xml.gz. Si laissé vide, l’attribut url-tvg de la playlist est utilisé automatiquement.'
-                }
-              >
-                <TextInput
-                  type="url"
-                  inputMode="url"
-                  autoComplete="off"
-                  placeholder="https://exemple.com/epg.xml.gz"
-                  value={m3uEpgUrl}
-                  onChange={(e) => setM3uEpgUrl(e.target.value)}
-                />
-              </Field>
-
-              {m3uError && <p className="text-sm text-red-300">{m3uError}</p>}
-              {m3uMessage && <p className="text-sm text-emerald-300">{m3uMessage}</p>}
-
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" variant="primary" loading={savingM3u}>
-                  Enregistrer
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleTest}
-                  loading={testing}
-                  disabled={!creds?.m3u.hasConfig}
-                >
-                  Tester la playlist
-                </Button>
-                {creds?.m3u.hasConfig && (
-                  <Button type="button" variant="ghost" onClick={handleClearM3u}>
-                    Effacer
-                  </Button>
-                )}
-              </div>
-            </form>
-          )}
-
-          {/* Résultat du test */}
-          {(testResult || testError) && (
-            <div className="mt-4 rounded-lg border border-white/10 bg-surface-sunken p-4">
-              {testError ? (
-                <p className="text-sm text-red-300">{testError}</p>
-              ) : testResult?.m3uSummary ? (
-                <div className="space-y-2 text-sm">
-                  <div className="flex items-center gap-2">
-                    <Badge tone="success">Playlist M3U valide</Badge>
-                    {testResult.m3uSummary.hasEpgUrl && <Badge tone="neutral">Guide XMLTV</Badge>}
-                  </div>
-                  <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-gray-400">
-                    <dt>Chaînes (Direct)</dt>
-                    <dd className="text-gray-200">{testResult.m3uSummary.live}</dd>
-                    <dt>Films (VOD)</dt>
-                    <dd className="text-gray-200">{testResult.m3uSummary.movies}</dd>
-                    <dt>Séries</dt>
-                    <dd className="text-gray-200">{testResult.m3uSummary.series}</dd>
-                    <dt>Total des flux</dt>
-                    <dd className="text-gray-200">{testResult.m3uSummary.total}</dd>
-                  </dl>
-                  <p className="text-xs text-gray-500">
-                    Lancez « Tout mettre à jour » (barre de gauche) ou rafraîchissez dans l’onglet
-                    Catalogues pour importer la playlist.
-                  </p>
-                </div>
-              ) : testResult && statusInfo ? (
-                <div className="space-y-2 text-sm">
-                  <div className="flex items-center gap-2">
-                    <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
-                    {testResult.isTrial && <Badge tone="warning">Essai</Badge>}
-                  </div>
-                  <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-gray-400">
-                    <dt>Expiration</dt>
-                    <dd className="text-gray-200">
-                      {testResult.expiresAt == null
-                        ? 'Illimité / inconnu'
-                        : formatDateFromEpochSecs(testResult.expiresAt)}
-                    </dd>
-                    <dt>Connexions max.</dt>
-                    <dd className="text-gray-200">{testResult.maxConnections ?? '—'}</dd>
-                    <dt>Connexions actives</dt>
-                    <dd className="text-gray-200">{testResult.activeConnections ?? '—'}</dd>
-                  </dl>
-                </div>
-              ) : null}
-            </div>
-          )}
-        </section>
-      )}
+      {/* Connexion : les sources IPTV */}
+      {tab === 'connexion' && <SourcesSection onSourcesEdited={() => onSourceChanged?.(false)} />}
 
       {/* Dossier de téléchargement */}
       {tab === 'telechargements' && (

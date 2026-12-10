@@ -2,10 +2,15 @@
  * Typed repository for library_items: the video files on disk shown in the
  * Bibliothèque. Filled by finished downloads / recordings, the one-time
  * backfill from download_history and the folder scan ("Actualiser").
+ *
+ * Lives in the APP database: files on disk stay listed and playable whatever
+ * the active IPTV source. Each row remembers the source its stream/series ids
+ * refer to (`source_id`); under another source those ids are hidden so they
+ * never point at (or record progress on) an unrelated title.
  */
 
 import type { LibraryItem, LibraryKind, LibrarySource } from '@shared/index'
-import { getDb } from './db'
+import { getActiveSourceId, getAppDb as getDb } from './db'
 import { pathKey } from '../library/libraryLogic'
 
 interface LibraryRow {
@@ -23,15 +28,22 @@ interface LibraryRow {
   size_bytes: number | null
   container_extension: string | null
   added_at: number
+  source_id: string | null
+}
+
+/** True when the row's provider ids belong to the active source (or are untagged). */
+function idsVisible(r: LibraryRow): boolean {
+  return r.source_id === null || r.source_id === getActiveSourceId()
 }
 
 function mapRow(r: LibraryRow): LibraryItem {
+  const own = idsVisible(r)
   return {
     id: r.id,
     kind: r.kind,
     source: r.source,
-    streamId: r.stream_id,
-    seriesId: r.series_id,
+    streamId: own ? r.stream_id : null,
+    seriesId: own ? r.series_id : null,
     seriesName: r.series_name,
     season: r.season,
     episode: r.episode,
@@ -53,7 +65,8 @@ export function upsertLibraryItem(item: NewLibraryItem): LibraryItem {
   if (existing) {
     db.prepare(
       `UPDATE library_items SET kind = ?, source = ?, stream_id = ?, series_id = ?, series_name = ?,
-         season = ?, episode = ?, title = ?, image = ?, size_bytes = ?, container_extension = ?
+         season = ?, episode = ?, title = ?, image = ?, size_bytes = ?, container_extension = ?,
+         source_id = ?
        WHERE id = ?`
     ).run(
       item.kind,
@@ -67,6 +80,7 @@ export function upsertLibraryItem(item: NewLibraryItem): LibraryItem {
       item.image,
       item.sizeBytes,
       item.containerExtension,
+      getActiveSourceId(),
       existing.id
     )
     return getLibraryItem(existing.id)!
@@ -75,8 +89,8 @@ export function upsertLibraryItem(item: NewLibraryItem): LibraryItem {
     .prepare(
       `INSERT INTO library_items
          (kind, source, stream_id, series_id, series_name, season, episode, title, image,
-          file_path, size_bytes, container_extension, added_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          file_path, size_bytes, container_extension, added_at, source_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       item.kind,
@@ -91,7 +105,8 @@ export function upsertLibraryItem(item: NewLibraryItem): LibraryItem {
       item.filePath,
       item.sizeBytes,
       item.containerExtension,
-      item.addedAt ?? Date.now()
+      item.addedAt ?? Date.now(),
+      getActiveSourceId()
     )
   return getLibraryItem(Number(info.lastInsertRowid))!
 }
@@ -117,9 +132,11 @@ export function findLibraryItemByStream(
 ): LibraryItem | null {
   const row = getDb()
     .prepare(
-      'SELECT * FROM library_items WHERE stream_id = ? AND kind = ? ORDER BY added_at DESC, id DESC LIMIT 1'
+      `SELECT * FROM library_items
+       WHERE stream_id = ? AND kind = ? AND (source_id IS NULL OR source_id = ?)
+       ORDER BY added_at DESC, id DESC LIMIT 1`
     )
-    .get(streamId, kind) as LibraryRow | undefined
+    .get(streamId, kind, getActiveSourceId()) as LibraryRow | undefined
   return row ? mapRow(row) : null
 }
 
@@ -156,4 +173,11 @@ export function setLibraryFlag(key: string, value: string): void {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
     )
     .run(key, value)
+}
+
+/** Attach untagged rows (imported from the single-source era) to a source. */
+export function tagUntaggedItems(sourceId: string): number {
+  return getDb()
+    .prepare('UPDATE library_items SET source_id = ? WHERE source_id IS NULL')
+    .run(sourceId).changes
 }

@@ -5,7 +5,7 @@
 
 import type { AppSettings } from '@shared/index'
 import { DEFAULT_SETTINGS } from '@shared/index'
-import { getDb } from './db'
+import { getAppDb as getDb } from './db'
 
 /** Read all settings, merged over defaults. */
 export function getSettings(): AppSettings {

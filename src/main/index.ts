@@ -12,7 +12,9 @@
 import { join } from 'path'
 import { app, BrowserWindow, Menu, nativeImage, screen, session, shell, Tray } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import { initDatabase, closeDatabase, downloadsRepo, settingsRepo } from './store'
+import { closeDatabase, downloadsRepo, settingsRepo } from './store'
+import { initSources } from './sources/sourceManager'
+import { wireSources } from './sources/wireSources'
 import {
   registerIpcHandlers,
   unregisterIpcHandlers,
@@ -32,12 +34,7 @@ import { initAutoUpdates } from './updater'
 import { appLog } from './log/logger'
 import { EventChannels } from '@shared/index'
 import { parseLaunchFlags } from './app/launchFlags'
-import {
-  isAppQuitting,
-  markAppQuitting,
-  registerTraySync,
-  requestAppQuit
-} from './app/lifecycle'
+import { isAppQuitting, markAppQuitting, registerTraySync, requestAppQuit } from './app/lifecycle'
 import { releaseAllKeepAwake, setSystemKeepAwake } from './player/keepAwake'
 import {
   initTvMode,
@@ -98,9 +95,7 @@ function syncTray(): void {
     status.running && status.baseUrl
       ? `Télécommande active : ${status.baseUrl}`
       : 'Télécommande téléphone désactivée'
-  tray.setToolTip(
-    status.running && status.baseUrl ? `TV2026 — ${status.baseUrl}` : 'TV2026'
-  )
+  tray.setToolTip(status.running && status.baseUrl ? `TV2026 — ${status.baseUrl}` : 'TV2026')
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Ouvrir TV2026', click: () => showMainWindow() },
@@ -286,8 +281,9 @@ if (!gotLock) {
       appLog.error('app', `Processus ${details.type} terminé : ${details.reason}`)
     })
 
-    // Initialize store + reconcile any download left mid-flight by a crash.
-    initDatabase()
+    // Initialize store (app DB + the active IPTV source's DB, migrating the
+    // single-source layout once) + reconcile any download left mid-flight by a crash.
+    initSources()
     downloadsRepo.reconcileOnStartup()
     // Bibliothèque: once per install, list the downloads already on disk.
     void backfillLibraryOnce()
@@ -355,6 +351,9 @@ if (!gotLock) {
     // the app was closed. Runs only while the app is open (background = later).
     reminderScheduler.attach(makeEmitter(getWindows), getWindows)
     reminderScheduler.start()
+
+    // IPTV source switch: stops/pauses the connection users, swaps the source DB.
+    wireSources(makeEmitter(getWindows))
 
     app.on('browser-window-created', (_, window) => {
       optimizer.watchWindowShortcuts(window)

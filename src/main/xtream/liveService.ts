@@ -12,6 +12,7 @@ import { parseXmltvByteStream } from './xmltv'
 import { appLog } from '../log/logger'
 import { withRefreshLog } from './refreshLog'
 import { isM3uSource, refreshM3uAll, resolveM3uEpgUrl } from '../m3u/m3uService'
+import { trackSourceWork } from '../sources/sourceWork'
 
 /** A populated live cache exists if it has at least one channel. */
 export function isLivePopulated(): boolean {
@@ -22,7 +23,12 @@ export function isLivePopulated(): boolean {
  * Refresh the live cache from the provider: categories + the full channel list.
  * Single-connection-safe (only player_api.php metadata, sequential).
  */
-export async function refreshLive(force: boolean): Promise<RefreshLiveResult> {
+/** Source-bound: blocks a source switch while it runs (see sources/sourceWork). */
+export function refreshLive(force: boolean): Promise<RefreshLiveResult> {
+  return trackSourceWork(() => refreshLiveImpl(force))
+}
+
+async function refreshLiveImpl(force: boolean): Promise<RefreshLiveResult> {
   if (!force && isLivePopulated()) {
     const counts = liveRepo.liveCounts()
     return { categories: counts.categories, channels: counts.channels, refreshedAt: Date.now() }
@@ -146,7 +152,12 @@ let guideInFlight: Promise<number> | null = null
  * the body through the parser (never holds the raw file). Concurrent calls
  * share one download. Returns the number of programmes stored.
  */
+/** Source-bound: blocks a source switch while it runs (see sources/sourceWork). */
 export function refreshGuide(): Promise<number> {
+  return trackSourceWork(() => refreshGuideImpl())
+}
+
+function refreshGuideImpl(): Promise<number> {
   if (!guideInFlight) {
     guideInFlight = downloadGuide().finally(() => {
       guideInFlight = null

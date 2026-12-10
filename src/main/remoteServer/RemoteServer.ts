@@ -978,6 +978,12 @@ export class RemoteServer {
     this.deps?.log('info', `Télécommande téléphone démarrée sur le port ${this.boundPort}`)
   }
 
+  /** IPTV source switch: end every phone stream that uses the provider connection. */
+  releaseProviderStreams(): void {
+    this.abortAllProxies()
+    this.stopAllHls()
+  }
+
   /** Synchronous shutdown hook for Electron `before-quit` (SIGKILL ffmpeg + close sockets). */
   disposeForShutdown(): void {
     if (this.heartbeatTimer) {

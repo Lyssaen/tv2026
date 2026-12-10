@@ -1,6 +1,7 @@
 /** Barrel for the shared contract layer. Import from '@shared' everywhere. */
 export * from './types/common'
 export * from './types/settings'
+export * from './types/sources'
 export * from './types/catalog'
 export * from './types/series'
 export * from './types/live'

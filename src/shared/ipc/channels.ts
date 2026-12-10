@@ -25,11 +25,14 @@ export const InvokeChannels = {
   // --- connection / settings ---
   CONNECTION_TEST: 'connection:test',
   CREDENTIALS_GET: 'credentials:get', // returns status only, never the password
-  CREDENTIALS_SET: 'credentials:set',
-  CREDENTIALS_CLEAR: 'credentials:clear',
-  M3U_SET: 'm3u:set',
-  M3U_CLEAR: 'm3u:clear',
   M3U_PICK_FILE: 'm3u:pickFile',
+  // --- IPTV sources (several named sources, one active) ---
+  SOURCES_LIST: 'sources:list',
+  SOURCES_ADD: 'sources:add',
+  SOURCES_UPDATE: 'sources:update',
+  SOURCES_REMOVE: 'sources:remove',
+  SOURCES_ACTIVATE: 'sources:activate', // switch the active source (stops/pauses if forced)
+  SOURCES_TEST: 'sources:test', // test any source, active or not
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
   PICK_DOWNLOAD_DIR: 'settings:pickDownloadDir',
@@ -150,6 +153,8 @@ export const EventChannels = {
   APP_BACK: 'event:app:back',
   /** Connection lock state changed (e.g. download paused for playback). */
   CONNECTION_BUSY: 'event:connection:busy',
+  /** Sources list or active source changed (the renderer reloads on a switch). */
+  SOURCES_CHANGED: 'event:sources:changed',
   /** A reminder/recording row changed (status / filePath). */
   REMINDER_UPDATED: 'event:reminder:updated',
   /** A reminder notification was clicked → open/play the channel. */

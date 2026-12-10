@@ -17,7 +17,7 @@ import { appLog } from '../log/logger'
 import { resolveStreamTarget } from '../m3u/m3uService'
 import { playerController } from '../player/PlayerController'
 import * as credentials from '../secrets/credentials'
-import * as m3uConfig from '../secrets/m3uConfig'
+import * as sourceRegistry from '../secrets/sourceRegistry'
 import {
   catalogRepo,
   downloadsRepo,
@@ -38,29 +38,12 @@ export function wireRemoteServer(emit: EventEmitterFn): void {
   remoteServer.attach({
     platform: process.platform,
     emit,
+    // Every stored source (not only the active one) plus the dev `.env` fallback.
     getForbiddenUrlTokens: () => {
-      const tokens: string[] = []
+      const tokens = sourceRegistry.allSecretTokens()
       const creds = credentials.getCredentials()
-      if (creds) {
-        if (creds.username) tokens.push(creds.username)
-        if (creds.password) tokens.push(creds.password)
-      }
-      const m3u = m3uConfig.getM3uConfig()
-      if (m3u && m3u.inputKind === 'url') {
-        try {
-          const u = new URL(m3u.location)
-          if (u.username) tokens.push(u.username)
-          if (u.password) tokens.push(u.password)
-          for (const [k, v] of u.searchParams.entries()) {
-            if (/^(?:username|user|password|pass|token|key|auth|secret)$/i.test(k) && v.length >= 3) {
-              tokens.push(v)
-            }
-          }
-        } catch {
-          // ignore unparseable URL
-        }
-      }
-      return tokens
+      if (creds) tokens.push(creds.username, creds.password)
+      return tokens.filter((t) => t.length > 0)
     },
     log: (level, message) => appLog[level]('remote', message),
 
@@ -110,7 +93,8 @@ export function wireRemoteServer(emit: EventEmitterFn): void {
       if (!settings.downloadDir) {
         return {
           ok: false,
-          message: 'Aucun dossier de téléchargement configuré dans TV2026 (Réglages → Téléchargements).'
+          message:
+            'Aucun dossier de téléchargement configuré dans TV2026 (Réglages → Téléchargements).'
         }
       }
       if (!credentials.getCredentialsStatus().hasCredentials) {
@@ -120,7 +104,9 @@ export function wireRemoteServer(emit: EventEmitterFn): void {
         const movie = catalogRepo.getStream(streamId)
         if (!movie) return { ok: false, message: 'Film introuvable dans le catalogue.' }
         const rawExt = movie.containerExtension.replace(/[^a-z0-9]/gi, '').toLowerCase()
-        const ext = /^(?:mkv|mp4|avi|ts|m4v|mov|webm|flv|mpg|mpeg|wmv)$/.test(rawExt) ? rawExt : 'mkv'
+        const ext = /^(?:mkv|mp4|avi|ts|m4v|mov|webm|flv|mpg|mpeg|wmv)$/.test(rawExt)
+          ? rawExt
+          : 'mkv'
         const safeName = sanitizeFileName(`${movie.name}.${ext}`)
         const destDir = join(settings.downloadDir, downloadSubfolder('movie'))
         const destPath = assertPathWithin(join(destDir, safeName), settings.downloadDir)
@@ -206,7 +192,7 @@ export function wireRemoteServer(emit: EventEmitterFn): void {
       release: (token) => connectionLock.release(token)
     },
 
-    getXtreamCredentials: () =>
-      settingsRepo.getSettings().sourceType === 'xtream' ? credentials.getCredentials() : null
+    // Null when the active source is an M3U playlist.
+    getXtreamCredentials: () => credentials.getCredentials()
   })
 }

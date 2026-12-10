@@ -18,12 +18,17 @@ import type {
   AppSettings,
   ConnectionTestResult,
   CredentialsStatus,
-  M3uConfigInput,
   TmdbKeyStatus,
   UpdateCheckOutcome,
-  UpdateStatusEvent,
-  XtreamCredentials
+  UpdateStatusEvent
 } from '../types/settings'
+import type {
+  ActivateSourceRequest,
+  ActivateSourceResult,
+  AddSourceRequest,
+  SourcesState,
+  UpdateSourceRequest
+} from '../types/sources'
 import type {
   ListStreamsRequest,
   RefreshCatalogRequest,
@@ -120,11 +125,19 @@ export interface ConnectionApi {
   test(): Promise<Result<ConnectionTestResult>>
   /** Stored-credentials / source status (never exposes passwords or raw M3U URLs). */
   getCredentialsStatus(): Promise<Result<CredentialsStatus>>
-  setCredentials(creds: XtreamCredentials): Promise<Result<CredentialsStatus>>
-  clearCredentials(): Promise<Result<CredentialsStatus>>
-  setM3uConfig(cfg: M3uConfigInput): Promise<Result<CredentialsStatus>>
-  clearM3uConfig(): Promise<Result<CredentialsStatus>>
   pickM3uFile(): Promise<Result<{ path: string | null }>>
+}
+
+/** Several named IPTV sources; one active at a time (secrets never cross IPC). */
+export interface SourcesApi {
+  list(): Promise<Result<SourcesState>>
+  add(req: AddSourceRequest): Promise<Result<SourcesState>>
+  update(req: UpdateSourceRequest): Promise<Result<SourcesState>>
+  remove(id: string): Promise<Result<SourcesState>>
+  /** Switch the active source. Busy connection + no `force` → `{ switched: false, busy }`. */
+  activate(req: ActivateSourceRequest): Promise<Result<ActivateSourceResult>>
+  test(id: string): Promise<Result<ConnectionTestResult>>
+  onChanged(cb: (state: SourcesState) => void): Unsubscribe
 }
 
 export interface SettingsApi {
@@ -346,6 +359,7 @@ export interface RemoteServerApi {
 export interface RendererApi {
   app: AppApi
   connection: ConnectionApi
+  sources: SourcesApi
   settings: SettingsApi
   tmdb: TmdbApi
   catalog: CatalogApi
