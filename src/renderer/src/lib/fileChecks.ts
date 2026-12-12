@@ -5,12 +5,14 @@
  * poster after the list was reloaded.
  */
 import { useSyncExternalStore } from 'react'
-import type { VideoInfo } from '@shared/index'
+import type { MediaTracks, VideoInfo } from '@shared/index'
 
 export interface KnownFileCheck {
   sizeBytes: number
   durationSecs: number | null
   video: VideoInfo | null
+  /** Audio / subtitle tracks once analysed (they win over the title tags). */
+  tracks?: MediaTracks | null
 }
 
 const checks = new Map<number, KnownFileCheck>()

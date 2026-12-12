@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import type { RecoItem } from '@shared/index'
 import { displayName } from '@shared/displayName'
-import type { FavoriteItem, VodCategory, VodStream, WatchProgress } from '@shared/index'
+import type { FavoriteItem, LangFilter, VodCategory, VodStream, WatchProgress } from '@shared/index'
 import { api, unwrap } from '../../lib/ipc'
 import { useAsync, useDebounced } from '../../lib/hooks'
 import { useDownloads } from '../../lib/downloads'
@@ -25,7 +25,7 @@ import { CategorySidebar } from './CategorySidebar'
 import { PosterGrid } from './PosterGrid'
 import { useStreamFeed } from './useStreamFeed'
 import { ForYouGrid } from './ForYouGrid'
-import { BrowseTitle, Chip, FOR_YOU_CATEGORY_ID } from './BrowseHeader'
+import { BrowseTitle, Chip, FOR_YOU_CATEGORY_ID, LangFilterChips } from './BrowseHeader'
 import { recoToVod } from '../home/HomeScreen'
 
 type SortBy = 'name' | 'addedAt' | 'rating' | 'year'
@@ -70,6 +70,8 @@ export function CatalogScreen({
   const query = useDebounced(rawQuery, 300)
   const [sort, setSort] = useState<`${SortBy}:${'asc' | 'desc'}`>('addedAt:desc')
   const [sortBy, sortDir] = sort.split(':') as [SortBy, 'asc' | 'desc']
+  const [lang, setLang] = useState<LangFilter>({ audio: null, subFr: false })
+  const langActive = Boolean(lang.audio) || Boolean(lang.subFr)
 
   const { downloadedStreamIds } = useDownloads()
   const { scope } = useConnections()
@@ -99,7 +101,9 @@ export function CatalogScreen({
     query: isPinned ? '' : query,
     sortBy,
     sortDir,
-    sourceScope: scope
+    sourceScope: scope,
+    langAudio: isPinned ? null : (lang.audio ?? null),
+    subFr: isPinned ? false : Boolean(lang.subFr)
   })
 
   // Remote control: once the first page is there, the grid takes the selection
@@ -181,6 +185,12 @@ export function CatalogScreen({
               </Chip>
             ))}
           </div>
+          <LangFilterChips
+            value={lang}
+            onChange={setLang}
+            disabled={isPinned}
+            focusKeyPrefix="catalog"
+          />
         </FocusZone>
 
         {/* Header line */}
@@ -233,7 +243,18 @@ export function CatalogScreen({
           ) : feed.error ? (
             <ErrorState message={feed.error} onRetry={feed.reload} retryLabel="Réessayer" />
           ) : feed.items.length === 0 ? (
-            isSearching ? (
+            langActive ? (
+              <EmptyState
+                icon={<IconFilm size={36} />}
+                title="Aucun film pour ces filtres"
+                description="Aucun film n’est indiqué dans cette langue ici. Les titres sans indication de langue n’apparaissent que dans « Toutes »."
+                action={
+                  <Button onClick={() => setLang({ audio: null, subFr: false })}>
+                    Toutes les langues
+                  </Button>
+                }
+              />
+            ) : isSearching ? (
               <EmptyState
                 icon={<IconSearch size={36} />}
                 title="Aucun résultat"

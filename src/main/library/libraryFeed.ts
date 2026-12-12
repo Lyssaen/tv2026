@@ -7,6 +7,7 @@ import { existsSync, statSync } from 'fs'
 import type { DownloadItem } from '@shared/index'
 import { catalogRepo, downloadsRepo, libraryRepo, seriesRepo } from '../store'
 import { appLog } from '../log/logger'
+import { kickLibraryProbe } from './libraryProbe'
 import { MIN_VIDEO_BYTES, parseEpisodeName, pickBackfillRows } from './libraryLogic'
 
 const BACKFILL_FLAG = 'backfilled'
@@ -38,6 +39,8 @@ export function addCompletedDownload(item: DownloadItem): void {
       sizeBytes: sizeOf(item.destPath) ?? item.totalBytes,
       containerExtension: item.containerExtension
     })
+    // Read its audio / subtitle tracks in the background.
+    kickLibraryProbe()
   } catch (e) {
     appLog.warn('library', `Ajout à la bibliothèque impossible : ${(e as Error).message}`)
   }

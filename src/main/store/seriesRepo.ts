@@ -12,8 +12,10 @@ import type {
   SeriesInfo,
   SeriesStream
 } from '@shared/index'
+import { LANG_TAGS_VERSION, languageTagsFor } from '@shared/languages'
 import { getDb } from './db'
 import { nameRelevanceOrder, nameSearch } from './searchText'
+import { langClause } from './langFilter'
 
 interface CategoryRow {
   source_id: string
@@ -34,6 +36,8 @@ interface SeriesRow {
   last_modified: number | null
   plot: string | null
   genre: string | null
+  lang_audio?: string | null
+  lang_subfr?: number | null
 }
 
 function normalizeSourceIds(sourceIds?: readonly string[]): string[] {
@@ -66,7 +70,9 @@ function mapSeries(r: SeriesRow): SeriesStream {
     year: r.year,
     lastModified: r.last_modified,
     plot: r.plot,
-    genre: r.genre
+    genre: r.genre,
+    langAudio: (r.lang_audio ?? null) as SeriesStream['langAudio'],
+    subFr: Boolean(r.lang_subfr)
   }
 }
 
@@ -123,10 +129,15 @@ export function upsertSeries(series: SeriesStream[], sourceId = DEFAULT_SOURCE_I
   const now = Date.now()
   const stmt = db.prepare(
     `INSERT INTO series
-       (source_id, series_id, name, cover, rating, category_id, year, last_modified, plot, genre, updated_at)
+       (source_id, series_id, name, cover, rating, category_id, year, last_modified, plot, genre, updated_at,
+        lang_audio, lang_subfr, lang_v)
      VALUES
-       (@sourceId, @seriesId, @name, @cover, @rating, @categoryId, @year, @lastModified, @plot, @genre, @now)
+       (@sourceId, @seriesId, @name, @cover, @rating, @categoryId, @year, @lastModified, @plot, @genre, @now,
+        @langAudio, @langSubFr, @langV)
      ON CONFLICT(source_id, series_id) DO UPDATE SET
+       lang_audio    = excluded.lang_audio,
+       lang_subfr    = excluded.lang_subfr,
+       lang_v        = excluded.lang_v,
        name          = excluded.name,
        cover         = excluded.cover,
        rating        = excluded.rating,
@@ -138,23 +149,30 @@ export function upsertSeries(series: SeriesStream[], sourceId = DEFAULT_SOURCE_I
        updated_at    = excluded.updated_at`
   )
   const tx = db.transaction((items: SeriesStream[]) => {
-    const knownCatsBySource = new Map<string, Set<string>>()
-    const getKnownCats = (sid: string): Set<string> => {
-      let set = knownCatsBySource.get(sid)
-      if (!set) {
+    // Category names per source: FK check (unknown category → NULL) and the
+    // language tags of the category ("SÉRIES VOSTFR").
+    const catNamesBySource = new Map<string, Map<string, string>>()
+    const getCatNames = (sid: string): Map<string, string> => {
+      let names = catNamesBySource.get(sid)
+      if (!names) {
         const rows = db
-          .prepare('SELECT category_id FROM series_categories WHERE source_id = ?')
-          .all(sid) as { category_id: string }[]
-        set = new Set(rows.map((r) => r.category_id))
-        knownCatsBySource.set(sid, set)
+          .prepare('SELECT category_id, category_name FROM series_categories WHERE source_id = ?')
+          .all(sid) as { category_id: string; category_name: string }[]
+        names = new Map(rows.map((r) => [r.category_id, r.category_name]))
+        catNamesBySource.set(sid, names)
       }
-      return set
+      return names
     }
     for (const s of items) {
       const sid = s.sourceId ?? sourceId
-      const catId = s.categoryId && getKnownCats(sid).has(s.categoryId) ? s.categoryId : null
+      const names = getCatNames(sid)
+      const catId = s.categoryId && names.has(s.categoryId) ? s.categoryId : null
+      const tags = languageTagsFor(s.name, catId ? (names.get(catId) ?? null) : null)
       stmt.run({
         sourceId: sid,
+        langAudio: tags.audio,
+        langSubFr: tags.subFr ? 1 : 0,
+        langV: LANG_TAGS_VERSION,
         seriesId: s.seriesId,
         name: s.name,
         cover: s.cover,
@@ -198,6 +216,11 @@ export function listSeries(
     clauses.push('category_id = ?')
     params.push(req.categoryId)
   }
+  const lang = langClause(req.lang, 'lang_audio', 'lang_subfr')
+  if (lang.sql) {
+    clauses.push(lang.sql)
+    params.push(...lang.params)
+  }
   const where = `WHERE ${clauses.join(' AND ')}`
 
   const total = (
@@ -228,10 +251,13 @@ export function searchSeries(
   const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey) ? SORT_COLUMNS[sortKey] : 'name COLLATE NOCASE'
   const dir = req.sortDir === 'desc' ? 'DESC' : 'ASC'
 
-  const catClause = req.categoryId ? 'AND category_id = ?' : ''
+  const lang = langClause(req.lang, 'lang_audio', 'lang_subfr')
+  const catClause =
+    (req.categoryId ? 'AND category_id = ? ' : '') + (lang.sql ? `AND ${lang.sql}` : '')
   const srcClause = sourceInClause('source_id', ids)
   const baseParams: (string | number)[] = [...ids, ...match.params]
   if (req.categoryId) baseParams.push(req.categoryId)
+  baseParams.push(...lang.params)
 
   const total = (
     db

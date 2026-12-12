@@ -8,6 +8,8 @@
 
 import type { SourceScope } from './settings'
 
+import type { AudioLang, LangFilter } from '../languages'
+
 /** A series category (same shape as a VOD category). */
 export interface SeriesCategory {
   sourceId?: string
@@ -34,6 +36,10 @@ export interface SeriesStream {
   lastModified: number | null
   plot: string | null
   genre: string | null
+  /** Audio language from the provider tags (name / category), null = unknown. */
+  langAudio?: AudioLang | null
+  /** French subtitles according to the provider tags. */
+  subFr?: boolean
 }
 
 /** A single episode within a season. */
@@ -97,6 +103,8 @@ export interface ListSeriesRequest {
   pageSize: number
   sortBy?: 'name' | 'lastModified' | 'rating' | 'year'
   sortDir?: 'asc' | 'desc'
+  /** Langue / Sous-titres filter (null = all). */
+  lang?: LangFilter | null
 }
 
 /** Free-text search across cached series titles. */
@@ -109,6 +117,7 @@ export interface SearchSeriesRequest {
   /** Sort field (default: name). */
   sortBy?: ListSeriesRequest['sortBy']
   sortDir?: 'asc' | 'desc'
+  lang?: LangFilter | null
 }
 
 /** Result of refreshing the series cache from the provider. */

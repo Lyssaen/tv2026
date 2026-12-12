@@ -310,6 +310,8 @@ export interface LibraryApi {
   refresh(): Promise<Result<LibraryRefreshResult>>
   /** Send one entry's file to the Recycle Bin (never deleted for good). */
   remove(id: number): Promise<Result<void>>
+  /** Rows changed in the background (audio / subtitle tracks read from the files). */
+  onChanged(cb: () => void): Unsubscribe
 }
 
 export interface PlayerApi {

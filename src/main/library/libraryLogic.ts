@@ -24,10 +24,15 @@ export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
 /** Smaller files are samples or broken leftovers, not something to watch. */
 export const MIN_VIDEO_BYTES = 1_000_000
 
-/** Words dropped from the end of a title (release tags), case-insensitive. */
+/**
+ * Words dropped from the end of a title (release tags), case-insensitive. The
+ * language tags are the unambiguous ones of @shared/languages (STRONG list);
+ * "vo" / "fr" / "en" stay out: they can end a real title.
+ */
 export const RELEASE_TAGS: ReadonlySet<string> = new Set(
   (
-    'cam ts hdcam vost vostfr vf vff truefrench french multi subfrench 4k uhd hdr hdr10 dv ' +
+    'cam ts hdcam vost vostfr vostfra vostf stfr subfr vf vff vfq vfi vf2 truefrench french ' +
+    'multi multivf subfrench 4k uhd hdr hdr10 dv ' +
     '2160p 1080p 720p 480p x264 x265 h264 h265 hevc web webrip webdl bluray brrip dvdrip hdtv remux'
   ).split(' ')
 )

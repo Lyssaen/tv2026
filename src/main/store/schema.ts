@@ -13,6 +13,7 @@
  *  - download_history  completed/canceled downloads (audit + "downloaded?" flag)
  *  - vod_file_check    real movie file size from a 1-byte request (quality check)
  *  - epg_programmes    full programme guide (xmltv.php) + epg_fts full-text index
+ *  - lang_* columns    audio language / French subtitles (tags + probe, v14)
  *
  * NOTE: Xtream credentials are NEVER stored here — they live encrypted via
  * Electron safeStorage (see src/main/secrets).
@@ -590,6 +591,38 @@ export const MIGRATIONS: readonly Migration[] = [
         ON vod_streams(source_id, category_id, rating DESC, added_at DESC);
       CREATE INDEX IF NOT EXISTS idx_series_reco
         ON series(source_id, category_id, rating DESC, last_modified DESC);
+    `
+  },
+  {
+    version: 15,
+    description:
+      'audio language / French subtitles: provider tags per movie & series, tracks read by « Analyser »',
+    up: /* sql */ `
+      -- Level 1: tags parsed from the name + category (see @shared/languages).
+      -- lang_v = version of the tag rules that filled the row; 0 = not parsed
+      -- yet, filled by backfillLanguageTags() right after the migrations.
+      ALTER TABLE vod_streams ADD COLUMN lang_audio TEXT;              -- 'fr' | 'vo' | 'multi' | NULL
+      ALTER TABLE vod_streams ADD COLUMN lang_subfr INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE vod_streams ADD COLUMN lang_v     INTEGER NOT NULL DEFAULT 0;
+      -- 1 = lang_audio / lang_subfr come from the file's tracks (« Analyser »):
+      -- kept by re-imports and the tag backfill, and read by the indexed filter.
+      ALTER TABLE vod_streams ADD COLUMN lang_probed INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_vod_streams_lang ON vod_streams(source_id, lang_audio, lang_subfr);
+      ALTER TABLE series ADD COLUMN lang_audio TEXT;
+      ALTER TABLE series ADD COLUMN lang_subfr INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE series ADD COLUMN lang_v     INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_series_lang ON series(source_id, lang_audio, lang_subfr);
+      -- Level 2: tracks read from the file; probe_* NULL = the file tells nothing.
+      ALTER TABLE vod_file_check ADD COLUMN tracks_json TEXT;          -- MediaTracks JSON
+      ALTER TABLE vod_file_check ADD COLUMN probe_audio TEXT;
+      ALTER TABLE vod_file_check ADD COLUMN probe_subfr INTEGER;
+      -- Bibliothèque: audio / subtitle tracks read from the files in the background.
+      ALTER TABLE library_items ADD COLUMN tracks_json    TEXT;      -- MediaTracks JSON
+      ALTER TABLE library_items ADD COLUMN probe_audio    TEXT;      -- 'fr' | 'vo' | 'multi' | NULL
+      ALTER TABLE library_items ADD COLUMN probe_subfr    INTEGER;   -- 1 | 0 | NULL (no subtitle track)
+      ALTER TABLE library_items ADD COLUMN probed_at      INTEGER;   -- epoch ms, NULL = to probe
+      ALTER TABLE library_items ADD COLUMN probe_attempts INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_library_probed ON library_items(probed_at);
     `
   }
 ]

@@ -8,6 +8,7 @@ import Database from 'better-sqlite3'
 import { app } from 'electron'
 import { LATEST_VERSION, MIGRATIONS } from './schema'
 import { SEARCH_NORM_FN, normalizeForSearch } from './searchText'
+import { backfillLanguageTags } from './langBackfill'
 
 let db: Database.Database | null = null
 
@@ -47,6 +48,12 @@ export function initDatabase(): Database.Database {
   // Title normaliser used by the tolerant search (accents, case, punctuation).
   conn.function(SEARCH_NORM_FN, { deterministic: true }, normalizeForSearch)
   migrate(conn)
+  try {
+    // Language tags of rows imported before they existed (no re-import needed).
+    backfillLanguageTags(conn)
+  } catch {
+    // Best effort: rows keep lang_v = 0 and are tried again at the next start.
+  }
   db = conn
   return db
 }

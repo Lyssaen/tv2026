@@ -1,23 +1,28 @@
 /**
- * mediaProbe — read a movie's REAL resolution and codec ("Analyser").
+ * mediaProbe — read a movie's REAL resolution, codec and audio / subtitle
+ * tracks ("Analyser", and the Bibliothèque files in the background).
  *
  * The provider exposes neither, so we let mpv (already bundled for playback)
  * open the file and decode its first frame only: `--frames=1`, no audio, no
  * video output, no cache readahead. It reads the container header and up to
  * the first key frame — typically a few MB — then exits, printing one marker
  * line we parse. Works for every container the provider uses (TS/MKV/MP4).
+ * The same line carries mpv's `track-list` as JSON (`${=track-list}`): every
+ * audio / subtitle track with its language and codec, selected or not.
  *
  * Single connection: same rules as fileProbe — lowest-priority 'probe' holder,
  * taken with tryAcquire() only, and mpv is killed as soon as a download or
- * playback queues behind it.
+ * playback queues behind it. A local file (`lock: null`) needs no connection.
  */
 
 import { spawn as nodeSpawn } from 'child_process'
-import type { VideoInfo } from '@shared/index'
+import type { MediaTracks, VideoInfo } from '@shared/index'
 import { connectionLock, type ConnectionLock } from '../lock/ConnectionLock'
+import { parseTracksJson } from './mediaTracks'
 
 export type MediaProbeOutcome =
-  | { kind: 'ok'; video: VideoInfo }
+  /** At least one of the two is known. */
+  | { kind: 'ok'; video: VideoInfo | null; tracks: MediaTracks | null }
   | { kind: 'busy' }
   | { kind: 'error'; message: string }
 
@@ -32,6 +37,14 @@ export function parseProbeOutput(stdout: string): VideoInfo | null {
   return width > 0 && height > 0 ? { width, height, codec: m[3]!.toLowerCase() } : null
 }
 
+const TRACKS_MARKER = 'TV2026TRACKS'
+
+/** Tracks from the marker "TV2026TRACKS <track-list JSON>" (rest of the line). */
+export function parseProbeTracks(stdout: string): MediaTracks | null {
+  const m = new RegExp(`${TRACKS_MARKER} (\\[.*\\])\\s*$`, 'm').exec(stdout)
+  return m ? parseTracksJson(m[1]) : null
+}
+
 interface ChildLike {
   stdout: { on(ev: 'data', cb: (d: Buffer) => void): unknown } | null
   on(ev: 'close', cb: (code: number | null) => void): unknown
@@ -43,14 +56,15 @@ export interface MediaProbeOptions {
   binary: string
   userAgent: string
   timeoutMs?: number
-  lock?: ConnectionLock
+  /** null: a local file, no provider connection involved (no lock taken). */
+  lock?: ConnectionLock | null
   spawnImpl?: (cmd: string, args: string[], opts: object) => ChildLike
 }
 
 export async function probeMedia(url: string, opts: MediaProbeOptions): Promise<MediaProbeOutcome> {
-  const lock = opts.lock ?? connectionLock
-  const token = lock.tryAcquire('probe')
-  if (!token) return { kind: 'busy' }
+  const lock = opts.lock === null ? null : (opts.lock ?? connectionLock)
+  const token = lock ? lock.tryAcquire('probe') : null
+  if (lock && !token) return { kind: 'busy' }
 
   const args = [
     '--no-config',
@@ -65,18 +79,22 @@ export async function probeMedia(url: string, opts: MediaProbeOptions): Promise<
     `--user-agent=${opts.userAgent}`,
     '--msg-level=all=error,term-msg=info',
     '--term-status-msg=',
-    `--term-playing-msg=${MARKER} \${=width} \${=height} \${=video-format}`,
+    // One line: picture, then every track as JSON (selected or not).
+    `--term-playing-msg=${MARKER} \${=width} \${=height} \${=video-format} ${TRACKS_MARKER} \${=track-list}`,
     url
   ]
-  const spawnFn = opts.spawnImpl ?? (nodeSpawn as unknown as NonNullable<MediaProbeOptions['spawnImpl']>)
+  const spawnFn =
+    opts.spawnImpl ?? (nodeSpawn as unknown as NonNullable<MediaProbeOptions['spawnImpl']>)
 
   let stopReason: 'preempted' | 'timeout' | null = null
   let child: ChildLike | null = null
-  const offPreempt = lock.onPreemptRequested((h) => {
-    if (h !== 'probe' || !child) return
-    stopReason = 'preempted'
-    child.kill()
-  })
+  const offPreempt = lock
+    ? lock.onPreemptRequested((h) => {
+        if (h !== 'probe' || !child) return
+        stopReason = 'preempted'
+        child.kill()
+      })
+    : () => undefined
 
   try {
     return await new Promise<MediaProbeOutcome>((resolve) => {
@@ -103,13 +121,19 @@ export async function probeMedia(url: string, opts: MediaProbeOptions): Promise<
       c.on('close', () => {
         clearTimeout(timer)
         if (stopReason === 'preempted') return resolve({ kind: 'busy' })
-        if (stopReason === 'timeout') return resolve({ kind: 'error', message: 'le serveur ne répond pas' })
+        if (stopReason === 'timeout')
+          return resolve({ kind: 'error', message: 'le serveur ne répond pas' })
         const video = parseProbeOutput(out)
-        resolve(video ? { kind: 'ok', video } : { kind: 'error', message: 'aucune piste vidéo lisible' })
+        const tracks = parseProbeTracks(out)
+        resolve(
+          video || tracks
+            ? { kind: 'ok', video, tracks }
+            : { kind: 'error', message: 'aucune piste vidéo lisible' }
+        )
       })
     })
   } finally {
     offPreempt()
-    lock.release(token)
+    if (lock && token) lock.release(token)
   }
 }

@@ -6,6 +6,7 @@
 
 import type { VodStream } from './catalog'
 import type { SeriesStream } from './series'
+import type { MediaTracks } from '../languages'
 
 export type DownloadStatus =
   | 'queued'
@@ -32,9 +33,7 @@ export type DownloadKind = 'movie' | 'series'
  * or an episode whose series page was never opened on this machine).
  */
 export type DownloadSource =
-  | { kind: 'movie'; stream: VodStream }
-  | { kind: 'series'; series: SeriesStream }
-  | null
+  { kind: 'movie'; stream: VodStream } | { kind: 'series'; series: SeriesStream } | null
 
 export interface DownloadItem {
   /** Internal queue id (DB primary key). */
@@ -110,6 +109,8 @@ export interface ReorderQueueRequest {
  */
 export interface LocalPathResult {
   path: string | null
+  /** Tracks read from that file in the background (Bibliothèque), if known. */
+  tracks?: MediaTracks | null
 }
 
 /**

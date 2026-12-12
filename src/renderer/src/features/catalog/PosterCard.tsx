@@ -1,9 +1,10 @@
 import { memo, type ReactElement } from 'react'
 import { CardCaption } from '../../components/CardCaption'
 import { displayName } from '@shared/displayName'
-import { resolutionLabel, type VodStream } from '@shared/index'
+import { effectiveLanguages, resolutionLabel, type VodStream } from '@shared/index'
 import { Poster, Badge, IconStar, IconCheck } from '../../components/ui'
 import { SourceBadge } from '../../components/SourceScopeBar'
+import { LanguageBadge } from '../../components/LanguageBadge'
 
 const UHD_IN_NAME = /\b(4K|UHD|2160p)\b/i
 import { formatRating } from '../../lib/format'
@@ -34,6 +35,14 @@ function PosterCardImpl({
   const video = known?.video ?? stream.fileVideo
   const watchProgress = useProgress().get('movie', stream.streamId, stream.sourceId)
   const is4k = (video != null && resolutionLabel(video) === '4K') || UHD_IN_NAME.test(stream.name)
+  // Tracks read on the movie page this session win over the list's language.
+  const langs = known?.tracks
+    ? effectiveLanguages(
+        { audio: stream.langAudio ?? null, subFr: Boolean(stream.subFr) },
+        known.tracks
+      )
+    : { audio: stream.langAudio ?? null, subFr: Boolean(stream.subFr) }
+  const langProbed = Boolean(known?.tracks) || Boolean(stream.langProbed)
   return (
     <button
       type="button"
@@ -70,6 +79,7 @@ function PosterCardImpl({
                 4K
               </span>
             )}
+            <LanguageBadge audio={langs.audio} subFr={langs.subFr} probed={langProbed} />
             {watchProgress?.watched && (
               <Badge tone="neutral" className="backdrop-blur">
                 <IconCheck size={11} /> Vu

@@ -6,7 +6,11 @@ import type { ReactElement } from 'react'
 import {
   detectLowQualityTag,
   fileQuality,
+  languageName,
+  tracksSummary,
   videoLabel,
+  type MediaTrack,
+  type MediaTracks,
   type QualityLevel,
   type VideoInfo
 } from '@shared/index'
@@ -93,7 +97,13 @@ export function PosterFileLabel({
 
 export type FilePillState =
   | { kind: 'checking' }
-  | { kind: 'ok'; sizeBytes: number; durationSecs: number | null; video?: VideoInfo | null }
+  | {
+      kind: 'ok'
+      sizeBytes: number
+      durationSecs: number | null
+      video?: VideoInfo | null
+      tracks?: MediaTracks | null
+    }
   | { kind: 'busy' }
   | { kind: 'disabled' }
   | { kind: 'error'; message: string }
@@ -124,22 +134,28 @@ export function FileQualityPill({
   }
   if (state.kind === 'ok') {
     const q = fileQuality(state.sizeBytes, state.durationSecs, state.video)
-    const analysis = state.video ? (
+    const videoPart = state.video ? (
       <span className="text-gray-300">· {videoLabel(state.video)}</span>
-    ) : analyzing ? (
+    ) : null
+    // Analysed before the tracks were read: offer it again for the languages.
+    const analyzeAction = analyzing ? (
       <span className="inline-flex items-center gap-1 text-gray-400">
         · <Spinner size={10} /> analyse…
       </span>
-    ) : onAnalyze ? (
+    ) : onAnalyze && (!state.video || !state.tracks) ? (
       <>
         <span className="text-gray-400">·</span>
         <FocusButton
           type="button"
           onClick={onAnalyze}
-          title="Lit le début du fichier (quelques secondes, utilise la connexion) pour connaître sa vraie résolution et son codec, et affiner le verdict"
+          title={
+            state.video
+              ? 'Lit le début du fichier (quelques secondes, utilise la connexion) pour connaître ses pistes audio et sous-titres'
+              : 'Lit le début du fichier (quelques secondes, utilise la connexion) pour connaître sa vraie résolution, son codec et ses pistes audio et sous-titres, et affiner le verdict'
+          }
           className="text-gray-300 underline decoration-dotted underline-offset-2 hover:text-white"
         >
-          analyser
+          {state.video ? 'lire les pistes' : 'analyser'}
         </FocusButton>
         {analyzeError && (
           <span className="text-red-300" title={analyzeError}>
@@ -148,6 +164,12 @@ export function FileQualityPill({
         )}
       </>
     ) : null
+    const analysis = (
+      <>
+        {videoPart}
+        {analyzeAction}
+      </>
+    )
     if (!q) {
       return (
         <span className={`${PILL_BASE} bg-white/5 text-gray-300 ring-white/10`}>
@@ -200,5 +222,41 @@ export function FileQualityPill({
         vérifier
       </FocusButton>
     </span>
+  )
+}
+
+function codecList(list: MediaTrack[]): string {
+  return list
+    .map(
+      (t) => `${languageName(t.lang)}${t.codec ? ` (${t.codec})` : ''}${t.forced ? ' forcés' : ''}`
+    )
+    .join(', ')
+}
+
+/** « Audio : Français, Anglais · Sous-titres : Français », read from the file. */
+export function TracksLine({
+  tracks,
+  fromLocalFile = false,
+  small = false,
+  className = ''
+}: {
+  tracks: MediaTracks
+  /** Read from the downloaded file (Bibliothèque) rather than the stream. */
+  fromLocalFile?: boolean
+  small?: boolean
+  className?: string
+}): ReactElement {
+  const summary = tracksSummary(tracks)
+  return (
+    <p
+      className={`${small ? 'text-xs' : 'text-sm'} text-gray-300 ${className}`}
+      title={`Pistes lues dans ${fromLocalFile ? 'le fichier téléchargé' : 'le fichier'} — audio : ${
+        codecList(tracks.audio) || 'aucune'
+      } ; sous-titres : ${codecList(tracks.subtitles) || 'aucun'}`}
+    >
+      <span className="text-gray-500">Audio :</span> {summary.audio}
+      <span className="mx-1.5 text-gray-600">·</span>
+      <span className="text-gray-500">Sous-titres :</span> {summary.subtitles}
+    </p>
   )
 }

@@ -181,6 +181,8 @@ export const EventChannels = {
   REMOTE_WEB_SEARCH: 'event:remoteWeb:search',
   /** Phone started a media item: renderer syncs playRequest, bar and neighbors. */
   REMOTE_WEB_PLAY: 'event:remoteWeb:play',
+  /** Bibliothèque rows changed in the background (tracks read from the files). */
+  LIBRARY_CHANGED: 'event:library:changed',
   /** Phone refreshed one or more catalogues: renderer reloads favorites and grids. */
   REMOTE_WEB_CATALOG_REFRESHED: 'event:remoteWeb:catalogRefreshed'
 } as const

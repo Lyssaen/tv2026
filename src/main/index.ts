@@ -26,6 +26,7 @@ import { playerController } from './player/PlayerController'
 import { createProgressSink } from './player/progressTracker'
 import { addRecording, backfillLibraryOnce } from './library/libraryFeed'
 import { refreshLibraryCatalog } from './ipc/handlers'
+import { attachLibraryProbe, kickLibraryProbe, stopLibraryProbe } from './library/libraryProbe'
 import { reminderScheduler } from './reminders/ReminderScheduler'
 import { remoteServer } from './remoteServer/RemoteServer'
 import { wireRemoteServer } from './remoteServer/wire'
@@ -296,6 +297,11 @@ if (!gotLock) {
     downloadsRepo.reconcileOnStartup()
     // Bibliothèque: once per install, list the downloads already on disk.
     void backfillLibraryOnce()
+    // Then, in the background and a while after launch, read the audio /
+    // subtitle tracks of the files not read yet (local files, no connection).
+    const emitLibrary = makeEmitter(getWindows)
+    attachLibraryProbe(() => emitLibrary(EventChannels.LIBRARY_CHANGED, {}))
+    setTimeout(kickLibraryProbe, 20_000)
 
     installCsp()
     registerIpcHandlers()
@@ -436,6 +442,7 @@ app.on('before-quit', () => {
     tray = null
   }
   releaseAllKeepAwake()
+  stopLibraryProbe()
   remoteServer.disposeForShutdown()
   reminderScheduler.stop()
   playerController.disposeForShutdown()

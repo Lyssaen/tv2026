@@ -6,6 +6,7 @@
 
 import type { VideoInfo } from '../quality'
 import type { SourceScope } from './settings'
+import type { AudioLang, LangFilter, MediaTracks } from '../languages'
 
 export interface VodCategory {
   /** Connection profile id this category belongs to (omitted = default/master). */
@@ -42,6 +43,15 @@ export interface VodStream {
   fileDurationSecs?: number | null
   /** Real resolution/codec if the file was analysed ("Analyser"). */
   fileVideo?: VideoInfo | null
+  /**
+   * Effective audio language: the tracks read by « Analyser » when they tell,
+   * else the provider tags (name / category). null = unknown (no badge).
+   */
+  langAudio?: AudioLang | null
+  /** Effective French subtitles (same precedence). */
+  subFr?: boolean
+  /** True when the language comes from the file's tracks, not from the tags. */
+  langProbed?: boolean
 }
 
 /**
@@ -56,6 +66,8 @@ export type FileCheckResult =
       checkedAt: number
       /** Real resolution/codec, once the file was analysed ("Analyser"). */
       video: VideoInfo | null
+      /** Audio / subtitle tracks, once the file was analysed ("Analyser"). */
+      tracks: MediaTracks | null
     }
   /** The single provider connection is used by a download/playback right now. */
   | { status: 'busy' }
@@ -108,6 +120,8 @@ export interface ListStreamsRequest {
   /** Sort field. */
   sortBy?: 'name' | 'addedAt' | 'rating' | 'year'
   sortDir?: 'asc' | 'desc'
+  /** Langue / Sous-titres filter (null = all). */
+  lang?: LangFilter | null
 }
 
 /** Free-text search request across cached titles (26k+ rows). */
@@ -122,6 +136,7 @@ export interface SearchRequest {
   /** Sort field (default: name). */
   sortBy?: ListStreamsRequest['sortBy']
   sortDir?: 'asc' | 'desc'
+  lang?: LangFilter | null
 }
 
 /** Force-refresh control for the catalogue cache. */

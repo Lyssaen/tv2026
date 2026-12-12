@@ -51,6 +51,7 @@ import {
   pathKey
 } from '../library/libraryLogic'
 import { buildMovieIndex, resolveLibraryFile, scanLibrary } from '../library/scanLibrary'
+import { kickLibraryProbe } from '../library/libraryProbe'
 import { removeLibraryFile } from '../library/removeLibraryFile'
 import {
   settingsRepo,
@@ -102,6 +103,7 @@ import {
   assertPathWithin,
   isObject,
   optionalBoolean,
+  optionalLangFilter,
   optionalNumber,
   optionalString,
   requireBaseUrl,
@@ -725,7 +727,8 @@ export const handlers: IpcHandlers = {
           pageSize,
           categoryId,
           sortBy: (optionalString(req, 'sortBy') as never) ?? 'name',
-          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc'
+          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc',
+          lang: optionalLangFilter(req)
         },
         resolveRequestSourceIds(req)
       )
@@ -776,7 +779,8 @@ export const handlers: IpcHandlers = {
           page: requireInt(req, 'page'),
           pageSize: requireInt(req, 'pageSize'),
           sortBy: (optionalString(req, 'sortBy') as never) ?? 'name',
-          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc'
+          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc',
+          lang: optionalLangFilter(req)
         },
         resolveRequestSourceIds(req)
       )
@@ -807,7 +811,8 @@ export const handlers: IpcHandlers = {
           pageSize: requireInt(req, 'pageSize'),
           categoryId: optionalString(req, 'categoryId') ?? null,
           sortBy: (optionalString(req, 'sortBy') as never) ?? 'name',
-          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc'
+          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc',
+          lang: optionalLangFilter(req)
         },
         resolveRequestSourceIds(req)
       )
@@ -851,7 +856,8 @@ export const handlers: IpcHandlers = {
           page: requireInt(req, 'page'),
           pageSize: requireInt(req, 'pageSize'),
           sortBy: (optionalString(req, 'sortBy') as never) ?? 'name',
-          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc'
+          sortDir: (optionalString(req, 'sortDir') as never) ?? 'asc',
+          lang: optionalLangFilter(req)
         },
         resolveRequestSourceIds(req)
       )
@@ -1264,6 +1270,8 @@ export const handlers: IpcHandlers = {
       }
     }
     const usedBytes = items.reduce((sum, it) => sum + (it.sizeBytes ?? 0), 0)
+    // Files whose tracks are unknown (new, found by « Actualiser »): read them in the background.
+    kickLibraryProbe()
     return ok({
       items,
       freeBytes,
@@ -1348,17 +1356,19 @@ export const handlers: IpcHandlers = {
     const kind: 'movie' | 'series' = optionalString(req, 'kind') === 'series' ? 'series' : 'movie'
     const sourceId = resolveRequestSourceId(req)
     const recorded = downloadsRepo.getCompletedPath(streamId, kind, sourceId)
-    // Only report a path if a completed download is recorded AND the file is
-    // still present on disk; otherwise the caller falls back to streaming.
-    if (recorded && existsSync(recorded)) return ok({ path: recorded })
-    // A file of the Bibliothèque found by « Actualiser » (copied by hand): same
-    // checks as playing it from the Bibliothèque.
     const entry = libraryRepo.findLibraryItemByStream(
       streamId,
       kind === 'series' ? 'episode' : 'movie'
     )
+    // Tracks read from the file in the background (Bibliothèque), if known.
+    const tracks = entry?.tracks ?? null
+    // Only report a path if a completed download is recorded AND the file is
+    // still present on disk; otherwise the caller falls back to streaming.
+    if (recorded && existsSync(recorded)) return ok({ path: recorded, tracks })
+    // A file of the Bibliothèque found by « Actualiser » (copied by hand): same
+    // checks as playing it from the Bibliothèque.
     const file = entry ? await resolveLibraryFile(entry.filePath) : null
-    return ok({ path: file })
+    return ok({ path: file, tracks: file ? tracks : null })
   },
 
   [InvokeChannels.DOWNLOAD_COMPLETED_IDS]: () =>

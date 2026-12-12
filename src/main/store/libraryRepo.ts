@@ -5,7 +5,8 @@
  */
 
 import path from 'path'
-import type { LibraryItem, LibraryKind, LibrarySource } from '@shared/index'
+import type { LibraryItem, LibraryKind, LibrarySource, MediaTracks } from '@shared/index'
+import { languageTagsFor, languagesFromTracks } from '@shared/languages'
 import { getDb } from './db'
 
 interface LibraryRow {
@@ -23,9 +24,25 @@ interface LibraryRow {
   size_bytes: number | null
   container_extension: string | null
   added_at: number
+  tracks_json?: string | null
+  probe_audio?: string | null
+  probe_subfr?: number | null
+}
+
+function parseTracks(json: string | null | undefined): MediaTracks | null {
+  if (!json) return null
+  try {
+    const t = JSON.parse(json) as MediaTracks
+    return Array.isArray(t.audio) && Array.isArray(t.subtitles) ? t : null
+  } catch {
+    return null
+  }
 }
 
 function mapRow(r: LibraryRow): LibraryItem {
+  // Tags of the title, then of the file name ("Dune.2021.MULTi.1080p.mkv");
+  // the tracks read from the file win when they tell.
+  const tags = languageTagsFor(r.title, path.basename(r.file_path))
   return {
     id: r.id,
     kind: r.kind,
@@ -40,7 +57,10 @@ function mapRow(r: LibraryRow): LibraryItem {
     filePath: r.file_path,
     sizeBytes: r.size_bytes,
     addedAt: r.added_at,
-    containerExtension: r.container_extension
+    containerExtension: r.container_extension,
+    tracks: parseTracks(r.tracks_json),
+    langAudio: (r.probe_audio ?? tags.audio) as LibraryItem['langAudio'],
+    subFr: r.probe_subfr != null ? r.probe_subfr === 1 : tags.subFr
   }
 }
 
@@ -53,7 +73,10 @@ export function upsertLibraryItem(item: NewLibraryItem): LibraryItem {
   if (existing) {
     db.prepare(
       `UPDATE library_items SET kind = ?, source = ?, stream_id = ?, series_id = ?, series_name = ?,
-         season = ?, episode = ?, title = ?, image = ?, size_bytes = ?, container_extension = ?
+         season = ?, episode = ?, title = ?, image = ?, size_bytes = ?, container_extension = ?,
+         -- Another file under the same name (re-download): read its tracks again.
+         probed_at = CASE WHEN size_bytes IS ? THEN probed_at ELSE NULL END,
+         probe_attempts = CASE WHEN size_bytes IS ? THEN probe_attempts ELSE 0 END
        WHERE id = ?`
     ).run(
       item.kind,
@@ -67,6 +90,8 @@ export function upsertLibraryItem(item: NewLibraryItem): LibraryItem {
       item.image,
       item.sizeBytes,
       item.containerExtension,
+      item.sizeBytes,
+      item.sizeBytes,
       existing.id
     )
     return getLibraryItem(existing.id)!
@@ -174,4 +199,41 @@ export function setLibraryFlag(key: string, value: string): void {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
     )
     .run(key, value)
+}
+
+// --- tracks read from the files (background probe, see library/libraryProbe) ---
+
+/** Files whose tracks are still unknown (newest first), skipping repeated failures. */
+export function listItemsToProbe(maxAttempts: number): { id: number; filePath: string }[] {
+  return getDb()
+    .prepare(
+      `SELECT id, file_path AS filePath FROM library_items
+       WHERE probed_at IS NULL AND probe_attempts < ?
+       ORDER BY added_at DESC, id DESC`
+    )
+    .all(maxAttempts) as { id: number; filePath: string }[]
+}
+
+/** Store the tracks of a file and the language they imply (wins over the title tags). */
+export function saveLibraryTracks(id: number, tracks: MediaTracks): void {
+  const langs = languagesFromTracks(tracks)
+  getDb()
+    .prepare(
+      `UPDATE library_items SET tracks_json = ?, probe_audio = ?, probe_subfr = ?, probed_at = ?
+       WHERE id = ?`
+    )
+    .run(
+      JSON.stringify(tracks),
+      langs.audio,
+      langs.subFr == null ? null : langs.subFr ? 1 : 0,
+      Date.now(),
+      id
+    )
+}
+
+/** The file could not be read (missing, offline NAS, not a video): try again later, a few times. */
+export function markLibraryProbeFailed(id: number): void {
+  getDb()
+    .prepare('UPDATE library_items SET probe_attempts = probe_attempts + 1 WHERE id = ?')
+    .run(id)
 }

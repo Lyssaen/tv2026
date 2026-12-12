@@ -6,6 +6,7 @@
  */
 
 import { isAbsolute, relative, resolve } from 'path'
+import type { LangFilter } from '@shared/languages'
 
 export class ValidationError extends Error {}
 
@@ -92,4 +93,14 @@ export function assertPathWithin(filePath: string, baseDir: string): string {
     'filePath must be inside the configured download directory'
   )
   return resolvedPath
+}
+
+/** Optional Langue / Sous-titres filter of a list request (unknown values are ignored). */
+export function optionalLangFilter(obj: Record<string, unknown>): LangFilter | null {
+  const raw = obj.lang
+  if (raw == null) return null
+  assert(isObject(raw), 'lang must be an object')
+  const audio = raw.audio === 'fr' || raw.audio === 'vo' || raw.audio === 'multi' ? raw.audio : null
+  const subFr = raw.subFr === true
+  return audio || subFr ? { audio, subFr } : null
 }

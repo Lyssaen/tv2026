@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { displayName } from '@shared/displayName'
 import type {
   FavoriteItem,
+  LangFilter,
   SeriesCategory,
   SeriesStream,
   VodCategory,
@@ -29,7 +30,7 @@ import { CategorySidebar } from '../catalog/CategorySidebar'
 import { SeriesGrid } from './SeriesGrid'
 import { useSeriesFeed } from './useSeriesFeed'
 import { ForYouGrid } from '../catalog/ForYouGrid'
-import { BrowseTitle, Chip, FOR_YOU_CATEGORY_ID } from '../catalog/BrowseHeader'
+import { BrowseTitle, Chip, FOR_YOU_CATEGORY_ID, LangFilterChips } from '../catalog/BrowseHeader'
 import { recoToSeries } from '../home/HomeScreen'
 
 type SortBy = 'name' | 'lastModified' | 'rating' | 'year'
@@ -85,6 +86,8 @@ export function SeriesScreen({
   const query = useDebounced(rawQuery, 300)
   const [sort, setSort] = useState<`${SortBy}:${'asc' | 'desc'}`>('lastModified:desc')
   const [sortBy, sortDir] = sort.split(':') as [SortBy, 'asc' | 'desc']
+  const [lang, setLang] = useState<LangFilter>({ audio: null, subFr: false })
+  const langActive = Boolean(lang.audio) || Boolean(lang.subFr)
 
   const favorites = useFavorites()
   const { scope } = useConnections()
@@ -113,7 +116,9 @@ export function SeriesScreen({
     query: isPinned ? '' : query,
     sortBy,
     sortDir,
-    sourceScope: scope
+    sourceScope: scope,
+    langAudio: isPinned ? null : (lang.audio ?? null),
+    subFr: isPinned ? false : Boolean(lang.subFr)
   })
 
   // Remote control: once the first page is there, the grid takes the selection.
@@ -194,6 +199,12 @@ export function SeriesScreen({
               </Chip>
             ))}
           </div>
+          <LangFilterChips
+            value={lang}
+            onChange={setLang}
+            disabled={isPinned}
+            focusKeyPrefix="series"
+          />
         </FocusZone>
 
         <div className="flex items-center justify-between px-8 pt-4 text-[13px] text-gray-400">
@@ -244,7 +255,18 @@ export function SeriesScreen({
           ) : feed.error ? (
             <ErrorState message={feed.error} onRetry={feed.reload} retryLabel="Réessayer" />
           ) : feed.items.length === 0 ? (
-            isSearching ? (
+            langActive ? (
+              <EmptyState
+                icon={<IconTv size={36} />}
+                title="Aucune série pour ces filtres"
+                description="Aucune série n’est indiquée dans cette langue ici. Les titres sans indication de langue n’apparaissent que dans « Toutes »."
+                action={
+                  <Button onClick={() => setLang({ audio: null, subFr: false })}>
+                    Toutes les langues
+                  </Button>
+                }
+              />
+            ) : isSearching ? (
               <EmptyState
                 icon={<IconSearch size={36} />}
                 title="Aucun résultat"

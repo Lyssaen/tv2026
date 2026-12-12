@@ -193,11 +193,15 @@ export async function checkMovieFile(
   }
   const row = { sizeBytes: out.sizeBytes, durationSecs: info.durationSecs, checkedAt: Date.now() }
   catalogRepo.saveFileCheck(streamId, row, sid)
-  return { status: 'ok', ...row, video: null }
+  return { status: 'ok', ...row, video: null, tracks: null }
 }
 
 /**
- * "Analyser": read the file's REAL resolution and codec.
+ * "Analyser": read the file's REAL resolution and codec (mpv decodes its first
+ * frame — a few seconds, a few MB, under the single connection when free), and
+ * its audio / subtitle tracks (languages win over the title tags afterwards).
+ * Ensures the size is known first, then stores the result next to it. A file
+ * analysed before the tracks were read is analysed again for them.
  */
 export async function analyzeMovieFile(
   streamId: number,
@@ -205,7 +209,7 @@ export async function analyzeMovieFile(
 ): Promise<FileCheckResult> {
   const sid = resolveSid(sourceId)
   const check = await checkMovieFile(streamId, true, sid)
-  if (check.status !== 'ok' || check.video) return check
+  if (check.status !== 'ok' || (check.video && check.tracks)) return check
 
   const binary = resolveMpvBinary()
   if (!binary) return { status: 'error', message: 'lecteur mpv introuvable' }
@@ -227,10 +231,14 @@ export async function analyzeMovieFile(
     appLog.warn('catalog', `Analyse du fichier #${streamId} impossible : ${out.message}`)
     return { status: 'error', message: out.message }
   }
-  catalogRepo.saveFileVideo(streamId, out.video, sid)
+  if (out.video) catalogRepo.saveFileVideo(streamId, out.video, sid)
+  if (out.tracks) catalogRepo.saveFileTracks(streamId, out.tracks, sid)
+  const video = out.video ?? check.video
   appLog.info(
     'catalog',
-    `Analyse du fichier #${streamId} : ${out.video.width}×${out.video.height} ${out.video.codec} (${Date.now() - t0} ms)`
+    `Analyse du fichier #${streamId} : ${
+      video ? `${video.width}×${video.height} ${video.codec}` : 'image inconnue'
+    }, ${out.tracks ? `${out.tracks.audio.length} piste(s) audio, ${out.tracks.subtitles.length} sous-titre(s)` : 'pistes inconnues'} (${Date.now() - t0} ms)`
   )
-  return { ...check, video: out.video }
+  return { ...check, video, tracks: out.tracks ?? check.tracks }
 }

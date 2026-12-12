@@ -137,6 +137,7 @@ Sources :
 | `reminders.onConflict(cb)` | `event:recording:conflict` | `RecordingConflictEvent` |
 | `reminders.onConflictResolved(cb)` | `event:recording:conflictResolved` | `RecordingConflictResolvedEvent` |
 | `app.onUpdateStatus(cb)` | `event:update:status` | `UpdateStatusEvent` |
+| `library.onChanged(cb)` | `event:library:changed` | `{}` (pistes lues en arrière-plan) |
 
 Chaque `on*` renvoie une fonction `Unsubscribe`. Le preload n'autorise QUE les
 canaux listés dans `ALL_EVENT_CHANNELS` (allowlist).
@@ -170,6 +171,16 @@ canaux listés dans `ALL_EVENT_CHANNELS` (allowlist).
 | `vod_info_cache` | `stream_id PK (FK)`, `info_json TEXT`, `fetched_at` | détail `get_vod_info` sérialisé |
 | `download_queue` | `id PK AUTOINC`, `stream_id`, `name`, `file_name`, `dest_path`, `container_extension`, `status`, `total_bytes`, `received_bytes`, `queue_position`, `error`, `created_at`, `updated_at` | file persistante |
 | `download_history` | `id PK AUTOINC`, `stream_id`, `name`, `file_name`, `dest_path`, `total_bytes`, `status`, `completed_at` | terminés/annulés (+ flag « déjà téléchargé ») |
+
+**Langue audio / sous-titres** (`src/shared/languages.ts`). Niveau 1 : les tags
+du fournisseur (VF, VOSTFR, MULTi, « FR - », [EN]…) du nom puis de la catégorie,
+lus à l'import (`upsertStreams`/`upsertSeries`) dans `lang_audio`/`lang_subfr`
+(+ `lang_v` = version des règles ; `store/langBackfill.ts` reparse au démarrage les
+lignes d'une version antérieure, sans réimport). Niveau 2 : les pistes lues par
+mpv (`${=track-list}`, « Analyser ») dans `vod_file_check.tracks_json` +
+`probe_audio`/`probe_subfr`, qui priment (`COALESCE`) pour le badge et le filtre.
+Bibliothèque : lecture en arrière-plan des fichiers locaux (`library/libraryProbe.ts`,
+1 à la fois, sans verrou de connexion) vers `library_items` (app.db, migration 2).
 
 S'y ajoutent (migrations suivantes, mêmes patterns) : `series_categories`, `series`,
 `series_info_cache`, `live_categories`, `live_streams`, `favorites`,

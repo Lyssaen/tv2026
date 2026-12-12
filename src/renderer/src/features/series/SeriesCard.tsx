@@ -4,6 +4,7 @@ import { displayName } from '@shared/displayName'
 import type { SeriesStream } from '@shared/index'
 import { Poster, IconStar } from '../../components/ui'
 import { SourceBadge } from '../../components/SourceScopeBar'
+import { LanguageBadge } from '../../components/LanguageBadge'
 import { formatRating } from '../../lib/format'
 
 function SeriesCardImpl({
@@ -44,6 +45,7 @@ function SeriesCardImpl({
             <span />
           )}
           <SourceBadge sourceId={series.sourceId} />
+          <LanguageBadge audio={series.langAudio} subFr={series.subFr} />
         </div>
       </div>
       <CardCaption title={displayName(series.name)} meta={series.year ?? '—'} />
