@@ -13,6 +13,7 @@
  *  - download_history  completed/canceled downloads (audit + "downloaded?" flag)
  *  - vod_file_check    real movie file size from a 1-byte request (quality check)
  *  - epg_programmes    full programme guide (xmltv.php) + epg_fts full-text index
+ *  - lang_* columns    audio language / French subtitles (tags + probe, v14)
  *
  * Two kinds of database share this module:
  *  - one PER-SOURCE database (`MIGRATIONS`, e.g. tv2026.db, sources/<id>.db):
@@ -352,6 +353,28 @@ export const MIGRATIONS: readonly Migration[] = [
         PRIMARY KEY (kind, item_id)
       );
     `
+  },
+  {
+    version: 14,
+    description:
+      'audio language / French subtitles: provider tags per movie & series, tracks read by « Analyser »',
+    up: /* sql */ `
+      -- Level 1: tags parsed from the name + category (see @shared/languages).
+      -- lang_v = version of the tag rules that filled the row; 0 = not parsed
+      -- yet, filled by backfillLanguageTags() right after the migrations.
+      ALTER TABLE vod_streams ADD COLUMN lang_audio TEXT;              -- 'fr' | 'vo' | 'multi' | NULL
+      ALTER TABLE vod_streams ADD COLUMN lang_subfr INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE vod_streams ADD COLUMN lang_v     INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_vod_streams_lang ON vod_streams(lang_audio, lang_subfr);
+      ALTER TABLE series ADD COLUMN lang_audio TEXT;
+      ALTER TABLE series ADD COLUMN lang_subfr INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE series ADD COLUMN lang_v     INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_series_lang ON series(lang_audio, lang_subfr);
+      -- Level 2: tracks read from the file; probe_* NULL = the file tells nothing.
+      ALTER TABLE vod_file_check ADD COLUMN tracks_json TEXT;          -- MediaTracks JSON
+      ALTER TABLE vod_file_check ADD COLUMN probe_audio TEXT;
+      ALTER TABLE vod_file_check ADD COLUMN probe_subfr INTEGER;
+    `
   }
 ]
 
@@ -388,6 +411,18 @@ export const APP_MIGRATIONS: readonly Migration[] = [
       );
       CREATE INDEX IF NOT EXISTS idx_library_added ON library_items(added_at);
       CREATE TABLE IF NOT EXISTS library_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    `
+  },
+  {
+    version: 2,
+    description: 'Bibliothèque: audio / subtitle tracks read from the files in the background',
+    up: /* sql */ `
+      ALTER TABLE library_items ADD COLUMN tracks_json    TEXT;      -- MediaTracks JSON
+      ALTER TABLE library_items ADD COLUMN probe_audio    TEXT;      -- 'fr' | 'vo' | 'multi' | NULL
+      ALTER TABLE library_items ADD COLUMN probe_subfr    INTEGER;   -- 1 | 0 | NULL (no subtitle track)
+      ALTER TABLE library_items ADD COLUMN probed_at      INTEGER;   -- epoch ms, NULL = to probe
+      ALTER TABLE library_items ADD COLUMN probe_attempts INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_library_probed ON library_items(probed_at);
     `
   }
 ]

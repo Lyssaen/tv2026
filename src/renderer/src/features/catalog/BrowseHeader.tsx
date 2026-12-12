@@ -3,6 +3,7 @@
  * display title + count line, and the pill chips used for sorting / filters.
  */
 import type { ReactElement, ReactNode } from 'react'
+import type { AudioLang, LangFilter } from '@shared/index'
 import { useFocusItem } from '../../lib/remote/focus'
 import { cn } from '../../components/ui'
 
@@ -63,5 +64,72 @@ export function Chip({
     >
       {children}
     </button>
+  )
+}
+
+const AUDIO_OPTIONS: { value: AudioLang | null; label: string; title: string }[] = [
+  {
+    value: null,
+    label: 'Toutes',
+    title: 'Toutes les langues, y compris les titres sans indication'
+  },
+  { value: 'fr', label: 'VF', title: 'Version française (les titres MULTI en font partie)' },
+  { value: 'vo', label: 'VO', title: 'Version originale (les titres MULTI en font partie)' },
+  {
+    value: 'multi',
+    label: 'Multi',
+    title: 'Plusieurs pistes audio (français et version originale)'
+  }
+]
+
+/**
+ * Langue (Toutes / VF / VO / Multi) + Sous-titres FR chips. Read from the
+ * provider's title tags, or from the file's tracks once analysed.
+ */
+export function LangFilterChips({
+  value,
+  onChange,
+  disabled = false,
+  focusKeyPrefix
+}: {
+  value: LangFilter
+  onChange: (next: LangFilter) => void
+  disabled?: boolean
+  /** Remote-control keys: `${prefix}-lang-<value>`, `${prefix}-subfr`. */
+  focusKeyPrefix: string
+}): ReactElement {
+  const audio = value.audio ?? null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Langue">
+        <span className="mr-1 text-[13px] text-gray-400">Langue</span>
+        {AUDIO_OPTIONS.map((o) => (
+          <span key={o.label} title={o.title}>
+            <Chip
+              focusKey={`${focusKeyPrefix}-lang-${o.value ?? 'all'}`}
+              active={audio === o.value}
+              disabled={disabled}
+              onClick={() => onChange({ ...value, audio: o.value })}
+            >
+              {o.label}
+            </Chip>
+          </span>
+        ))}
+      </div>
+      <span className="mx-1 h-5 w-px bg-gray-800" aria-hidden="true" />
+      <div className="flex items-center gap-2" role="group" aria-label="Sous-titres">
+        <span className="mr-1 text-[13px] text-gray-400">Sous-titres</span>
+        <span title="Seulement les titres avec des sous-titres français (VOSTFR…)">
+          <Chip
+            focusKey={`${focusKeyPrefix}-subfr`}
+            active={Boolean(value.subFr)}
+            disabled={disabled}
+            onClick={() => onChange({ ...value, subFr: !value.subFr })}
+          >
+            Sous-titres FR
+          </Chip>
+        </span>
+      </div>
+    </div>
   )
 }

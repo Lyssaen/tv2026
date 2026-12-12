@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from 'rea
 import { displayName } from '@shared/displayName'
 import { doesFocusableExist, setFocus } from '@noriginmedia/norigin-spatial-navigation'
 import { FocusZone, useBackHandler, useReturnFocus } from '../../lib/remote/focus'
-import type { FileCheckResult, VodInfo, VodStream } from '@shared/index'
+import type { FileCheckResult, MediaTracks, VodInfo, VodStream } from '@shared/index'
 import { detectLowQualityTag, fileQuality, resumeStart } from '@shared/index'
 import { api, describeError, unwrap } from '../../lib/ipc'
 import { publishFileCheck } from '../../lib/fileChecks'
@@ -31,7 +31,13 @@ import {
   trailerUrl
 } from '../../lib/format'
 import { FavoriteButton } from '../favorites/FavoriteButton'
-import { FileQualityPill, LowQualityTag, formatMbps, type FilePillState } from './quality'
+import {
+  FileQualityPill,
+  LowQualityTag,
+  TracksLine,
+  formatMbps,
+  type FilePillState
+} from './quality'
 
 /**
  * Movie detail overlay. Loads full info via `catalog.getInfo` and offers
@@ -68,13 +74,17 @@ export function MovieDetail({
   // found by « Actualiser »): "Lire" plays it offline and there is nothing to
   // download. Asked again when a download finishes.
   const [onDisk, setOnDisk] = useState(false)
+  // Tracks of that file, read in the background by the Bibliothèque.
+  const [localTracks, setLocalTracks] = useState<MediaTracks | null>(null)
   const completedCount = items.filter((it) => it.status === 'completed').length
   useEffect(() => {
     let alive = true
     api()
       .downloads.localPath(stream.streamId)
       .then((r) => {
-        if (alive) setOnDisk(r.ok && r.data.path != null)
+        if (!alive) return
+        setOnDisk(r.ok && r.data.path != null)
+        setLocalTracks(r.ok ? (r.data.tracks ?? null) : null)
       })
       .catch(() => undefined)
     return () => {
@@ -349,6 +359,11 @@ export function MovieDetail({
                   analyzeError={analyzeError}
                 />
               </div>
+              {fileState.kind === 'ok' && fileState.tracks ? (
+                <TracksLine tracks={fileState.tracks} className="mt-2" />
+              ) : localTracks ? (
+                <TracksLine tracks={localTracks} fromLocalFile className="mt-2" />
+              ) : null}
 
               {/* Actions */}
               <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -532,7 +547,8 @@ function toPillState(res: FileCheckResult): FilePillState {
       kind: 'ok',
       sizeBytes: res.sizeBytes,
       durationSecs: res.durationSecs,
-      video: res.video
+      video: res.video,
+      tracks: res.tracks
     }
   }
   return res.status === 'error' ? { kind: 'error', message: res.message } : { kind: res.status }

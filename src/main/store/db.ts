@@ -22,6 +22,7 @@ import {
   type Migration
 } from './schema'
 import { SEARCH_NORM_FN, normalizeForSearch } from './searchText'
+import { backfillLanguageTags } from './langBackfill'
 
 /** Historical single-source database file (also the placeholder with no source). */
 export const DEFAULT_SOURCE_DB_FILE = 'tv2026.db'
@@ -130,6 +131,12 @@ export function openSourceDatabase(file: string, sourceId: string | null): Datab
   } catch (e) {
     conn.close()
     throw e
+  }
+  try {
+    // Language tags of rows imported before they existed (no re-import needed).
+    backfillLanguageTags(conn)
+  } catch {
+    // Best effort: rows keep lang_v = 0 and are tried again at the next start.
   }
   db = conn
   dbFile = file

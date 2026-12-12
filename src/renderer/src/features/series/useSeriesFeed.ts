@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Page, SeriesStream } from '@shared/index'
+import type { AudioLang, Page, SeriesStream } from '@shared/index'
 import { api, describeError, unwrap } from '../../lib/ipc'
 
 export const PAGE_SIZE = 60
@@ -13,6 +13,10 @@ export interface SeriesFeedParams {
   query: string
   sortBy: 'name' | 'lastModified' | 'rating' | 'year'
   sortDir: 'asc' | 'desc'
+  /** Langue filter (null = Toutes). */
+  langAudio: AudioLang | null
+  /** Only series with French subtitles. */
+  subFr: boolean
 }
 
 export interface SeriesFeed {
@@ -27,7 +31,7 @@ export interface SeriesFeed {
 }
 
 export function useSeriesFeed(params: SeriesFeedParams): SeriesFeed {
-  const { categoryId, query, sortBy, sortDir } = params
+  const { categoryId, query, sortBy, sortDir, langAudio, subFr } = params
   const [items, setItems] = useState<SeriesStream[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -40,6 +44,7 @@ export function useSeriesFeed(params: SeriesFeedParams): SeriesFeed {
   const fetchPage = useCallback(
     async (pageToLoad: number): Promise<Page<SeriesStream>> => {
       const trimmed = query.trim()
+      const lang = langAudio || subFr ? { audio: langAudio, subFr } : null
       if (trimmed.length > 0) {
         return unwrap(
           await api().series.search({
@@ -48,15 +53,23 @@ export function useSeriesFeed(params: SeriesFeedParams): SeriesFeed {
             page: pageToLoad,
             pageSize: PAGE_SIZE,
             sortBy,
-            sortDir
+            sortDir,
+            lang
           })
         )
       }
       return unwrap(
-        await api().series.list({ categoryId, page: pageToLoad, pageSize: PAGE_SIZE, sortBy, sortDir })
+        await api().series.list({
+          categoryId,
+          page: pageToLoad,
+          pageSize: PAGE_SIZE,
+          sortBy,
+          sortDir,
+          lang
+        })
       )
     },
-    [categoryId, query, sortBy, sortDir]
+    [categoryId, query, sortBy, sortDir, langAudio, subFr]
   )
 
   useEffect(() => {

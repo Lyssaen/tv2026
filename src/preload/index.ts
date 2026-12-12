@@ -401,7 +401,8 @@ const api: RendererApi = {
     remove: (id) =>
       invoke(InvokeChannels.LIBRARY_DELETE, { id }) as Promise<
         Result<IpcResponse<typeof InvokeChannels.LIBRARY_DELETE>>
-      >
+      >,
+    onChanged: (cb) => subscribe(EventChannels.LIBRARY_CHANGED, () => cb())
   },
   player: {
     play: (req) =>

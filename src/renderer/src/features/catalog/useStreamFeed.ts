@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Page, VodStream } from '@shared/index'
+import type { AudioLang, Page, VodStream } from '@shared/index'
 import { api, describeError, unwrap } from '../../lib/ipc'
 
 export const PAGE_SIZE = 60
@@ -19,6 +19,10 @@ export interface StreamFeedParams {
   query: string
   sortBy: 'name' | 'addedAt' | 'rating' | 'year'
   sortDir: 'asc' | 'desc'
+  /** Langue filter (null = Toutes). */
+  langAudio: AudioLang | null
+  /** Only titles with French subtitles. */
+  subFr: boolean
 }
 
 export interface StreamFeed {
@@ -33,7 +37,7 @@ export interface StreamFeed {
 }
 
 export function useStreamFeed(params: StreamFeedParams): StreamFeed {
-  const { categoryId, query, sortBy, sortDir } = params
+  const { categoryId, query, sortBy, sortDir, langAudio, subFr } = params
   const [items, setItems] = useState<VodStream[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -47,6 +51,7 @@ export function useStreamFeed(params: StreamFeedParams): StreamFeed {
   const fetchPage = useCallback(
     async (pageToLoad: number): Promise<Page<VodStream>> => {
       const trimmed = query.trim()
+      const lang = langAudio || subFr ? { audio: langAudio, subFr } : null
       if (trimmed.length > 0) {
         return unwrap(
           await api().catalog.search({
@@ -55,7 +60,8 @@ export function useStreamFeed(params: StreamFeedParams): StreamFeed {
             page: pageToLoad,
             pageSize: PAGE_SIZE,
             sortBy,
-            sortDir
+            sortDir,
+            lang
           })
         )
       }
@@ -65,11 +71,12 @@ export function useStreamFeed(params: StreamFeedParams): StreamFeed {
           page: pageToLoad,
           pageSize: PAGE_SIZE,
           sortBy,
-          sortDir
+          sortDir,
+          lang
         })
       )
     },
-    [categoryId, query, sortBy, sortDir]
+    [categoryId, query, sortBy, sortDir, langAudio, subFr]
   )
 
   // Reset + load first page whenever the query parameters change.

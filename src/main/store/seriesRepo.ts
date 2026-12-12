@@ -11,8 +11,10 @@ import type {
   SeriesInfo,
   SeriesStream
 } from '@shared/index'
+import { LANG_TAGS_VERSION, languageTagsFor } from '@shared/languages'
 import { getDb } from './db'
 import { nameSearch } from './searchText'
+import { langClause } from './langFilter'
 
 interface CategoryRow {
   category_id: string
@@ -31,6 +33,8 @@ interface SeriesRow {
   last_modified: number | null
   plot: string | null
   genre: string | null
+  lang_audio?: string | null
+  lang_subfr?: number | null
 }
 
 function mapCategory(r: CategoryRow): SeriesCategory {
@@ -52,7 +56,9 @@ function mapSeries(r: SeriesRow): SeriesStream {
     year: r.year,
     lastModified: r.last_modified,
     plot: r.plot,
-    genre: r.genre
+    genre: r.genre,
+    langAudio: (r.lang_audio ?? null) as SeriesStream['langAudio'],
+    subFr: Boolean(r.lang_subfr)
   }
 }
 
@@ -71,7 +77,12 @@ export function upsertCategories(categories: SeriesCategory[]): void {
   )
   const tx = db.transaction((items: SeriesCategory[]) => {
     for (const c of items) {
-      stmt.run({ categoryId: c.categoryId, categoryName: c.categoryName, parentId: c.parentId, now })
+      stmt.run({
+        categoryId: c.categoryId,
+        categoryName: c.categoryName,
+        parentId: c.parentId,
+        now
+      })
     }
   })
   tx(categories)
@@ -94,12 +105,26 @@ export function listCategories(): SeriesCategory[] {
 export function upsertSeries(series: SeriesStream[]): void {
   const db = getDb()
   const now = Date.now()
+  // Category names, for the language tags of the category ("SÉRIES VOSTFR").
+  const categoryNames = new Map(
+    (
+      db.prepare('SELECT category_id, category_name FROM series_categories').all() as {
+        category_id: string
+        category_name: string
+      }[]
+    ).map((c) => [c.category_id, c.category_name])
+  )
   const stmt = db.prepare(
     `INSERT INTO series
-       (series_id, name, cover, rating, category_id, year, last_modified, plot, genre, updated_at)
+       (series_id, name, cover, rating, category_id, year, last_modified, plot, genre, updated_at,
+        lang_audio, lang_subfr, lang_v)
      VALUES
-       (@seriesId, @name, @cover, @rating, @categoryId, @year, @lastModified, @plot, @genre, @now)
+       (@seriesId, @name, @cover, @rating, @categoryId, @year, @lastModified, @plot, @genre, @now,
+        @langAudio, @langSubFr, @langV)
      ON CONFLICT(series_id) DO UPDATE SET
+       lang_audio    = excluded.lang_audio,
+       lang_subfr    = excluded.lang_subfr,
+       lang_v        = excluded.lang_v,
        name          = excluded.name,
        cover         = excluded.cover,
        rating        = excluded.rating,
@@ -112,7 +137,11 @@ export function upsertSeries(series: SeriesStream[]): void {
   )
   const tx = db.transaction((items: SeriesStream[]) => {
     for (const s of items) {
+      const tags = languageTagsFor(s.name, categoryNames.get(s.categoryId) ?? null)
       stmt.run({
+        langAudio: tags.audio,
+        langSubFr: tags.subFr ? 1 : 0,
+        langV: LANG_TAGS_VERSION,
         seriesId: s.seriesId,
         name: s.name,
         cover: s.cover,
@@ -142,11 +171,23 @@ export function listSeries(req: ListSeriesRequest): Page<SeriesStream> {
   const pageSize = Math.min(200, Math.max(1, req.pageSize))
   const offset = (page - 1) * pageSize
   const sortKey = req.sortBy ?? 'name'
-  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey) ? SORT_COLUMNS[sortKey] : 'name COLLATE NOCASE'
+  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey)
+    ? SORT_COLUMNS[sortKey]
+    : 'name COLLATE NOCASE'
   const dir = req.sortDir === 'desc' ? 'DESC' : 'ASC'
 
-  const where = req.categoryId ? 'WHERE category_id = ?' : ''
-  const params = req.categoryId ? [req.categoryId] : []
+  const conds: string[] = []
+  const params: string[] = []
+  if (req.categoryId) {
+    conds.push('category_id = ?')
+    params.push(req.categoryId)
+  }
+  const lang = langClause(req.lang, 'lang_audio', 'lang_subfr')
+  if (lang.sql) {
+    conds.push(lang.sql)
+    params.push(...lang.params)
+  }
+  const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
 
   const total = (
     db.prepare(`SELECT COUNT(*) AS n FROM series ${where}`).get(...params) as { n: number }
@@ -168,12 +209,17 @@ export function searchSeries(req: SearchSeriesRequest): Page<SeriesStream> {
   const match = nameSearch('name', req.query)
   if (!match) return { items: [], page, pageSize, total: 0 }
   const sortKey = req.sortBy ?? 'name'
-  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey) ? SORT_COLUMNS[sortKey] : 'name COLLATE NOCASE'
+  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey)
+    ? SORT_COLUMNS[sortKey]
+    : 'name COLLATE NOCASE'
   const dir = req.sortDir === 'desc' ? 'DESC' : 'ASC'
 
-  const catClause = req.categoryId ? 'AND category_id = ?' : ''
+  const lang = langClause(req.lang, 'lang_audio', 'lang_subfr')
+  const catClause =
+    (req.categoryId ? 'AND category_id = ? ' : '') + (lang.sql ? `AND ${lang.sql}` : '')
   const baseParams: (string | number)[] = [...match.params]
   if (req.categoryId) baseParams.push(req.categoryId)
+  baseParams.push(...lang.params)
 
   const total = (
     db
@@ -194,9 +240,8 @@ export function searchSeries(req: SearchSeriesRequest): Page<SeriesStream> {
 }
 
 export function getSeries(seriesId: number): SeriesStream | null {
-  const row = getDb()
-    .prepare('SELECT * FROM series WHERE series_id = ?')
-    .get(seriesId) as SeriesRow | undefined
+  const row = getDb().prepare('SELECT * FROM series WHERE series_id = ?').get(seriesId) as
+    SeriesRow | undefined
   return row ? mapSeries(row) : null
 }
 

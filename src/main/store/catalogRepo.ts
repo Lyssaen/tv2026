@@ -6,7 +6,9 @@
  */
 
 import type {
+  LangFilter,
   ListStreamsRequest,
+  MediaTracks,
   Page,
   SearchRequest,
   VodCategory,
@@ -14,8 +16,10 @@ import type {
   VodInfo,
   VodStream
 } from '@shared/index'
+import { LANG_TAGS_VERSION, languageTagsFor, languagesFromTracks } from '@shared/languages'
 import { getDb } from './db'
 import { nameSearch } from './searchText'
+import { langClause } from './langFilter'
 
 interface CategoryRow {
   category_id: string
@@ -39,6 +43,10 @@ interface StreamRow {
   file_width?: number | null
   file_height?: number | null
   file_codec?: string | null
+  lang_audio?: string | null
+  lang_subfr?: number | null
+  probe_audio?: string | null
+  probe_subfr?: number | null
 }
 
 function mapCategory(r: CategoryRow): VodCategory {
@@ -66,8 +74,31 @@ function mapStream(r: StreamRow): VodStream {
     fileVideo:
       r.file_width && r.file_height && r.file_codec
         ? { width: r.file_width, height: r.file_height, codec: r.file_codec }
-        : null
+        : null,
+    // Tracks read by « Analyser » take precedence over the provider tags.
+    langAudio: (r.probe_audio ?? r.lang_audio ?? null) as VodStream['langAudio'],
+    subFr: Boolean(r.probe_subfr ?? r.lang_subfr ?? 0),
+    langProbed: r.probe_audio != null || r.probe_subfr != null
   }
+}
+
+/** Effective language of a row (`s` = vod_streams, `fc` = vod_file_check). */
+const AUDIO_EXPR = 'COALESCE(fc.probe_audio, s.lang_audio)'
+const SUB_EXPR = 'COALESCE(fc.probe_subfr, s.lang_subfr)'
+
+/** Columns read with every listed movie. */
+const STREAM_SELECT = `SELECT s.*,
+              EXISTS(SELECT 1 FROM download_history h
+                     WHERE h.stream_id = s.stream_id AND h.kind = 'movie'
+                       AND h.status = 'completed') AS downloaded,
+              fc.size_bytes AS file_size, fc.duration_secs AS file_duration,
+              fc.width AS file_width, fc.height AS file_height, fc.video_codec AS file_codec,
+              fc.probe_audio, fc.probe_subfr
+       FROM vod_streams s
+       LEFT JOIN vod_file_check fc ON fc.stream_id = s.stream_id`
+
+function langWhere(filter: LangFilter | null | undefined): { sql: string; params: string[] } {
+  return langClause(filter, AUDIO_EXPR, SUB_EXPR)
 }
 
 // --- categories ---
@@ -85,7 +116,12 @@ export function upsertCategories(categories: VodCategory[]): void {
   )
   const tx = db.transaction((items: VodCategory[]) => {
     for (const c of items) {
-      stmt.run({ categoryId: c.categoryId, categoryName: c.categoryName, parentId: c.parentId, now })
+      stmt.run({
+        categoryId: c.categoryId,
+        categoryName: c.categoryName,
+        parentId: c.parentId,
+        now
+      })
     }
   })
   tx(categories)
@@ -108,12 +144,26 @@ export function listCategories(): VodCategory[] {
 export function upsertStreams(streams: VodStream[]): void {
   const db = getDb()
   const now = Date.now()
+  // Category names, for the language tags of the category ("FILMS VOSTFR").
+  const categoryNames = new Map(
+    (
+      db.prepare('SELECT category_id, category_name FROM vod_categories').all() as {
+        category_id: string
+        category_name: string
+      }[]
+    ).map((c) => [c.category_id, c.category_name])
+  )
   const stmt = db.prepare(
     `INSERT INTO vod_streams
-       (stream_id, name, stream_icon, rating, container_extension, category_id, year, added_at, updated_at)
+       (stream_id, name, stream_icon, rating, container_extension, category_id, year, added_at, updated_at,
+        lang_audio, lang_subfr, lang_v)
      VALUES
-       (@streamId, @name, @streamIcon, @rating, @containerExtension, @categoryId, @year, @addedAt, @now)
+       (@streamId, @name, @streamIcon, @rating, @containerExtension, @categoryId, @year, @addedAt, @now,
+        @langAudio, @langSubFr, @langV)
      ON CONFLICT(stream_id) DO UPDATE SET
+       lang_audio          = excluded.lang_audio,
+       lang_subfr          = excluded.lang_subfr,
+       lang_v              = excluded.lang_v,
        name                = excluded.name,
        stream_icon         = excluded.stream_icon,
        rating              = excluded.rating,
@@ -125,7 +175,11 @@ export function upsertStreams(streams: VodStream[]): void {
   )
   const tx = db.transaction((items: VodStream[]) => {
     for (const s of items) {
+      const tags = languageTagsFor(s.name, categoryNames.get(s.categoryId) ?? null)
       stmt.run({
+        langAudio: tags.audio,
+        langSubFr: tags.subFr ? 1 : 0,
+        langV: LANG_TAGS_VERSION,
         streamId: s.streamId,
         name: s.name,
         streamIcon: s.streamIcon,
@@ -154,29 +208,35 @@ export function listStreams(req: ListStreamsRequest): Page<VodStream> {
   const pageSize = Math.min(200, Math.max(1, req.pageSize))
   const offset = (page - 1) * pageSize
   const sortKey = req.sortBy ?? 'name'
-  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey) ? SORT_COLUMNS[sortKey] : 'name COLLATE NOCASE'
+  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey)
+    ? SORT_COLUMNS[sortKey]
+    : 'name COLLATE NOCASE'
   const dir = req.sortDir === 'desc' ? 'DESC' : 'ASC'
 
-  const where = req.categoryId ? 'WHERE s.category_id = ?' : ''
-  const params = req.categoryId ? [req.categoryId] : []
+  const conds: string[] = []
+  const params: string[] = []
+  if (req.categoryId) {
+    conds.push('s.category_id = ?')
+    params.push(req.categoryId)
+  }
+  const lang = langWhere(req.lang)
+  if (lang.sql) {
+    conds.push(lang.sql)
+    params.push(...lang.params)
+  }
+  const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
 
   const total = (
-    db.prepare(`SELECT COUNT(*) AS n FROM vod_streams s ${where}`).get(...params) as { n: number }
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM vod_streams s
+         ${lang.sql ? 'LEFT JOIN vod_file_check fc ON fc.stream_id = s.stream_id' : ''} ${where}`
+      )
+      .get(...params) as { n: number }
   ).n
 
   const rows = db
-    .prepare(
-      `SELECT s.*,
-              EXISTS(SELECT 1 FROM download_history h
-                     WHERE h.stream_id = s.stream_id AND h.kind = 'movie'
-                       AND h.status = 'completed') AS downloaded,
-              fc.size_bytes AS file_size, fc.duration_secs AS file_duration,
-              fc.width AS file_width, fc.height AS file_height, fc.video_codec AS file_codec
-       FROM vod_streams s
-       LEFT JOIN vod_file_check fc ON fc.stream_id = s.stream_id ${where}
-       ORDER BY ${sortCol} ${dir}
-       LIMIT ? OFFSET ?`
-    )
+    .prepare(`${STREAM_SELECT} ${where} ORDER BY ${sortCol} ${dir} LIMIT ? OFFSET ?`)
     .all(...params, pageSize, offset) as StreamRow[]
 
   return { items: rows.map(mapStream), page, pageSize, total }
@@ -184,19 +244,8 @@ export function listStreams(req: ListStreamsRequest): Page<VodStream> {
 
 /** One catalogue movie by id (with its file-check data), or null if not cached. */
 export function getStream(streamId: number): VodStream | null {
-  const row = getDb()
-    .prepare(
-      `SELECT s.*,
-              EXISTS(SELECT 1 FROM download_history h
-                     WHERE h.stream_id = s.stream_id AND h.kind = 'movie'
-                       AND h.status = 'completed') AS downloaded,
-              fc.size_bytes AS file_size, fc.duration_secs AS file_duration,
-              fc.width AS file_width, fc.height AS file_height, fc.video_codec AS file_codec
-       FROM vod_streams s
-       LEFT JOIN vod_file_check fc ON fc.stream_id = s.stream_id
-       WHERE s.stream_id = ?`
-    )
-    .get(streamId) as StreamRow | undefined
+  const row = getDb().prepare(`${STREAM_SELECT} WHERE s.stream_id = ?`).get(streamId) as
+    StreamRow | undefined
   return row ? mapStream(row) : null
 }
 
@@ -209,30 +258,32 @@ export function searchStreams(req: SearchRequest): Page<VodStream> {
   const match = nameSearch('s.name', req.query)
   if (!match) return { items: [], page, pageSize, total: 0 }
   const sortKey = req.sortBy ?? 'name'
-  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey) ? SORT_COLUMNS[sortKey] : 'name COLLATE NOCASE'
+  const sortCol = Object.hasOwn(SORT_COLUMNS, sortKey)
+    ? SORT_COLUMNS[sortKey]
+    : 'name COLLATE NOCASE'
   const dir = req.sortDir === 'desc' ? 'DESC' : 'ASC'
 
   const catClause = req.categoryId ? 'AND s.category_id = ?' : ''
   const baseParams: (string | number)[] = [...match.params]
   if (req.categoryId) baseParams.push(req.categoryId)
+  const lang = langWhere(req.lang)
+  const langSql = lang.sql ? `AND ${lang.sql}` : ''
+  baseParams.push(...lang.params)
 
   const total = (
     db
-      .prepare(`SELECT COUNT(*) AS n FROM vod_streams s WHERE ${match.clause} ${catClause}`)
+      .prepare(
+        `SELECT COUNT(*) AS n FROM vod_streams s
+         ${lang.sql ? 'LEFT JOIN vod_file_check fc ON fc.stream_id = s.stream_id' : ''}
+         WHERE ${match.clause} ${catClause} ${langSql}`
+      )
       .get(...baseParams) as { n: number }
   ).n
 
   const rows = db
     .prepare(
-      `SELECT s.*,
-              EXISTS(SELECT 1 FROM download_history h
-                     WHERE h.stream_id = s.stream_id AND h.kind = 'movie'
-                       AND h.status = 'completed') AS downloaded,
-              fc.size_bytes AS file_size, fc.duration_secs AS file_duration,
-              fc.width AS file_width, fc.height AS file_height, fc.video_codec AS file_codec
-       FROM vod_streams s
-       LEFT JOIN vod_file_check fc ON fc.stream_id = s.stream_id
-       WHERE ${match.clause} ${catClause}
+      `${STREAM_SELECT}
+       WHERE ${match.clause} ${catClause} ${langSql}
        ORDER BY ${sortCol} ${dir}
        LIMIT ? OFFSET ?`
     )
@@ -275,12 +326,23 @@ export interface FileCheckRow {
   durationSecs: number | null
   checkedAt: number
   video: VideoInfo | null
+  tracks: MediaTracks | null
+}
+
+function parseTracks(json: string | null): MediaTracks | null {
+  if (!json) return null
+  try {
+    const t = JSON.parse(json) as MediaTracks
+    return Array.isArray(t.audio) && Array.isArray(t.subtitles) ? t : null
+  } catch {
+    return null
+  }
 }
 
 export function getFileCheck(streamId: number): FileCheckRow | null {
   const r = getDb()
     .prepare(
-      `SELECT size_bytes, duration_secs, checked_at, width, height, video_codec
+      `SELECT size_bytes, duration_secs, checked_at, width, height, video_codec, tracks_json
        FROM vod_file_check WHERE stream_id = ?`
     )
     .get(streamId) as
@@ -291,6 +353,7 @@ export function getFileCheck(streamId: number): FileCheckRow | null {
         width: number | null
         height: number | null
         video_codec: string | null
+        tracks_json: string | null
       }
     | undefined
   if (!r) return null
@@ -299,8 +362,29 @@ export function getFileCheck(streamId: number): FileCheckRow | null {
     durationSecs: r.duration_secs,
     checkedAt: r.checked_at,
     video:
-      r.width && r.height && r.video_codec ? { width: r.width, height: r.height, codec: r.video_codec } : null
+      r.width && r.height && r.video_codec
+        ? { width: r.width, height: r.height, codec: r.video_codec }
+        : null,
+    tracks: parseTracks(r.tracks_json)
   }
+}
+
+/**
+ * Store the audio / subtitle tracks read from the file ("Analyser") and the
+ * language they imply, which then wins over the tags (badge and filter).
+ */
+export function saveFileTracks(streamId: number, tracks: MediaTracks): void {
+  const langs = languagesFromTracks(tracks)
+  getDb()
+    .prepare(
+      'UPDATE vod_file_check SET tracks_json = ?, probe_audio = ?, probe_subfr = ? WHERE stream_id = ?'
+    )
+    .run(
+      JSON.stringify(tracks),
+      langs.audio,
+      langs.subFr == null ? null : langs.subFr ? 1 : 0,
+      streamId
+    )
 }
 
 /** Store the real resolution/codec read from the file ("Analyser"). */
@@ -310,7 +394,7 @@ export function saveFileVideo(streamId: number, video: VideoInfo): void {
     .run(video.width, video.height, video.codec, streamId)
 }
 
-export function saveFileCheck(streamId: number, row: Omit<FileCheckRow, 'video'>): void {
+export function saveFileCheck(streamId: number, row: Omit<FileCheckRow, 'video' | 'tracks'>): void {
   getDb()
     .prepare(
       `INSERT INTO vod_file_check (stream_id, size_bytes, duration_secs, checked_at)
