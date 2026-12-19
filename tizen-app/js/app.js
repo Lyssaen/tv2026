@@ -638,7 +638,7 @@
     if (S.selectedCat) {
       h += '<button type="button" class="filter-btn clear-btn focusable" id="catClearBtn">Toutes</button>';
     }
-    var langOn = (S.section === 'movies' || S.section === 'series') && !window.TV2026Api.isDirectMode();
+    var langOn = S.section === 'movies' || S.section === 'series';
     if (langOn) {
       var curLang = S.lang[S.section] || '';
       var langLbl = 'Toutes';

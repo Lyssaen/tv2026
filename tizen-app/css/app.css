@@ -311,8 +311,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .cat-tile-count { font-size: 22px; font-weight: 700; color: var(--text-2); background: var(--ink); padding: 4px 14px; border-radius: 999px; flex-shrink: 0; }
 
 /* --- Guide TV : recherche et cartes de programmes --- */
-.search-mode-bar { display: flex; align-items: center; margin-bottom: 18px; }
-.search-mode-bar .filter-btn + .filter-btn { margin-left: 14px; }
+.search-mode-bar { display: flex; align-items: center; margin-bottom: 36px; }
+.search-mode-bar .filter-btn + .filter-btn { margin-left: 22px; }
 .guide-chips { display: flex; flex-wrap: wrap; justify-content: center; margin: 24px 0 14px; }
 .guide-chip {
   height: 60px; padding: 0 26px; border-radius: 30px; border: 2px solid var(--border-strong); background: transparent;
@@ -377,8 +377,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .live-name { font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .live-cat { font-size: 22px; color: var(--muted); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.search-bar-row { display: flex; margin-bottom: 24px; }
-.search-bar-row input { flex: 1; margin-right: 16px; }
+.search-bar-row { display: flex; align-items: center; margin: 8px 0 36px; }
+.search-bar-row input { flex: 1; margin-right: 40px; }
+/* Le champ ne grossit pas au focus : sinon il passe sous le bouton « Rechercher ». */
+.search-bar-row .tv-input.focusable:focus { transform: none; }
 .load-more-btn {
   margin-top: 30px; width: 460px; height: 76px; border-radius: 38px; border: 2px solid var(--border-strong);
   background: transparent; font-size: 24px; font-weight: 600; cursor: pointer;
