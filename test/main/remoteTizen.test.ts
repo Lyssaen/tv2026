@@ -1939,6 +1939,7 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
             pause: vi.fn(),
             play: vi.fn().mockResolvedValue(undefined),
             removeAttribute: vi.fn(),
+            setAttribute: vi.fn(),
             load: vi.fn(),
             paused: false
           }

@@ -24,6 +24,7 @@ import {
   displayName,
   EventChannels,
   isRelayState,
+  languageBadgeLabel,
   MPV_KEY_FOR_ACTION,
   REMOTE_SERVER_DEFAULT_PORT,
   REMOTE_SERVER_MAX_PORT,
@@ -34,6 +35,7 @@ import {
   type FavoriteItem,
   type FavoriteKind,
   type GuideSearchResult,
+  type LangFilter,
   type LibraryItem,
   type LiveCategory,
   type LiveStream,
@@ -234,6 +236,7 @@ export interface RemoteServerDeps {
       pageSize: number
       sortBy?: 'name' | 'addedAt' | 'rating' | 'year'
       sortDir?: 'asc' | 'desc'
+      lang?: LangFilter | null
     },
     sourceIds?: readonly string[]
   ) => Page<VodStream>
@@ -260,6 +263,7 @@ export interface RemoteServerDeps {
       pageSize: number
       sortBy?: 'name' | 'lastModified' | 'rating' | 'year'
       sortDir?: 'asc' | 'desc'
+      lang?: LangFilter | null
     },
     sourceIds?: readonly string[]
   ) => Page<SeriesStream>
@@ -2077,6 +2081,7 @@ export class RemoteServer {
       const rawSortBy = url.searchParams.get('sortBy') ?? ''
       const rawSortDir = url.searchParams.get('sortDir') ?? ''
       const browseSourceIds = resolveScopeIds(url.searchParams.get('source'))
+      const lang = browseLangFilter(url.searchParams)
 
       if (kind === 'movie') {
         const sortBy: 'name' | 'addedAt' | 'rating' | 'year' =
@@ -2106,7 +2111,8 @@ export class RemoteServer {
           page,
           pageSize,
           sortBy,
-          sortDir
+          sortDir,
+          lang
         }
         const resPage = browseSourceIds
           ? deps.listVodStreams(vodParams, browseSourceIds)
@@ -2130,7 +2136,8 @@ export class RemoteServer {
             rating: cleanRating(m.rating),
             year: m.year,
             ext: m.containerExtension,
-            local: completed.has(m.streamId)
+            local: completed.has(m.streamId),
+            lang: languageBadgeLabel({ audio: m.langAudio ?? null, subFr: Boolean(m.subFr) })
           }))
         })
         return
@@ -2172,7 +2179,8 @@ export class RemoteServer {
           page,
           pageSize,
           sortBy,
-          sortDir
+          sortDir,
+          lang
         }
         const resPage = browseSourceIds
           ? deps.listSeries(seriesParams, browseSourceIds)
@@ -2199,7 +2207,8 @@ export class RemoteServer {
               year: s.year,
               plot: s.plot,
               local: localEpisodes > 0,
-              localEpisodes
+              localEpisodes,
+              lang: languageBadgeLabel({ audio: s.langAudio ?? null, subFr: Boolean(s.subFr) })
             }
           })
         })
@@ -4060,3 +4069,11 @@ export class RemoteServer {
 }
 
 export const remoteServer = new RemoteServer()
+
+/** Langue / Sous-titres filter of GET /api/browse (`audio=fr|vo|multi`, `subFr=1`), as on the PC. */
+export function browseLangFilter(params: URLSearchParams): LangFilter | null {
+  const raw = params.get('audio')
+  const audio = raw === 'fr' || raw === 'vo' || raw === 'multi' ? raw : null
+  const subFr = params.get('subFr') === '1'
+  return audio || subFr ? { audio, subFr } : null
+}

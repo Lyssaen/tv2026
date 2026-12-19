@@ -1,10 +1,12 @@
 /* TV2026 Samsung Tizen 5.5 TV App (strict ES2017 for Chromium 69). */
 (function () {
   var S = {
-    section: 'library',
+    section: 'home',
     selectedCat: '',
     selectedCats: { movies: '', series: '', live: '' },
     sort: { movies: 'addedAt:desc', series: 'lastModified:desc', live: 'number:asc' },
+    lang: { movies: '', series: '' },
+    subFr: { movies: false, series: false },
     categories: [],
     items: [],
     total: 0,
@@ -21,9 +23,11 @@
     loadSeq: 0,
     detailSeq: 0,
     searchSeq: 0,
-    lastGridFocus: null,
-    activePairInput: 'pairPin'
+    lastGridFocus: null
   };
+
+  // Langue filter (same values as the PC: « VF » and « VO » also keep MULTI).
+  var LANG_OPTIONS = [['', 'Toutes'], ['fr', 'VF'], ['vo', 'VO'], ['multi', 'Multi']];
 
   var SORT_OPTIONS = {
     movies: [
@@ -234,19 +238,22 @@
     var hasDirect = window.TV2026Api.hasDirectConfig();
     var badge = el('serverBadge');
     if (isDirect) {
-      badge.textContent = '⚡ Mode autonome (PC éteint)';
+      badge.textContent = 'TV';
       badge.classList.add('direct');
+      el('serverHost').textContent = 'Connexion directe';
     } else {
       var cfg = window.TV2026Api.loadConfig();
-      badge.textContent = cfg ? ('PC · ' + cfg.serverUrl.replace(/^https?:\/\//i, '')) : 'PC connecté';
+      badge.textContent = 'Remote';
+      el('serverHost').textContent = cfg ? cfg.serverUrl.replace(/^https?:\/\//i, '') : '';
       badge.classList.remove('direct');
     }
+    if (badge.parentNode && badge.parentNode.classList) badge.parentNode.classList.toggle('direct', isDirect);
     var sw = el('modeSwitchBtn');
     if (isDirect && hasPc) {
-      sw.textContent = '🔄 Reconnecter au PC';
+      sw.textContent = 'Passer sur Remote';
       sw.classList.remove('hidden');
     } else if (!isDirect && hasDirect) {
-      sw.textContent = '⚡ Passer en mode autonome';
+      sw.textContent = 'Passer sur TV';
       sw.classList.remove('hidden');
     } else {
       sw.classList.add('hidden');
@@ -276,8 +283,8 @@
         refreshModeUi();
         if (outcome.changed) {
           toast(outcome.hadBefore
-            ? '⚡ Accès mode autonome mis à jour depuis le PC.'
-            : '⚡ Mode autonome (PC éteint) configuré automatiquement !');
+            ? 'Connexion TV mise à jour depuis le PC.'
+            : 'Connexion TV configurée automatiquement depuis le PC !');
         }
       }
     } catch (_e3) {
@@ -289,10 +296,12 @@
     refreshModeUi();
     el('pairScreen').classList.add('hidden');
     el('appShell').classList.remove('hidden');
-    var startSec = initialSection || (window.TV2026Api.isDirectMode() ? 'movies' : 'library');
-    void loadSection(startSec, true);
-    var activeNav = el('sideNav').querySelector('[data-sec="' + startSec + '"]') || el('sideNav').querySelector('.nav-btn');
-    if (activeNav) activeNav.focus();
+    var startSec = initialSection || 'home';
+    void loadSection(startSec, true, startSec === 'home' ? 'hero' : undefined);
+    if (startSec !== 'home') {
+      var activeNav = el('sideNav').querySelector('[data-sec="' + startSec + '"]') || el('sideNav').querySelector('.nav-btn');
+      if (activeNav) activeNav.focus();
+    }
     startRemotePollLoop();
     if (!window.TV2026Api.isDirectMode()) {
       stopPcAutoReconnectLoop();
@@ -318,7 +327,7 @@
         window.TV2026Api.setMode('pc');
         refreshModeUi();
         toast('Reconnecté au serveur TV2026 sur le PC !');
-        void loadSection(S.section === 'settings' ? 'library' : S.section, true);
+        void loadSection(S.section, true);
         startRemotePollLoop();
         void syncDirectConfigFromPc(false);
       } else if (ping.reason === '401') {
@@ -335,26 +344,8 @@
       notifyRemoteOffline();
       window.TV2026Api.setMode('direct');
       refreshModeUi();
-      toast('Mode autonome activé (connexion directe Xtream).');
+      toast('Mode TV activé : connexion directe au fournisseur.');
       void loadSection(S.section === 'library' ? 'movies' : S.section, true);
-    }
-  };
-
-  ['pairHost', 'pairPort', 'pairPin'].forEach(function (id) {
-    el(id).onfocus = function () { S.activePairInput = id; };
-  });
-
-  el('numpadGrid').onclick = function (e) {
-    var btn = e.target.closest ? e.target.closest('[data-key]') : null;
-    if (!btn) return;
-    var k = btn.getAttribute('data-key');
-    var inp = el(S.activePairInput || 'pairPin');
-    if (k === 'BS') {
-      inp.value = inp.value.slice(0, -1);
-    } else if (S.activePairInput === 'pairPin') {
-      if (k !== '.' && inp.value.length < 6) inp.value += k;
-    } else {
-      inp.value += k;
     }
   };
 
@@ -369,9 +360,9 @@
     try {
       await window.TV2026Api.pairWithPin(host, port, pin);
       el('pairPin').value = '';
-      toast('TV connectée à TV2026 !');
+      toast('TV connectée au PC !');
       try { localStorage.removeItem(DIRECT_OPTOUT_KEY); } catch (_e) {}
-      showAppShell('library');
+      showAppShell('home');
     } catch (err) {
       el('pairErr').textContent = err.message || 'Échec de connexion.';
     } finally {
@@ -399,8 +390,8 @@
       try { localStorage.removeItem(DIRECT_OPTOUT_KEY); } catch (_e) {}
       el('directPass').value = '';
       window.TV2026Api.setMode('direct');
-      toast('Mode autonome activé ! La TV fonctionne même PC éteint.');
-      showAppShell('movies');
+      toast('Mode TV activé : la TV fonctionne même PC éteint.');
+      showAppShell(S.section === 'settings' ? 'settings' : 'home');
     } catch (err) {
       el('directErr').textContent = err.message || 'Identifiants Xtream invalides.';
     } finally {
@@ -416,7 +407,7 @@
     el('directPass').value = '';
     el('directPass').placeholder = 'votre_mot_de_passe';
     el('directClear').classList.add('hidden');
-    el('directErr').textContent = 'Accès autonomes effacés de la TV.';
+    el('directErr').textContent = 'Connexion TV effacée.';
     if (window.TV2026Api.loadConfig()) {
       window.TV2026Api.setMode('pc');
     }
@@ -439,7 +430,7 @@
       '</div>' +
       '<div class="poster-meta">' +
         '<div class="poster-title">' + esc(item.title) + '</div>' +
-        '<div class="poster-sub">' + esc(o.sub || item.categoryName || (item.year ? String(item.year) : '')) + '</div>' +
+        '<div class="poster-sub">' + (item.lang ? '<span class="lang-chip">' + esc(item.lang) + '</span>' : '') + esc(o.sub || item.categoryName || (item.year ? String(item.year) : '')) + '</div>' +
       '</div></button>';
   }
 
@@ -456,7 +447,7 @@
 
   function bindContentHandlers() {
     var root = el('contentScroll');
-    var cards = root.querySelectorAll('.poster-card');
+    var cards = root.querySelectorAll('.poster-card, .wide-card');
     for (var i = 0; i < cards.length; i++) {
       cards[i].onclick = function () {
         S.lastGridFocus = this;
@@ -521,12 +512,12 @@
     var chHtml = (hit.channels || []).map(function (ch) {
       var imgUrl = safeImgUrl(ch.image);
       return '<button type="button" class="guide-ch-btn focusable" data-live-id="' + esc(ch.id) + '" data-title="' + esc(ch.title) + '">' +
-        (imgUrl ? '<img src="' + esc(imgUrl) + '" data-hide-err="1" alt="" />' : '📡 ') +
+        (imgUrl ? '<img src="' + esc(imgUrl) + '" data-hide-err="1" alt="" />' : '') +
         '<span>' + esc(ch.title) + '</span></button>';
     }).join('');
     return '<div class="guide-card">' +
       '<div class="guide-card-head">' +
-        '<div>' + (hit.onAir ? '<span class="guide-live-pill">🔴 EN DIRECT</span>' : '') +
+        '<div>' + (hit.onAir ? '<span class="guide-live-pill">EN DIRECT</span>' : '') +
         '<span class="guide-time">' + esc(fmtGuideSlot(hit.startSecs, hit.endSecs)) + '</span></div>' +
       '</div>' +
       '<div class="guide-title">' + esc(hit.title) + '</div>' +
@@ -555,8 +546,8 @@
     var panel = el('catPanel');
     panel.innerHTML =
       '<div class="cat-head">' +
-        '<h3>📂 Catégories — ' + esc(secLabel) + ' (' + S.categories.length + ')</h3>' +
-        '<button type="button" class="filter-btn focusable" id="catCloseBtn">← Fermer</button>' +
+        '<h3>Catégories — ' + esc(secLabel) + ' (' + S.categories.length + ')</h3>' +
+        '<button type="button" class="filter-btn focusable" id="catCloseBtn">Fermer</button>' +
       '</div>' +
       '<div class="cat-filter-row">' +
         '<input id="catFilterInp" class="tv-input focusable" type="text" placeholder="Filtrer une catégorie (ex. FR, 4K, Action, Sport…)" />' +
@@ -569,7 +560,7 @@
       var tiles = '';
       if (!q) {
         tiles += '<button type="button" class="cat-tile focusable' + (!S.selectedCat ? ' active' : '') + '" data-cat-pick="">' +
-          '<span class="cat-tile-name">✨ Toutes les catégories</span>' +
+          '<span class="cat-tile-name">Toutes les catégories</span>' +
           '<span class="cat-tile-count">Tout</span></button>';
       }
       var shown = 0;
@@ -643,14 +634,42 @@
       if (sortOpts[s][0] === curSort) { sortLbl = sortOpts[s][1]; break; }
     }
 
-    var h = '<button type="button" class="filter-btn focusable' + (S.selectedCat ? ' active' : '') + '" id="catPickerBtn">📂 ' + esc(curName) + ' ▾</button>';
+    var h = '<button type="button" class="filter-btn focusable' + (S.selectedCat ? ' active' : '') + '" id="catPickerBtn">' + esc(curName) + ' ▾</button>';
     if (S.selectedCat) {
-      h += '<button type="button" class="filter-btn clear-btn focusable" id="catClearBtn">✕ Toutes</button>';
+      h += '<button type="button" class="filter-btn clear-btn focusable" id="catClearBtn">Toutes</button>';
+    }
+    var langOn = (S.section === 'movies' || S.section === 'series') && !window.TV2026Api.isDirectMode();
+    if (langOn) {
+      var curLang = S.lang[S.section] || '';
+      var langLbl = 'Toutes';
+      for (var li = 0; li < LANG_OPTIONS.length; li++) {
+        if (LANG_OPTIONS[li][0] === curLang) { langLbl = LANG_OPTIONS[li][1]; break; }
+      }
+      h += '<button type="button" class="filter-btn focusable' + (curLang ? ' active' : '') + '" id="langCycleBtn">Langue : ' + esc(langLbl) + '</button>';
+      h += '<button type="button" class="filter-btn focusable' + (S.subFr[S.section] ? ' active' : '') + '" id="subFrBtn">Sous-titres FR</button>';
     }
     if (sortOpts.length > 1) {
-      h += '<button type="button" class="filter-btn focusable" id="sortCycleBtn">⇅ ' + esc(sortLbl) + '</button>';
+      h += '<button type="button" class="filter-btn focusable" id="sortCycleBtn">Tri : ' + esc(sortLbl) + '</button>';
     }
     f.innerHTML = h;
+
+    if (el('langCycleBtn')) {
+      el('langCycleBtn').onclick = function () {
+        var idx = 0;
+        for (var k = 0; k < LANG_OPTIONS.length; k++) {
+          if (LANG_OPTIONS[k][0] === (S.lang[S.section] || '')) { idx = k; break; }
+        }
+        var next = LANG_OPTIONS[(idx + 1) % LANG_OPTIONS.length];
+        S.lang[S.section] = next[0];
+        toast('Langue : ' + next[1]);
+        void loadSection(S.section, true, 'langBtn');
+      };
+      el('subFrBtn').onclick = function () {
+        S.subFr[S.section] = !S.subFr[S.section];
+        toast(S.subFr[S.section] ? 'Sous-titres FR uniquement' : 'Sous-titres : tous');
+        void loadSection(S.section, true, 'subFrBtn');
+      };
+    }
 
     el('catPickerBtn').onclick = openCategoryPicker;
     if (el('catClearBtn')) {
@@ -684,22 +703,27 @@
       navBtns[i].classList.toggle('active', navBtns[i].getAttribute('data-sec') === sec);
     }
 
+    var isHome = sec === 'home';
+    el('appShell').classList.toggle('is-home', isHome);
+    if (!isHome) el('shellBackdrop').classList.add('hidden');
+
     var titles = {
-      library: 'Bibliothèque locale (PC)',
-      resume: 'Reprendre la lecture',
+      home: 'Accueil',
+      library: 'Bibliothèque',
+      resume: 'Reprendre',
       movies: 'Films',
       series: 'Séries',
-      live: 'Chaînes en direct',
-      guide: 'Guide TV — Programmes & Matchs',
-      favorites: 'Favoris',
-      search: 'Rechercher (Guide TV + Catalogue)',
-      settings: 'Connexion PC'
+      live: 'Direct',
+      guide: 'Guide TV',
+      favorites: 'Ma liste',
+      search: 'Recherche',
+      settings: 'Réglages'
     };
     el('sectionTitle').textContent = titles[sec] || sec;
     el('headerFilters').innerHTML = '';
 
     if (sec === 'settings') {
-      showPairScreen('');
+      renderSettingsView();
       return;
     }
     if (sec === 'guide') {
@@ -715,6 +739,10 @@
     if (resetPage) box.innerHTML = '<div class="empty-msg">Chargement…</div>';
 
     try {
+      if (sec === 'home') {
+        await renderHome(seq, focusTarget);
+        return;
+      }
       if (sec === 'library') {
         var libRes = await window.TV2026Api.get('/api/library');
         if (seq !== S.loadSeq) return;
@@ -724,10 +752,10 @@
           var hasPcCfg = Boolean(window.TV2026Api.loadConfig());
           box.innerHTML = '<div class="empty-msg">' +
             'La <strong>Bibliothèque locale</strong> (films téléchargés) se trouve sur votre PC.<br/>' +
-            'En mode autonome, parcourez vos <strong>Films</strong>, <strong>Séries</strong> et <strong>Chaînes en direct</strong> ci-contre.' +
+            'En mode TV, parcourez vos <strong>Films</strong>, <strong>Séries</strong> et <strong>Chaînes en direct</strong> ci-contre.' +
             '<div class="empty-actions">' +
-              (hasPcCfg ? '<button type="button" class="tv-btn primary focusable" id="libRetryPc">🔄 Reconnecter au PC</button>' : '') +
-              '<button type="button" class="tv-btn focusable" id="libGoMovies">🎬 Ouvrir les Films</button>' +
+              (hasPcCfg ? '<button type="button" class="tv-btn primary focusable" id="libRetryPc">Reconnecter au PC</button>' : '') +
+              '<button type="button" class="tv-btn focusable" id="libGoMovies">Ouvrir les Films</button>' +
             '</div></div>';
           if (el('libRetryPc')) el('libRetryPc').onclick = function () { el('modeSwitchBtn').click(); };
           if (el('libGoMovies')) el('libGoMovies').onclick = function () { void loadSection('movies', true); };
@@ -756,7 +784,7 @@
           html += '<div class="section-sub">Enregistrements & autres fichiers</div><div class="live-grid">' +
             lib.others.map(function (o) {
               return '<button type="button" class="live-card focusable" data-lib-other="' + esc(o.libraryId) + '" data-title="' + esc(o.title) + '">' +
-                '<div class="live-logo">🎞</div><div style="min-width:0;flex:1"><div class="live-name">' + esc(o.title) + '</div><div class="live-cat">' + esc(fmtSize(o.sizeBytes)) + '</div></div></button>';
+                '<div class="live-logo">REC</div><div style="min-width:0;flex:1"><div class="live-name">' + esc(o.title) + '</div><div class="live-cat">' + esc(fmtSize(o.sizeBytes)) + '</div></div></button>';
             }).join('') + '</div>';
         }
         box.innerHTML = html;
@@ -822,6 +850,8 @@
       var sortParts = String(S.sort[sec] || '').split(':');
       if (sortParts[0]) qs += '&sortBy=' + encodeURIComponent(sortParts[0]);
       if (sortParts[1]) qs += '&sortDir=' + encodeURIComponent(sortParts[1]);
+      if (S.lang[sec]) qs += '&audio=' + encodeURIComponent(S.lang[sec]);
+      if (S.subFr[sec]) qs += '&subFr=1';
       var data = await window.TV2026Api.get('/api/browse?' + qs);
       if (seq !== S.loadSeq) return;
       S.categories = data.categories || [];
@@ -833,6 +863,8 @@
         box.innerHTML = '<div class="empty-msg">Aucun contenu trouvé.</div>';
         if (focusTarget === 'catPicker' && el('catPickerBtn')) el('catPickerBtn').focus();
         else if (focusTarget === 'sortBtn' && el('sortCycleBtn')) el('sortCycleBtn').focus();
+        else if (focusTarget === 'langBtn' && el('langCycleBtn')) el('langCycleBtn').focus();
+        else if (focusTarget === 'subFrBtn' && el('subFrBtn')) el('subFrBtn').focus();
         else if (focusTarget === 'firstCard' && el('catPickerBtn')) el('catPickerBtn').focus();
         return;
       }
@@ -849,6 +881,10 @@
       }
       if (focusTarget === 'sortBtn' && el('sortCycleBtn')) {
         el('sortCycleBtn').focus();
+      } else if (focusTarget === 'langBtn' && el('langCycleBtn')) {
+        el('langCycleBtn').focus();
+      } else if (focusTarget === 'subFrBtn' && el('subFrBtn')) {
+        el('subFrBtn').focus();
       } else if (focusTarget === 'catPicker' && el('catPickerBtn')) {
         el('catPickerBtn').focus();
       } else if (focusTarget === 'firstCard') {
@@ -872,15 +908,15 @@
       if (canFallback && window.TV2026Api.hasDirectConfig()) {
         window.TV2026Api.setMode('direct');
         refreshModeUi();
-        toast('PC injoignable — bascule automatique en mode autonome IPTV.');
+        toast('PC injoignable — bascule automatique en mode TV.');
         void loadSection(sec === 'library' ? 'movies' : sec, true);
         return;
       }
       var errHtml = '<div class="empty-msg">' + esc(err.message || 'Erreur réseau.');
       if (canFallback) {
         errHtml += '<div class="empty-actions">' +
-          '<button type="button" class="tv-btn primary focusable" id="errRetry">🔄 Réessayer le PC</button>' +
-          '<button type="button" class="tv-btn focusable" id="errSetupDirect">⚡ Configurer le mode autonome (PC éteint)</button>' +
+          '<button type="button" class="tv-btn primary focusable" id="errRetry">Réessayer le PC</button>' +
+          '<button type="button" class="tv-btn focusable" id="errSetupDirect">Configurer la connexion TV</button>' +
           '</div>';
       }
       errHtml += '</div>';
@@ -890,13 +926,57 @@
     }
   }
 
+  function renderSettingsView() {
+    var box = el('contentScroll');
+    var isDirect = window.TV2026Api.isDirectMode();
+    var cfg = window.TV2026Api.loadConfig();
+    var dCfg = window.TV2026Xtream ? window.TV2026Xtream.loadConfig() : null;
+    var pcHost = cfg && cfg.serverUrl ? cfg.serverUrl.replace(/^https?:\/\//i, '') : '';
+    var tvHost = dCfg && dCfg.baseUrl ? dCfg.baseUrl.replace(/^https?:\/\//i, '') : '';
+
+    function card(kind, title, desc, status, active, buttons) {
+      return '<section class="settings-card' + (active ? ' active' : '') + '">' +
+        '<div class="settings-head">' +
+          '<h2 class="settings-title">' + title + '</h2>' +
+          (active ? '<span class="chip ok">Actif</span>' : '') +
+        '</div>' +
+        '<p class="settings-desc">' + desc + '</p>' +
+        '<div class="settings-status">' + esc(status) + '</div>' +
+        '<div class="settings-actions">' + buttons + '</div>' +
+      '</section>';
+    }
+
+    var remoteBtns =
+      '<button type="button" class="tv-btn' + (pcHost ? '' : ' primary') + ' focusable" id="setRemote">' +
+        (pcHost ? 'Rappairer le PC' : 'Configurer le Remote') + '</button>' +
+      (isDirect && pcHost ? '<button type="button" class="tv-btn primary focusable" id="useRemote">Utiliser le Remote</button>' : '');
+    var tvBtns =
+      '<button type="button" class="tv-btn' + (tvHost ? '' : ' primary') + ' focusable" id="setTv">' +
+        (tvHost ? 'Changer la connexion TV' : 'Configurer la connexion TV') + '</button>' +
+      (!isDirect && tvHost ? '<button type="button" class="tv-btn primary focusable" id="useTv">Utiliser la TV</button>' : '');
+
+    box.innerHTML = '<div class="settings-grid">' +
+      card('remote', 'Remote',
+        'La TV passe par TV2026 sur ton PC : bibliothèque, téléchargements, son DTS et télécommande sur téléphone.',
+        pcHost ? 'PC relié : ' + pcHost : 'Aucun PC relié', !isDirect && Boolean(pcHost), remoteBtns) +
+      card('tv', 'TV',
+        'La TV se connecte directement à ton fournisseur IPTV : Films, Séries et Direct, même PC éteint.',
+        tvHost ? 'Serveur : ' + tvHost : 'Aucune connexion TV', isDirect, tvBtns) +
+    '</div>';
+
+    el('setRemote').onclick = function () { showPairScreen('', 'pc'); };
+    el('setTv').onclick = function () { showPairScreen('', 'direct'); };
+    if (el('useRemote')) el('useRemote').onclick = function () { el('modeSwitchBtn').click(); };
+    if (el('useTv')) el('useTv').onclick = function () { el('modeSwitchBtn').click(); };
+  }
+
   function renderGuideView() {
     var box = el('contentScroll');
     if (window.TV2026Api.isDirectMode()) {
       box.innerHTML = '<div class="empty-msg">La recherche dans le <strong>Guide TV</strong> nécessite le PC TV2026 allumé.<br/>Allumez votre PC puis cliquez sur <strong>Reconnecter au PC</strong> dans le menu à gauche.</div>';
       return;
     }
-    el('headerFilters').innerHTML = '<button type="button" class="filter-btn focusable" id="guideRefreshBtn">↻ Actualiser le guide</button>';
+    el('headerFilters').innerHTML = '<button type="button" class="filter-btn focusable" id="guideRefreshBtn">Actualiser le guide</button>';
     el('guideRefreshBtn').onclick = async function () {
       this.disabled = true;
       toast('Mise à jour du guide TV sur le PC…');
@@ -991,9 +1071,9 @@
       '</div>' +
       (isDirect ? '' :
         '<div class="search-mode-bar" id="searchModeBar">' +
-          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'all' ? ' active' : '') + '" data-smode="all">✨ Guide TV + Tout (par défaut)</button>' +
-          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'guide' ? ' active' : '') + '" data-smode="guide">📅 Guide TV uniquement</button>' +
-          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'catalog' ? ' active' : '') + '" data-smode="catalog">🎬 Films, Séries & Chaînes</button>' +
+          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'all' ? ' active' : '') + '" data-smode="all">Tout</button>' +
+          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'guide' ? ' active' : '') + '" data-smode="guide">Guide TV</button>' +
+          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'catalog' ? ' active' : '') + '" data-smode="catalog">Films, séries et chaînes</button>' +
         '</div>') +
       '<div id="tvGuideSearchOut"></div><div id="tvSearchOut"></div>';
 
@@ -1015,7 +1095,7 @@
         return;
       }
 
-      if (gOut) gOut.innerHTML = wantGuide ? '<div class="section-sub">📅 Guide TV — recherche en cours…</div>' : '';
+      if (gOut) gOut.innerHTML = wantGuide ? '<div class="section-sub">Guide TV — recherche en cours…</div>' : '';
       if (cOut) cOut.innerHTML = wantCatalog ? '<div class="empty-msg">Recherche…</div>' : '';
 
       if (wantGuide) {
@@ -1024,7 +1104,7 @@
             if (seq !== S.searchSeq || S.section !== 'search' || !el('tvGuideSearchOut')) return;
             if (gr.hits && gr.hits.length) {
               el('tvGuideSearchOut').innerHTML =
-                '<div class="section-sub">📅 Guide TV (' + gr.hits.length + (gr.truncated ? '+' : '') + ')</div>' +
+                '<div class="section-sub">Guide TV (' + gr.hits.length + (gr.truncated ? '+' : '') + ')</div>' +
                 '<div class="guide-grid">' + gr.hits.slice(0, 12).map(guideHitCardHtml).join('') + '</div>';
               bindContentHandlers();
             } else if (S.searchMode === 'guide') {
@@ -1054,9 +1134,9 @@
           if (!r.movies.length && !r.series.length && !r.live.length) {
             h = '<div class="empty-msg">Aucun film, série ou chaîne pour « ' + esc(q) + ' ».</div>';
           }
-          if (r.live.length) h += '<div class="section-sub">📡 Chaînes Direct</div><div class="live-grid">' + r.live.map(liveCardHtml).join('') + '</div>';
-          if (r.movies.length) h += '<div class="section-sub">🎬 Films</div><div class="poster-grid">' + r.movies.map(function (m) { return cardHtml('movie', m); }).join('') + '</div>';
-          if (r.series.length) h += '<div class="section-sub">📺 Séries</div><div class="poster-grid">' + r.series.map(function (s) { return cardHtml('series', s); }).join('') + '</div>';
+          if (r.live.length) h += '<div class="section-sub">Chaînes</div><div class="live-grid">' + r.live.map(liveCardHtml).join('') + '</div>';
+          if (r.movies.length) h += '<div class="section-sub">Films</div><div class="poster-grid">' + r.movies.map(function (m) { return cardHtml('movie', m); }).join('') + '</div>';
+          if (r.series.length) h += '<div class="section-sub">Séries</div><div class="poster-grid">' + r.series.map(function (s) { return cardHtml('series', s); }).join('') + '</div>';
           el('tvSearchOut').innerHTML = h;
           bindContentHandlers();
         } catch (err) {
@@ -1090,13 +1170,207 @@
     if (S.searchQuery) void run();
   }
 
-  /* --- Detail Screens --- */
-  function openDetail(html) {
+  /* --- Accueil --- */
+  var PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>';
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function fmtDuration(secs) {
+    var mins = Math.round((Number(secs) || 0) / 60);
+    if (mins <= 0) return '';
+    if (mins < 60) return mins + ' min';
+    return Math.floor(mins / 60) + ' h ' + pad2(mins % 60);
+  }
+
+  function fmtRemaining(pos, dur) {
+    var left = Math.round(((Number(dur) || 0) - (Number(pos) || 0)) / 60);
+    if (!dur || left <= 0) return 'Reprise à ' + fmtTime(pos);
+    if (left >= 60) return 'Il reste ' + Math.floor(left / 60) + ' h ' + pad2(left % 60);
+    return 'Il reste ' + left + ' min';
+  }
+
+  function fmtScore(r) {
+    var n = Number(r);
+    return n > 0 ? '★ ' + n.toFixed(1).replace('.', ',') : '';
+  }
+
+  function cssUrl(u) {
+    return 'url("' + String(u).replace(/["\\\r\n]/g, function (c) { return encodeURIComponent(c); }) + '")';
+  }
+
+  function setBackdrop(id, rawImage) {
+    var art = el(id);
+    if (!art) return '';
+    var url = safeImgUrl(rawImage || '');
+    art.style.backgroundImage = url ? cssUrl(url) : 'none';
+    return url;
+  }
+
+  function wideCardHtml(it) {
+    var imgSrc = safeImgUrl(it.image);
+    var pct = it.durationSecs > 0 ? Math.max(2, Math.min(100, Math.round((it.positionSecs / it.durationSecs) * 100))) : 0;
+    var kind = it.kind === 'series' ? 'resume-ep' : 'movie';
+    return '<button type="button" class="wide-card focusable" data-kind="' + kind + '" data-id="' + esc(it.id) + '">' +
+      '<div class="wide-img">' +
+        (imgSrc ? '<img src="' + esc(imgSrc) + '" alt="" data-hide-err="1" />' : '') +
+        (it.local ? '<span class="chip ok">Téléchargé</span>' : '') +
+        '<div class="wide-bar"><div style="width:' + pct + '%"></div></div>' +
+      '</div>' +
+      '<div class="wide-title">' + esc(it.title) + '</div>' +
+      '<div class="wide-sub">' + esc(fmtRemaining(it.positionSecs, it.durationSecs)) + '</div>' +
+    '</button>';
+  }
+
+  function rowHtml(title, inner) {
+    return '<section class="row"><h2 class="row-title">' + esc(title) + '</h2><div class="row-track">' + inner + '</div></section>';
+  }
+
+  async function renderHome(seq, focusTarget) {
+    var box = el('contentScroll');
+    var softGet = function (path) {
+      return window.TV2026Api.get(path).catch(function () { return null; });
+    };
+    var results = await Promise.all([
+      window.TV2026Api.get('/api/resume'),
+      softGet('/api/browse?kind=movie&page=1&pageSize=20&sortBy=addedAt&sortDir=desc'),
+      softGet('/api/browse?kind=movie&page=1&pageSize=20&sortBy=rating&sortDir=desc'),
+      softGet('/api/browse?kind=series&page=1&pageSize=20&sortBy=lastModified&sortDir=desc')
+    ]);
+    if (seq !== S.loadSeq) return;
+    S.resume = results[0] || { items: [] };
+    var all = S.resume.items || [];
+    var vod = all.filter(function (x) { return x.kind !== 'live'; });
+    var live = all.filter(function (x) { return x.kind === 'live'; });
+    var recent = (results[1] && results[1].items) || [];
+    var rated = (results[2] && results[2].items) || [];
+    var series = (results[3] && results[3].items) || [];
+
+    var hero = null;
+    if (vod.length) {
+      var r = vod[0];
+      hero = {
+        kind: r.kind === 'series' ? 'episode' : 'movie',
+        id: r.id,
+        seriesId: r.seriesId,
+        title: r.title,
+        image: r.image,
+        local: r.local,
+        eyebrow: 'Reprendre la lecture',
+        remaining: fmtRemaining(r.positionSecs, r.durationSecs),
+        startSecs: r.positionSecs || 0,
+        pct: r.durationSecs > 0 ? Math.max(2, Math.min(100, Math.round((r.positionSecs / r.durationSecs) * 100))) : 0
+      };
+    } else if (rated.length || recent.length) {
+      var m = rated[0] || recent[0];
+      hero = {
+        kind: 'movie',
+        id: m.id,
+        title: m.title,
+        image: m.image,
+        year: m.year,
+        rating: m.rating,
+        local: m.local,
+        eyebrow: rated.length ? 'Parmi les mieux notés' : 'Ajouté récemment',
+        startSecs: 0,
+        pct: 0
+      };
+    }
+
+    var h = '';
+    if (hero) {
+      var heroImg = safeImgUrl(hero.image);
+      var meta = [];
+      if (hero.year) meta.push('<span>' + esc(hero.year) + '</span>');
+      if (hero.rating > 0) meta.push('<span class="score">' + esc(fmtScore(hero.rating)) + '</span>');
+      if (hero.remaining) meta.push('<span>' + esc(hero.remaining) + '</span>');
+      if (hero.local) meta.push('<span class="chip ok">Téléchargé sur le PC</span>');
+      h += '<section class="home-hero">' +
+        (heroImg ? '<img class="hero-poster" src="' + esc(heroImg) + '" alt="" data-hide-err="1" />' : '') +
+        '<div class="hero-eyebrow">' + esc(hero.eyebrow) + '</div>' +
+        '<h1 class="hero-title">' + esc(hero.title) + '</h1>' +
+        (meta.length ? '<div class="hero-meta">' + meta.join('') + '</div>' : '') +
+        (hero.pct ? '<div class="hero-progress"><div style="width:' + hero.pct + '%"></div></div>' : '') +
+        '<p class="hero-plot hidden" id="heroPlot"></p>' +
+        '<div class="hero-actions">' +
+          '<button type="button" id="heroPlay" class="tv-btn primary focusable">' + PLAY_ICON + (hero.startSecs ? 'Reprendre' : 'Lecture') + '</button>' +
+          '<button type="button" id="heroInfo" class="tv-btn focusable">Plus d’infos</button>' +
+        '</div>' +
+      '</section>';
+      el('shellBackdrop').classList.toggle('hidden', !setBackdrop('shellBackdropArt', hero.image));
+    } else {
+      el('shellBackdrop').classList.add('hidden');
+    }
+
+    var rows = '';
+    if (vod.length) rows += rowHtml('Reprendre', vod.map(wideCardHtml).join(''));
+    if (live.length) rows += rowHtml('Chaînes récentes', live.map(liveCardHtml).join(''));
+    if (recent.length) rows += rowHtml('Ajoutés récemment', recent.map(function (x) { return cardHtml('movie', x); }).join(''));
+    if (rated.length) rows += rowHtml('Les mieux notés', rated.map(function (x) { return cardHtml('movie', x); }).join(''));
+    if (series.length) rows += rowHtml('Séries', series.map(function (x) { return cardHtml('series', x); }).join(''));
+
+    if (!h && !rows) {
+      box.innerHTML = '<div class="empty-msg">Rien à afficher pour l’instant.<br/>Parcours les Films, les Séries ou le Direct depuis le menu.</div>';
+      return;
+    }
+    box.innerHTML = h + '<div class="home-rows">' + rows + '</div>';
+    box.scrollTop = 0;
+    bindContentHandlers();
+
+    if (hero) {
+      el('heroPlay').onclick = function () {
+        S.lastGridFocus = this;
+        if (hero.kind === 'episode') {
+          void window.TV2026Player.play({ type: 'episode', id: hero.id, seriesId: hero.seriesId }, { title: hero.title, startSecs: hero.startSecs });
+        } else {
+          void window.TV2026Player.play({ type: 'movie', id: hero.id }, { title: hero.title, startSecs: hero.startSecs });
+        }
+      };
+      el('heroInfo').onclick = function () {
+        S.lastGridFocus = this;
+        if (hero.kind === 'episode') {
+          if (hero.seriesId) void openSeriesDetail(hero.seriesId);
+        } else {
+          void openMovieDetail(hero.id);
+        }
+      };
+      if (hero.kind === 'movie') {
+        window.TV2026Api.get('/api/movie?id=' + hero.id).then(function (info) {
+          var plotEl = el('heroPlot');
+          if (seq !== S.loadSeq || !plotEl || !info || !info.plot) return;
+          plotEl.textContent = info.plot;
+          plotEl.classList.remove('hidden');
+        }, function () {});
+      }
+    }
+    if (focusTarget === 'hero') {
+      var firstFocus = el('heroPlay') || box.querySelector('.focusable');
+      if (firstFocus) firstFocus.focus();
+    }
+  }
+
+  /* --- Fiches film et série --- */
+  function favLabel(on) { return on ? '✓ Dans ma liste' : '+ Ma liste'; }
+
+  function detailCrumb(path) {
+    return '<div class="detail-crumb"><button type="button" id="dBack" class="chip detail-back focusable">Retour</button><span>' + esc(path) + '</span></div>';
+  }
+
+  function factsHtml(rows) {
+    var shown = rows.filter(function (r) { return r[1]; });
+    if (!shown.length) return '';
+    return '<dl class="detail-facts">' + shown.map(function (r) {
+      return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>';
+    }).join('') + '</dl>';
+  }
+
+  function openDetail(html, image, focusSel) {
     S.detailOpen = true;
     el('detailPanel').innerHTML = html;
+    setBackdrop('detailBackdropArt', image);
     el('detailOverlay').classList.remove('hidden');
-    el('detailOverlay').scrollTop = 0;
-    var first = el('detailPanel').querySelector('.focusable');
+    el('detailPanel').scrollTop = 0;
+    var panel = el('detailPanel');
+    var first = (focusSel && panel.querySelector(focusSel)) || panel.querySelector('.tv-btn.primary') || panel.querySelector('.focusable');
     if (first) first.focus();
   }
 
@@ -1107,21 +1381,42 @@
     if (S.lastGridFocus && document.body.contains(S.lastGridFocus)) S.lastGridFocus.focus();
   }
 
+  function epRowHtml(attr, idx, num, title, durationSecs, resumeSecs, watched, local, queuedNow) {
+    var state = '';
+    var cls = '';
+    if (resumeSecs && !watched) { state = 'En cours · reprise à ' + fmtTime(resumeSecs); cls = 'progress'; }
+    else if (watched) { state = 'Vu'; cls = 'ok'; }
+    if (local) { state = state ? state + ' · Téléchargé' : 'Téléchargé sur le PC'; if (!cls) cls = 'ok'; }
+    else if (queuedNow) { state = (state ? state + ' · ' : '') + 'En file sur le PC'; }
+    var line = [fmtDuration(durationSecs), state].filter(Boolean).join(' · ');
+    var pct = resumeSecs && durationSecs && !watched ? Math.max(2, Math.min(100, Math.round((resumeSecs / durationSecs) * 100))) : 0;
+    return '<button type="button" class="ep-row focusable" ' + attr + '="' + idx + '">' +
+      '<span class="ep-num">' + esc(num) + '</span>' +
+      '<span class="ep-body">' +
+        '<span class="ep-title">' + esc(title) + '</span>' +
+        (line ? '<span class="ep-state ' + cls + '">' + esc(line) + '</span>' : '') +
+        (pct ? '<span class="ep-bar"><span style="width:' + pct + '%"></span></span>' : '') +
+      '</span>' +
+    '</button>';
+  }
+
   function openLibraryMovie(libId) {
     var m = (S.library && S.library.movies || []).find(function (x) { return x.libraryId === libId; });
     if (!m) return;
     var imgSrc = safeImgUrl(m.image);
-    var h = '<div class="detail-top">' +
-      (imgSrc ? '<img class="detail-poster" src="' + esc(imgSrc) + '" alt="" />' : '<div class="detail-poster"></div>') +
-      '<div class="detail-info"><h1>' + esc(m.title) + '</h1>' +
-      '<div class="detail-sub">' + esc(fmtSize(m.sizeBytes)) + '</div>' +
-      '<div class="detail-badges"><span class="badge ok">Bibliothèque locale (PC)</span></div>' +
-      '<div class="detail-actions">' +
-        '<button type="button" id="dPlay" class="tv-btn primary focusable">▶ ' + (m.resumeSecs ? ('Reprendre (' + fmtTime(m.resumeSecs) + ')') : 'Lire le film') + '</button>' +
-        (m.resumeSecs ? '<button type="button" id="dStart" class="tv-btn focusable">Depuis le début</button>' : '') +
-        '<button type="button" id="dBack" class="tv-btn focusable">← Retour</button>' +
-      '</div></div></div>';
-    openDetail(h);
+    var size = fmtSize(m.sizeBytes);
+    var h = detailCrumb('Bibliothèque') +
+      (imgSrc ? '<img class="detail-poster-float" src="' + esc(imgSrc) + '" alt="" data-hide-err="1" />' : '') +
+      '<div class="detail-main">' +
+        '<h1 class="detail-title">' + esc(m.title) + '</h1>' +
+        '<div class="detail-meta"><span class="chip ok">Sur le PC</span>' + (size ? '<span>' + esc(size) + '</span>' : '') + '</div>' +
+        '<div class="detail-actions">' +
+          '<button type="button" id="dPlay" class="tv-btn primary focusable">' + PLAY_ICON + (m.resumeSecs ? ('Reprendre · ' + fmtTime(m.resumeSecs)) : 'Lecture') + '</button>' +
+          (m.resumeSecs ? '<button type="button" id="dStart" class="tv-btn focusable">Depuis le début</button>' : '') +
+        '</div>' +
+        (m.progressPct > 0 ? '<div class="detail-progress"><div style="width:' + Math.min(100, Number(m.progressPct)) + '%"></div></div>' : '') +
+      '</div>';
+    openDetail(h, m.image);
     el('dPlay').onclick = function () { void window.TV2026Player.play({ type: 'library', id: libId }, { title: m.title, startSecs: m.resumeSecs || 0 }); };
     if (el('dStart')) el('dStart').onclick = function () { void window.TV2026Player.play({ type: 'library', id: libId }, { title: m.title, fromStart: true }); };
     el('dBack').onclick = closeDetail;
@@ -1135,18 +1430,21 @@
       if (!nxt) return null;
       return { payload: { type: 'library', id: nxt.libraryId }, title: nxt.title, startSecs: nxt.resumeSecs || 0, nextEp: buildNext(i + 1) };
     };
-    var imgSrc = safeImgUrl(s.image);
-    var h = '<div class="detail-top">' +
-      (imgSrc ? '<img class="detail-poster" src="' + esc(imgSrc) + '" alt="" />' : '<div class="detail-poster"></div>') +
-      '<div class="detail-info"><h1>' + esc(s.title) + '</h1>' +
-      '<div class="detail-sub">' + s.episodes.length + ' épisode(s) · ' + esc(fmtSize(s.totalSizeBytes)) + '</div>' +
-      '<div class="detail-actions"><button type="button" id="dBack" class="tv-btn focusable">← Retour</button></div>' +
-      '</div></div><div class="ep-list">' +
-      s.episodes.map(function (ep, i) {
-        var tag = ep.resumeSecs ? ('(' + fmtTime(ep.resumeSecs) + ')') : ep.watched ? '✓ Vu' : '▶';
-        return '<div class="ep-row-wrap"><button type="button" class="ep-play-btn focusable" data-lib-ep="' + i + '"><span>' + esc(ep.title) + '</span><span class="ep-tag">' + esc(tag) + '</span></button></div>';
-      }).join('') + '</div>';
-    openDetail(h);
+    var focusIdx = 0;
+    for (var f = 0; f < s.episodes.length; f++) {
+      if (!s.episodes[f].watched) { focusIdx = f; break; }
+    }
+    var h = detailCrumb('Bibliothèque') +
+      '<div class="detail-main">' +
+        '<h1 class="detail-title">' + esc(s.title) + '</h1>' +
+        '<div class="detail-meta"><span class="chip ok">Sur le PC</span><span>' + s.episodes.length + ' épisode(s)</span><span>' + esc(fmtSize(s.totalSizeBytes)) + '</span></div>' +
+      '</div>' +
+      '<div class="ep-col ep-col-solo">' +
+        s.episodes.map(function (ep, i) {
+          return '<div class="ep-row-wrap">' + epRowHtml('data-lib-ep', i, i + 1, ep.title, 0, ep.resumeSecs, ep.watched, false, false) + '</div>';
+        }).join('') +
+      '</div>';
+    openDetail(h, s.image, '[data-lib-ep="' + focusIdx + '"]');
     el('dBack').onclick = closeDetail;
     var btns = el('detailPanel').querySelectorAll('[data-lib-ep]');
     for (var i = 0; i < btns.length; i++) {
@@ -1164,36 +1462,40 @@
     try {
       var m = await window.TV2026Api.get('/api/movie?id=' + id);
       if (seq !== S.detailSeq || !S.detailOpen) return;
-      var score = m.tmdbRating ? ('★ ' + m.tmdbRating + ' TMDB') : (m.rating ? ('★ ' + m.rating) : '');
+      var score = m.tmdbRating ? (fmtScore(m.tmdbRating) + ' TMDB') : fmtScore(m.rating);
       var imgSrc = safeImgUrl(m.image);
-      var h = '<div class="detail-top">' +
-        (imgSrc ? '<img class="detail-poster" src="' + esc(imgSrc) + '" alt="" />' : '<div class="detail-poster"></div>') +
-        '<div class="detail-info"><h1>' + esc(m.title) + '</h1>' +
-        '<div class="detail-sub">' + [m.year, m.genre].filter(Boolean).map(esc).join(' · ') + '</div>' +
-        '<div class="detail-badges">' +
-          (m.local ? '<span class="badge ok">Téléchargé sur le PC</span>' : '<span class="badge">Catalogue IPTV</span>') +
-          (score ? '<span class="badge gold">' + esc(score) + '</span>' : '') +
-        '</div>' +
-        '<div class="detail-actions">' +
-          '<button type="button" id="dPlay" class="tv-btn primary focusable">▶ ' + (m.resumeSecs ? ('Reprendre (' + fmtTime(m.resumeSecs) + ')') : 'Lire le film') + '</button>' +
-          (m.resumeSecs ? '<button type="button" id="dStart" class="tv-btn focusable">Depuis le début</button>' : '') +
-          '<button type="button" id="dFav" class="tv-btn focusable">' + (m.favorite ? '★ Favori' : '☆ Favori') + '</button>' +
-          (m.local || window.TV2026Api.isDirectMode() ? '' : '<button type="button" id="dDl" class="tv-btn focusable">⬇ Télécharger (PC)</button>') +
-          '<button type="button" id="dBack" class="tv-btn focusable">← Retour</button>' +
-        '</div>' +
-        (m.plot ? '<p class="detail-plot">' + esc(m.plot) + '</p>' : '') +
-        (m.director ? '<p class="detail-credits"><strong>Réalisation :</strong> ' + esc(m.director) + '</p>' : '') +
-        (m.cast ? '<p class="detail-credits"><strong>Casting :</strong> ' + esc(m.cast) + '</p>' : '') +
-        '</div></div>';
-      openDetail(h);
+      var meta = [];
+      if (m.year) meta.push('<span>' + esc(m.year) + '</span>');
+      if (m.genre) meta.push('<span>' + esc(m.genre) + '</span>');
+      if (m.durationSecs) meta.push('<span>' + esc(fmtDuration(m.durationSecs)) + '</span>');
+      if (score) meta.push('<span class="score">' + esc(score) + '</span>');
+      meta.push(m.local ? '<span class="chip ok">Téléchargé sur le PC</span>' : '<span class="chip">Catalogue IPTV</span>');
+      var pct = m.resumeSecs && m.durationSecs ? Math.max(2, Math.min(100, Math.round((m.resumeSecs / m.durationSecs) * 100))) : 0;
+      var h = detailCrumb('Films' + (m.genre ? ' › ' + m.genre : '')) +
+        (imgSrc ? '<img class="detail-poster-float" src="' + esc(imgSrc) + '" alt="" data-hide-err="1" />' : '') +
+        '<div class="detail-main">' +
+          '<h1 class="detail-title">' + esc(m.title) + '</h1>' +
+          '<div class="detail-meta">' + meta.join('') + '</div>' +
+          (m.plot ? '<p class="detail-plot">' + esc(m.plot) + '</p>' : '') +
+          '<div class="detail-actions">' +
+            '<button type="button" id="dPlay" class="tv-btn primary focusable">' + PLAY_ICON + (m.resumeSecs ? ('Reprendre · ' + fmtTime(m.resumeSecs)) : 'Lecture') + '</button>' +
+            (m.resumeSecs ? '<button type="button" id="dStart" class="tv-btn focusable">Depuis le début</button>' : '') +
+            '<button type="button" id="dFav" class="tv-btn focusable' + (m.favorite ? ' is-on' : '') + '">' + favLabel(m.favorite) + '</button>' +
+            (m.local || window.TV2026Api.isDirectMode() ? '' : '<button type="button" id="dDl" class="tv-btn focusable">Télécharger sur le PC</button>') +
+          '</div>' +
+          (pct ? '<div class="detail-progress"><div style="width:' + pct + '%"></div></div>' : '') +
+          factsHtml([['Réalisation', m.director], ['Avec', m.cast]]) +
+        '</div>';
+      openDetail(h, m.image);
       el('dPlay').onclick = function () { void window.TV2026Player.play({ type: 'movie', id: id }, { title: m.title, startSecs: m.resumeSecs || 0 }); };
       if (el('dStart')) el('dStart').onclick = function () { void window.TV2026Player.play({ type: 'movie', id: id }, { title: m.title, fromStart: true }); };
       el('dFav').onclick = async function () {
         try {
           var r = await window.TV2026Api.post('/api/favorite', { kind: 'movie', id: id, favorite: !m.favorite, title: m.title, image: m.image });
           m.favorite = r.favorite;
-          el('dFav').textContent = m.favorite ? '★ Favori' : '☆ Favori';
-          toast(m.favorite ? 'Ajouté aux favoris' : 'Retiré des favoris');
+          el('dFav').textContent = favLabel(m.favorite);
+          el('dFav').classList.toggle('is-on', Boolean(m.favorite));
+          toast(m.favorite ? 'Ajouté à ta liste' : 'Retiré de ta liste');
         } catch (e) { toast(e.message); }
       };
       if (el('dDl')) {
@@ -1219,56 +1521,83 @@
     try {
       var s = await window.TV2026Api.get('/api/series?id=' + id);
       if (seq !== S.detailSeq || !S.detailOpen) return;
-      var selSeason = s.seasons.length ? s.seasons[0].seasonNumber : 1;
+      var pickSeason = function () {
+        for (var a = 0; a < s.seasons.length; a++) {
+          var eps = s.seasons[a].episodes;
+          for (var b = 0; b < eps.length; b++) {
+            if (eps[b].resumeSecs && !eps[b].watched) return s.seasons[a].seasonNumber;
+          }
+        }
+        return s.seasons.length ? s.seasons[0].seasonNumber : 1;
+      };
+      var selSeason = pickSeason();
       var queued = {};
-      var draw = function () {
+      var draw = function (focusSel) {
         var season = s.seasons.find(function (x) { return x.seasonNumber === selSeason; }) || s.seasons[0];
         var buildNext = function (i) {
           if (!season || !season.episodes[i + 1]) return null;
           var n = season.episodes[i + 1];
           return {
             payload: { type: 'episode', id: n.id, seriesId: id },
-            title: s.title + ' S' + (n.season < 10 ? '0' : '') + n.season + 'E' + (n.episodeNum < 10 ? '0' : '') + n.episodeNum,
+            title: s.title + ' S' + pad2(n.season) + 'E' + pad2(n.episodeNum),
             startSecs: n.resumeSecs || 0,
             nextEp: buildNext(i + 1)
           };
         };
-        var imgSrc = safeImgUrl(s.image);
-        var h = '<div class="detail-top">' +
-          (imgSrc ? '<img class="detail-poster" src="' + esc(imgSrc) + '" alt="" />' : '<div class="detail-poster"></div>') +
-          '<div class="detail-info"><h1>' + esc(s.title) + '</h1>' +
-          '<div class="detail-sub">' + [s.year, s.genre, s.rating ? ('★ ' + s.rating) : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
-          '<div class="detail-actions">' +
-            '<button type="button" id="sFav" class="tv-btn focusable">' + (s.favorite ? '★ Favori' : '☆ Favori') + '</button>' +
-            (season && !window.TV2026Api.isDirectMode() ? '<button type="button" id="sDlSeason" class="tv-btn focusable">⬇ Télécharger saison ' + season.seasonNumber + '</button>' : '') +
-            '<button type="button" id="dBack" class="tv-btn focusable">← Retour</button>' +
-          '</div>' +
-          (s.plot ? '<p class="detail-plot">' + esc(s.plot) + '</p>' : '') +
-          '</div></div>';
-        if (s.seasons.length > 1) {
-          h += '<div class="season-bar">' + s.seasons.map(function (sn) {
-            return '<button type="button" class="season-pill focusable' + (sn.seasonNumber === selSeason ? ' active' : '') + '" data-sn="' + sn.seasonNumber + '">Saison ' + sn.seasonNumber + '</button>';
-          }).join('') + '</div>';
-        }
+        var meta = [];
+        if (s.year) meta.push('<span>' + esc(s.year) + '</span>');
+        if (s.genre) meta.push('<span>' + esc(s.genre) + '</span>');
+        meta.push('<span>' + s.seasons.length + ' saison' + (s.seasons.length > 1 ? 's' : '') + '</span>');
+        if (s.rating) meta.push('<span class="score">' + esc(fmtScore(s.rating)) + '</span>');
+
+        var tabs = s.seasons.map(function (sn) {
+          var seen = sn.episodes.filter(function (ep) { return ep.watched; }).length;
+          var note = seen && seen === sn.episodes.length ? 'Vue' : (seen ? seen + ' / ' + sn.episodes.length : sn.episodes.length + ' ép.');
+          return '<button type="button" class="season-tab focusable' + (sn.seasonNumber === selSeason ? ' active' : '') + '" data-sn="' + sn.seasonNumber + '">' +
+            '<span>Saison ' + sn.seasonNumber + '</span><span class="season-note">' + esc(note) + '</span></button>';
+        }).join('');
+
+        var epHtml = '';
+        var focusIdx = 0;
         if (season) {
-          h += '<div class="ep-list">' + season.episodes.map(function (ep, i) {
-            var code = 'E' + (ep.episodeNum < 10 ? '0' : '') + ep.episodeNum;
-            var isDone = ep.local || Boolean(queued[ep.id]);
-            var tag = ep.resumeSecs ? ('(' + fmtTime(ep.resumeSecs) + ')') : ep.watched ? '✓ Vu' : (ep.local ? 'Local' : '▶');
-            return '<div class="ep-row-wrap">' +
-              '<button type="button" class="ep-play-btn focusable" data-ep-idx="' + i + '"><span><strong>' + code + '</strong> — ' + esc(ep.title) + '</span><span class="ep-tag">' + esc(tag) + '</span></button>' +
-              (window.TV2026Api.isDirectMode() ? '' : ('<button type="button" class="ep-dl-btn focusable' + (isDone ? ' done' : '') + '" data-ep-dl="' + esc(ep.id) + '"' + (isDone ? ' disabled' : '') + '>' + (ep.local ? '✓ Local' : queued[ep.id] ? '✓ En file' : '⬇ PC') + '</button>')) +
+          var localCount = season.episodes.filter(function (ep) { return ep.local; }).length;
+          var foundFocus = false;
+          epHtml = '<div class="ep-col-head"><h2>Saison ' + season.seasonNumber + '</h2><span>' +
+            season.episodes.length + ' épisode' + (season.episodes.length > 1 ? 's' : '') +
+            (localCount ? ' · ' + localCount + ' téléchargé' + (localCount > 1 ? 's' : '') : '') + '</span></div>' +
+            season.episodes.map(function (ep, i) {
+              if (!foundFocus && !ep.watched) { focusIdx = i; foundFocus = true; }
+              var isDone = ep.local || Boolean(queued[ep.id]);
+              return '<div class="ep-row-wrap">' +
+                epRowHtml('data-ep-idx', i, ep.episodeNum, ep.title, ep.durationSecs, ep.resumeSecs, ep.watched, ep.local, queued[ep.id]) +
+                (window.TV2026Api.isDirectMode() ? '' : ('<button type="button" class="ep-dl-btn focusable' + (isDone ? ' done' : '') + '" data-ep-dl="' + esc(ep.id) + '"' + (isDone ? ' disabled' : '') + '>' + (ep.local ? '✓ Sur le PC' : queued[ep.id] ? '✓ En file' : 'Télécharger') + '</button>')) +
               '</div>';
-          }).join('') + '</div>';
+            }).join('');
         }
-        openDetail(h);
+
+        var h = detailCrumb('Séries') +
+          '<div class="detail-main">' +
+            '<h1 class="detail-title">' + esc(s.title) + '</h1>' +
+            '<div class="detail-meta">' + meta.join('') + '</div>' +
+            (s.plot ? '<p class="detail-plot detail-plot-short">' + esc(s.plot) + '</p>' : '') +
+            '<div class="detail-actions">' +
+              '<button type="button" id="sFav" class="tv-btn focusable' + (s.favorite ? ' is-on' : '') + '">' + favLabel(s.favorite) + '</button>' +
+              (season && !window.TV2026Api.isDirectMode() ? '<button type="button" id="sDlSeason" class="tv-btn focusable"><span class="key-dot key-yellow" aria-hidden="true"></span>Télécharger la saison ' + season.seasonNumber + '</button>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="series-layout">' +
+            '<div class="season-col">' + tabs + '</div>' +
+            '<div class="ep-col">' + epHtml + '</div>' +
+          '</div>';
+        openDetail(h, s.image, focusSel || ('[data-ep-idx="' + focusIdx + '"]'));
         el('dBack').onclick = closeDetail;
         el('sFav').onclick = async function () {
           try {
             var r = await window.TV2026Api.post('/api/favorite', { kind: 'series', id: id, favorite: !s.favorite, title: s.title, image: s.image });
             s.favorite = r.favorite;
-            el('sFav').textContent = s.favorite ? '★ Favori' : '☆ Favori';
-            toast(s.favorite ? 'Ajouté aux favoris' : 'Retiré des favoris');
+            el('sFav').textContent = favLabel(s.favorite);
+            el('sFav').classList.toggle('is-on', Boolean(s.favorite));
+            toast(s.favorite ? 'Ajoutée à ta liste' : 'Retirée de ta liste');
           } catch (e) { toast(e.message); }
         };
         if (el('sDlSeason') && season) {
@@ -1278,13 +1607,16 @@
               var r = await window.TV2026Api.post('/api/download', { kind: 'season', seriesId: id, seasonNumber: season.seasonNumber });
               season.episodes.forEach(function (ep) { if (!ep.local) queued[ep.id] = true; });
               toast(r.added > 0 ? (r.added + ' épisode(s) en file sur le PC') : 'Déjà téléchargé');
-              draw();
+              draw('#sFav');
             } catch (e) { toast(e.message); el('sDlSeason').disabled = false; }
           };
         }
         var spBtns = el('detailPanel').querySelectorAll('[data-sn]');
         for (var a = 0; a < spBtns.length; a++) {
-          spBtns[a].onclick = function () { selSeason = Number(this.getAttribute('data-sn')); draw(); };
+          spBtns[a].onclick = function () {
+            selSeason = Number(this.getAttribute('data-sn'));
+            draw('[data-sn="' + selSeason + '"]');
+          };
         }
         if (season) {
           var epBtns = el('detailPanel').querySelectorAll('[data-ep-idx]');
@@ -1292,7 +1624,7 @@
             epBtns[b].onclick = function () {
               var ei = Number(this.getAttribute('data-ep-idx'));
               var ep = season.episodes[ei];
-              var epTitle = s.title + ' S' + (ep.season < 10 ? '0' : '') + ep.season + 'E' + (ep.episodeNum < 10 ? '0' : '') + ep.episodeNum;
+              var epTitle = s.title + ' S' + pad2(ep.season) + 'E' + pad2(ep.episodeNum);
               void window.TV2026Player.play({ type: 'episode', id: ep.id, seriesId: id }, { title: epTitle, startSecs: ep.resumeSecs || 0, nextEp: buildNext(ei) });
             };
           }
@@ -1392,7 +1724,7 @@
       if (S.catOpen) { closeCategoryPicker(true); return; }
       if (S.detailOpen) { closeDetail(); return; }
       if (!el('pairScreen').classList.contains('hidden') && (window.TV2026Api.loadConfig() || window.TV2026Api.hasDirectConfig())) {
-        showAppShell(S.section === 'settings' ? (window.TV2026Api.isDirectMode() ? 'movies' : 'library') : S.section);
+        showAppShell(S.section);
         return;
       }
       try {
@@ -1400,6 +1732,13 @@
         notifyRemoteOffline();
       } catch (_e) {}
       setTimeout(exitApp, 120);
+      return;
+    }
+
+    // Yellow key on a series sheet: download the selected season on the PC
+    if (k === 405 && S.detailOpen && el('sDlSeason') && !el('sDlSeason').disabled) {
+      e.preventDefault();
+      el('sDlSeason').click();
       return;
     }
 
@@ -1431,7 +1770,7 @@
         el('pairScreen').classList.add('hidden');
         el('appShell').classList.remove('hidden');
       }
-      toast('📱 Lancé depuis le téléphone');
+      toast('Lancé depuis le téléphone');
       void window.TV2026Player.play(cmd.payload, {
         title: cmd.title || 'Lecture',
         fromStart: Boolean(cmd.fromStart),
@@ -1474,7 +1813,7 @@
       } else if (nav === 'home') {
         if (S.catOpen) closeCategoryPicker(false);
         if (S.detailOpen) closeDetail();
-        void loadSection(window.TV2026Api.isDirectMode() ? 'movies' : 'library', true);
+        void loadSection('home', true);
       }
       return;
     }
@@ -1484,7 +1823,7 @@
       if (S.detailOpen) closeDetail();
       S.searchQuery = cmd.query.trim();
       void loadSection('search', true);
-      toast('📱 Recherche : ' + S.searchQuery);
+      toast('Recherche : ' + S.searchQuery);
     }
   }
 
@@ -1577,7 +1916,7 @@
             refreshModeUi();
             startRemotePollLoop();
             void syncDirectConfigFromPc(false);
-            toast('🖥 PC TV2026 détecté — connecté au PC');
+            toast('PC TV2026 détecté — connecté au PC');
             if (S.section === 'library' || S.section === 'guide') {
               void loadSection(S.section, true);
             }
@@ -1619,7 +1958,7 @@
     onStateChange: pushRemoteStateNow,
     onClose: function () {
       if (S.detailOpen) {
-        var first = el('detailPanel').querySelector('.focusable');
+        var first = el('detailPanel').querySelector('.tv-btn.primary') || el('detailPanel').querySelector('.focusable');
         if (first) first.focus();
       } else if (S.lastGridFocus && document.body.contains(S.lastGridFocus)) {
         S.lastGridFocus.focus();
@@ -1654,15 +1993,15 @@
       return;
     }
     if (best.mode === 'direct') {
-      showAppShell('movies');
+      showAppShell('home');
       if (best.fallbackFromPc) {
         toast(best.pcAuthExpired
-          ? 'Session PC expirée — mode autonome activé.'
-          : 'PC éteint — bascule automatique en mode autonome IPTV.');
+          ? 'Session PC expirée — mode TV activé.'
+          : 'PC éteint — bascule automatique en mode TV.');
       }
       return;
     }
-    showAppShell('library');
+    showAppShell('home');
     if (window.__TV2026_OTA_UPDATED__) {
       toast('Interface TV mise à jour automatiquement depuis le PC !');
     }

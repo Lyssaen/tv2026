@@ -285,7 +285,7 @@
         return;
       }
       hideSpinner();
-      toast('Flux ou codec non supporté en mode autonome (ex. DTS). Allumez le PC pour la conversion auto.');
+      toast('Flux ou codec non supporté en mode TV (ex. DTS). Allumez le PC pour la conversion auto.');
       stop();
       return;
     }
@@ -386,7 +386,7 @@
     v.src = safeUrl;
     try { v.load(); } catch (_eLoad) {}
     state.paused = false;
-    el('osdToggle').textContent = '⏸ Pause';
+    setToggleIcon(false);
     var p = v.play();
     if (p && typeof p.catch === 'function') {
       p.catch(function (err) {
@@ -471,7 +471,7 @@
     document.body.classList.add('player-active');
     el('playerOverlay').classList.remove('hidden');
     el('osdTitle').textContent = state.title;
-    el('osdMode').textContent = 'Direct Play';
+    el('osdMode').textContent = 'Lecture directe';
     el('osdNextEp').classList.toggle('hidden', !state.nextEp);
     showSpinner('Ouverture de la vidéo…');
     showOsd();
@@ -498,9 +498,9 @@
       }
 
       el('osdMode').textContent = state.directXtream
-        ? 'Mode autonome (Direct Xtream · PC éteint)'
+        ? 'Mode TV (connexion directe · PC éteint)'
         : state.local
-          ? 'Direct Play (PC local · 0 % CPU)'
+          ? 'Lecture directe (PC local · 0 % CPU)'
           : 'Streaming Direct via le PC';
       openInVideo(link.streamUrl, resumeSecs, seq);
     } catch (e) {
@@ -534,7 +534,7 @@
       state.paused = true;
       syncProgress(true);
     }
-    el('osdToggle').textContent = state.paused ? '▶ Reprendre' : '⏸ Pause';
+    setToggleIcon(state.paused);
     if (!state.paused) showOsd();
     notifyStateChange();
   }
@@ -625,6 +625,13 @@
       stop();
     }
   });
+
+  // Bouton central : icône pause pendant la lecture, lecture quand c'est en pause.
+  function setToggleIcon(paused) {
+    var b = el('osdToggle');
+    b.classList.toggle('is-paused', Boolean(paused));
+    b.setAttribute('aria-label', paused ? 'Reprendre' : 'Pause');
+  }
 
   el('osdToggle').onclick = togglePause;
   el('osdBack10').onclick = function () { seekDelta(-10); };

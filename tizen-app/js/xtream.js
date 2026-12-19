@@ -761,7 +761,7 @@
   async function handleApi(method, path, body) {
     var cfg = loadConfig();
     if (!cfg) {
-      var err = new Error('Mode autonome non configuré.');
+      var err = new Error('Connexion TV non configurée.');
       err.code = 401;
       throw err;
     }
@@ -808,7 +808,7 @@
     if (method === 'POST' && (basePath === '/api/hls/start' || basePath === '/api/hls/stop')) {
       throw new Error('Conversion audio/vidéo indisponible quand le PC est éteint.');
     }
-    throw new Error('Action non supportée en mode autonome.');
+    throw new Error('Action non disponible en mode TV.');
   }
 
   async function importEncryptedFromPc(box, otaKey) {

@@ -85,6 +85,12 @@ La liste complète et exacte est dans `package.json` / `pnpm-lock.yaml`.
 
 ---
 
+## Polices — SIL Open Font License 1.1
+
+**Bricolage Grotesque** (titres) et **Inter** (texte), embarquées dans l'application de bureau (`src/renderer/src/assets/fonts/`, licences à côté des fichiers) et, en sous-ensemble latin, dans l'application TV Samsung / LG (`tizen-app/css/app.css`).
+
+---
+
 ## Marques
 
 TV2026 n'est lié, parrainé ni approuvé par aucun fournisseur IPTV, ni par les

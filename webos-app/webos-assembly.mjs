@@ -32,7 +32,7 @@ export function transformWebosIndexHtml(html) {
     '',
     'index.html'
   )
-  out = out.replace(/<title>[^<]*<\/title>/, '<title>TV2026 — LG webOS</title>')
+  out = out.replace(/<title>[^<]*<\/title>/, '<title>Zapp</title>')
   return transformWebosBodyHtml(out)
 }
 
