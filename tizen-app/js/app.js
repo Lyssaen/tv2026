@@ -1706,6 +1706,26 @@
     try { t.focus(); } catch (_e) {}
   });
 
+  // Left/Right inside a text field: let the native caret move while it can,
+  // then leave the field so side-by-side inputs (host/port, user/password)
+  // stay reachable with the remote. password/number fields may throw on
+  // selectionStart or return null: navigate in that case.
+  function inputKeepsCaret(node, dir) {
+    if (!node || node.tagName !== 'INPUT') return false;
+    var start = null;
+    var end = null;
+    try {
+      start = node.selectionStart;
+      end = node.selectionEnd;
+    } catch (_e) {
+      return false;
+    }
+    if (typeof start !== 'number' || typeof end !== 'number') return false;
+    var len = node.value ? node.value.length : 0;
+    if (dir === 'left') return start > 0;
+    return end < len;
+  }
+
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
     var activeTag = document.activeElement ? document.activeElement.tagName : '';
@@ -1777,8 +1797,8 @@
     }
 
     // D-pad arrows (allow native cursor movement inside focused text inputs only for left/right)
-    if (k === 37) { if (activeTag !== 'INPUT') { e.preventDefault(); moveFocus('left'); } return; }
-    if (k === 39) { if (activeTag !== 'INPUT') { e.preventDefault(); moveFocus('right'); } return; }
+    if (k === 37) { if (!inputKeepsCaret(document.activeElement, 'left')) { e.preventDefault(); moveFocus('left'); } return; }
+    if (k === 39) { if (!inputKeepsCaret(document.activeElement, 'right')) { e.preventDefault(); moveFocus('right'); } return; }
     if (k === 38) { e.preventDefault(); moveFocus('up'); return; }
     if (k === 40) { e.preventDefault(); moveFocus('down'); return; }
     if (k === 13 && activeTag !== 'INPUT' && document.activeElement && document.activeElement.click) {
