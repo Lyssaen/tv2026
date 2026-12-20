@@ -734,25 +734,28 @@
     };
   }
 
-  async function handleSearch(cfg, q) {
+  async function handleSearch(cfg, q, audio, subFr) {
     var needle = String(q || '').trim().toLowerCase();
+    var langOn = Boolean(audio || subFr);
     if (!needle) return { movies: [], series: [], live: [] };
     // Load sequentially to avoid spiking RAM / hitting provider rate limits on TU7000 TVs
     try { await ensureKindLoaded(cfg, 'movie'); } catch (_e1) {}
     try { await ensureKindLoaded(cfg, 'series'); } catch (_e2) {}
     try { await ensureKindLoaded(cfg, 'live'); } catch (_e3) {}
-    var match = function (list) {
+    var match = function (list, withLang) {
       if (!Array.isArray(list)) return [];
       var out = [];
       for (var i = 0; i < list.length && out.length < 30; i++) {
-        if (String(list[i].title || '').toLowerCase().indexOf(needle) !== -1) out.push(list[i]);
+        if (String(list[i].title || '').toLowerCase().indexOf(needle) === -1) continue;
+        if (withLang && langOn && !matchesLang(list[i], audio, subFr)) continue;
+        out.push(list[i]);
       }
       return out;
     };
     return {
-      movies: match(cache.movies),
-      series: match(cache.series),
-      live: match(cache.live)
+      movies: match(cache.movies, true),
+      series: match(cache.series, true),
+      live: match(cache.live, false)
     };
   }
 
@@ -916,7 +919,8 @@
       return handleSeriesDetail(cfg, Number(qs.id));
     }
     if (method === 'GET' && basePath === '/api/search') {
-      return handleSearch(cfg, qs.q || '');
+      var sAudio = qs.audio === 'fr' || qs.audio === 'vo' || qs.audio === 'multi' ? qs.audio : '';
+      return handleSearch(cfg, qs.q || '', sAudio, qs.subFr === '1');
     }
     if (method === 'POST' && basePath === '/api/favorite') {
       return handleFavoriteToggle(cfg, body || {});

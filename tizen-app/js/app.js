@@ -17,6 +17,8 @@
     searchQuery: '',
     guideQuery: '',
     searchMode: 'all',
+    searchLang: '',
+    searchSubFr: false,
     detailOpen: false,
     catOpen: false,
     manualDirect: false,
@@ -1069,12 +1071,15 @@
       '<input id="tvSearchInp" class="tv-input focusable" type="text" value="' + esc(S.searchQuery) + '" placeholder="Rechercher dans le Guide TV, films, séries ou chaînes…" />' +
       '<button type="button" id="tvSearchGo" class="tv-btn primary focusable" style="margin-top:0">Rechercher</button>' +
       '</div>' +
-      (isDirect ? '' :
-        '<div class="search-mode-bar" id="searchModeBar">' +
+      '<div class="search-mode-bar" id="searchModeBar">' +
+        (isDirect ? '' :
           '<button type="button" class="filter-btn focusable' + (S.searchMode === 'all' ? ' active' : '') + '" data-smode="all">Tout</button>' +
           '<button type="button" class="filter-btn focusable' + (S.searchMode === 'guide' ? ' active' : '') + '" data-smode="guide">Guide TV</button>' +
           '<button type="button" class="filter-btn focusable' + (S.searchMode === 'catalog' ? ' active' : '') + '" data-smode="catalog">Films, séries et chaînes</button>' +
-        '</div>') +
+          '<span class="search-bar-sep" aria-hidden="true"></span>') +
+        '<button type="button" class="filter-btn focusable" id="searchLangBtn"></button>' +
+        '<button type="button" class="filter-btn focusable" id="searchSubFrBtn">Sous-titres FR</button>' +
+      '</div>' +
       '<div id="tvGuideSearchOut"></div><div id="tvSearchOut"></div>';
 
     var run = async function () {
@@ -1128,7 +1133,10 @@
 
       if (wantCatalog) {
         try {
-          var r = await window.TV2026Api.get('/api/search?q=' + encodeURIComponent(q));
+          var sqs = 'q=' + encodeURIComponent(q);
+          if (S.searchLang) sqs += '&audio=' + encodeURIComponent(S.searchLang);
+          if (S.searchSubFr) sqs += '&subFr=1';
+          var r = await window.TV2026Api.get('/api/search?' + sqs);
           if (seq !== S.searchSeq || S.section !== 'search' || !el('tvSearchOut')) return;
           var h = '';
           if (!r.movies.length && !r.series.length && !r.live.length) {
@@ -1159,6 +1167,32 @@
         renderSearchView(nextMode);
       };
     }
+    // Langue / Sous-titres FR : s'appliquent aux films et séries trouvés (pas aux chaînes ni au Guide TV).
+    var refreshLangBtns = function () {
+      var lbl = 'Toutes';
+      for (var li = 0; li < LANG_OPTIONS.length; li++) {
+        if (LANG_OPTIONS[li][0] === S.searchLang) { lbl = LANG_OPTIONS[li][1]; break; }
+      }
+      el('searchLangBtn').textContent = 'Langue : ' + lbl;
+      el('searchLangBtn').classList.toggle('active', Boolean(S.searchLang));
+      el('searchSubFrBtn').classList.toggle('active', S.searchSubFr);
+    };
+    refreshLangBtns();
+    el('searchLangBtn').onclick = function () {
+      var idx = 0;
+      for (var k = 0; k < LANG_OPTIONS.length; k++) {
+        if (LANG_OPTIONS[k][0] === S.searchLang) { idx = k; break; }
+      }
+      S.searchLang = LANG_OPTIONS[(idx + 1) % LANG_OPTIONS.length][0];
+      refreshLangBtns();
+      void run();
+    };
+    el('searchSubFrBtn').onclick = function () {
+      S.searchSubFr = !S.searchSubFr;
+      refreshLangBtns();
+      void run();
+    };
+
     el('tvSearchGo').onclick = function () { void run(); };
     el('tvSearchInp').onkeydown = function (e) { if (e.keyCode === 13) void run(); };
     if (focusModeBtn) {

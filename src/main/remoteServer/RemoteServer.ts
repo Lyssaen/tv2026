@@ -248,6 +248,7 @@ export interface RemoteServerDeps {
       pageSize: number
       sortBy?: 'name' | 'addedAt' | 'rating' | 'year'
       sortDir?: 'asc' | 'desc'
+      lang?: LangFilter | null
     },
     sourceIds?: readonly string[]
   ) => Page<VodStream>
@@ -275,6 +276,7 @@ export interface RemoteServerDeps {
       pageSize: number
       sortBy?: 'name' | 'lastModified' | 'rating' | 'year'
       sortDir?: 'asc' | 'desc'
+      lang?: LangFilter | null
     },
     sourceIds?: readonly string[]
   ) => Page<SeriesStream>
@@ -2342,13 +2344,15 @@ export class RemoteServer {
       const liveSortDir: 'asc' | 'desc' =
         rawSortDir === 'asc' || rawSortDir === 'desc' ? rawSortDir : 'asc'
 
+      const lang = browseLangFilter(url.searchParams)
       const movieSearchParams = {
         query: q,
         categoryId: scope === 'movie' ? categoryId : null,
         page: scope === 'movie' ? page : 1,
         pageSize: scope === 'movie' || scope === 'all' ? pageSize : 1,
         sortBy: movieSortBy,
-        sortDir: movieSortDir
+        sortDir: movieSortDir,
+        lang
       }
       const seriesSearchParams = {
         query: q,
@@ -2356,7 +2360,8 @@ export class RemoteServer {
         page: scope === 'series' ? page : 1,
         pageSize: scope === 'series' || scope === 'all' ? pageSize : 1,
         sortBy: seriesSortBy,
-        sortDir: seriesSortDir
+        sortDir: seriesSortDir,
+        lang
       }
       const liveSearchParams = {
         query: q,
@@ -2415,7 +2420,8 @@ export class RemoteServer {
               image: img(m.streamIcon),
               rating: cleanRating(m.rating),
               year: m.year,
-              local: completed.has(m.streamId)
+              local: completed.has(m.streamId),
+              lang: languageBadgeLabel({ audio: m.langAudio ?? null, subFr: Boolean(m.subFr) })
             }))
           : []
       const series =
@@ -2431,7 +2437,8 @@ export class RemoteServer {
                 rating: cleanRating(s.rating),
                 year: s.year,
                 local: localEpisodes > 0,
-                localEpisodes
+                localEpisodes,
+                lang: languageBadgeLabel({ audio: s.langAudio ?? null, subFr: Boolean(s.subFr) })
               }
             })
           : []
