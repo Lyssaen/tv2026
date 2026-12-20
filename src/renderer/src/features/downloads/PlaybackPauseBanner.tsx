@@ -4,6 +4,7 @@
  */
 import type { ReactElement } from 'react'
 import { useConnectionBusy } from '../../lib/connectionLock'
+import { useDownloads } from '../../lib/downloads'
 import { IconPause } from '../../components/ui'
 
 export function PlaybackPauseBanner({
@@ -18,7 +19,16 @@ export function PlaybackPauseBanner({
   className?: string
 }): ReactElement | null {
   const busy = useConnectionBusy()
-  if (!busy.busy || busy.reason !== 'playback') return null
+  const { items } = useDownloads()
+  // Empty queue: nothing is « en pause ».
+  const waiting = items.some(
+    (it) =>
+      it.status === 'queued' ||
+      it.status === 'downloading' ||
+      it.status === 'retrying' ||
+      it.status === 'paused'
+  )
+  if (!busy.busy || busy.reason !== 'playback' || !waiting) return null
   return (
     <div
       role="status"

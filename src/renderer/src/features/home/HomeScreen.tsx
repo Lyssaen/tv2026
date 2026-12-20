@@ -21,7 +21,7 @@ import { useProgress } from '../../lib/progress'
 import { useConnections } from '../../lib/connections'
 import { useToast } from '../../lib/toast'
 import { useFocusItem, FocusZone, useFocusWhenReady } from '../../lib/remote/focus'
-import { Poster, cn, IconPlay, IconStar, IconX } from '../../components/ui'
+import { FocusButton, Poster, cn, IconPlay, IconStar, IconX } from '../../components/ui'
 
 type Filter = 'all' | 'movie' | 'series'
 
@@ -60,7 +60,12 @@ export function HomeScreen({
   useEffect(() => {
     let alive = true
     api()
-      .reco.forYou({ limit: 24, sourceScope: scope })
+      .reco.forYou({
+        limit: 24,
+        sourceScope: scope,
+        // « Films » / « Séries »: ask for that kind, not a slice of a mixed list.
+        ...(filter === 'all' ? {} : { kind: filter })
+      })
       .then((r) => {
         if (alive) setReco(unwrap(r))
       })
@@ -70,7 +75,7 @@ export function HomeScreen({
     return () => {
       alive = false
     }
-  }, [historyStamp, scope])
+  }, [historyStamp, scope, filter])
 
   const dismiss = useCallback(
     (item: RecoItem) => {
@@ -169,13 +174,14 @@ export function HomeScreen({
           <Row
             title="En direct maintenant"
             aside={
-              <button
+              <FocusButton
+                focusKey="home-guide"
                 type="button"
                 onClick={onSeeLive}
-                className="text-sm text-accent-hover hover:underline"
+                className="rounded-md px-1 text-sm text-accent-hover hover:underline data-[remote-focus=true]:underline"
               >
                 Guide TV complet
-              </button>
+              </FocusButton>
             }
           >
             <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
@@ -375,15 +381,17 @@ function RecoCard({
         <span className="text-xs text-gray-400">{meta}</span>
         <span className="text-xs leading-snug text-amber-300">{item.reason}</span>
       </button>
-      <button
+      <FocusButton
+        focusKey={`${focusKey}-dismiss`}
         type="button"
         onClick={onDismiss}
         title="Pas intéressé"
         aria-label={`Pas intéressé par ${name}`}
-        className="absolute right-2 top-2 hidden h-8 w-8 items-center justify-center rounded-full bg-gray-950/90 text-gray-300 hover:text-white group-hover:flex"
+        // Shown on hover, and to the remote when the card or the button is selected.
+        className="absolute right-2 top-2 hidden h-8 w-8 items-center justify-center rounded-full bg-gray-950/90 text-gray-300 hover:text-white group-hover:flex group-has-[[data-remote-focus=true]]:flex data-[remote-focus=true]:ring-2 data-[remote-focus=true]:ring-accent"
       >
         <IconX size={14} />
-      </button>
+      </FocusButton>
     </article>
   )
 }

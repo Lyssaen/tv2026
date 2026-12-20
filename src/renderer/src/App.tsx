@@ -648,6 +648,8 @@ function AppShell(): ReactElement {
             {(route === 'home' || visited.has('home')) && (
               <ScreenSlot id="home" active={route === 'home'}>
                 <HomeScreen
+                  // A catalogue refresh remounts it, like the other kept-alive screens.
+                  key={catalogEpoch}
                   onResume={handleResume}
                   onOpenMovie={setSelected}
                   onOpenSeries={setSelectedSeries}
