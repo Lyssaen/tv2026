@@ -52,6 +52,7 @@ import {
 } from '../library/libraryLogic'
 import { buildMovieIndex, resolveLibraryFile, scanLibrary } from '../library/scanLibrary'
 import { kickLibraryProbe } from '../library/libraryProbe'
+import { assertAllowedM3uFile, rememberPickedM3uFile } from './m3uFileGuard'
 import { removeLibraryFile } from '../library/removeLibraryFile'
 import {
   settingsRepo,
@@ -319,9 +320,8 @@ export const handlers: IpcHandlers = {
         location = assertValidHttpUrl(requireBaseUrl(req.m3u, 'location').trim(), 'location')
       } else {
         location = requireString(req.m3u, 'location', 4096).trim()
-        assert(location.length > 0 && isAbsolute(location), 'location must be an absolute file path')
-        // eslint-disable-next-line no-control-regex
-        assert(!/\x00/.test(location), 'location contains invalid characters')
+        const current = id ? connectionsStore.getM3uConfigFor(id) : null
+        assertAllowedM3uFile(location, current?.inputKind === 'file' ? current.location : null)
       }
       const rawEpg = optionalString(req.m3u, 'epgUrl', 4096)?.trim()
       const epgUrl = rawEpg ? assertValidHttpUrl(rawEpg, 'epgUrl') : null
@@ -434,9 +434,8 @@ export const handlers: IpcHandlers = {
       location = assertValidHttpUrl(requireBaseUrl(req, 'location').trim(), 'location')
     } else {
       location = requireString(req, 'location', 4096).trim()
-      assert(location.length > 0 && isAbsolute(location), 'location must be an absolute file path')
-      // eslint-disable-next-line no-control-regex
-      assert(!/\x00/.test(location), 'location contains invalid characters')
+      const current = m3uConfig.getM3uConfig()
+      assertAllowedM3uFile(location, current?.inputKind === 'file' ? current.location : null)
     }
     const rawEpg = optionalString(req, 'epgUrl', 4096)?.trim()
     let epgUrl: string | null = null
@@ -472,7 +471,9 @@ export const handlers: IpcHandlers = {
       ]
     })
     if (res.canceled || res.filePaths.length === 0) return ok({ path: null })
-    return ok({ path: res.filePaths[0]! })
+    const chosen = res.filePaths[0]!
+    rememberPickedM3uFile(chosen)
+    return ok({ path: chosen })
   },
 
   [InvokeChannels.SETTINGS_GET]: () => ok(settingsRepo.getSettings()),

@@ -22,6 +22,7 @@ import { getXtreamClient, XtreamError } from '../xtream'
 import { clearEpgMemoryCache } from '../xtream/liveService'
 import { appLog } from '../log/logger'
 import { scrubSecrets } from '../log/scrub'
+import { fetchUpstreamSafe } from '../remoteServer/mediaStream'
 import { parseM3u, type ParsedM3uPlaylist } from './parser'
 
 const FETCH_TIMEOUT_MS = 60_000
@@ -110,49 +111,58 @@ async function readM3uText(sourceId?: string): Promise<string> {
   }
 
   // Remote HTTP(S) playlist.
+  // Same guard as the media proxy: no redirect from a public host to a LAN /
+  // loopback address (SSRF), bounded number of hops.
   let res: Response
+  let cleanup: () => void = () => undefined
   try {
-    res = await fetch(cfg.location, {
-      headers: { 'user-agent': 'tv2026', accept: '*/*' },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-    })
+    ;({ res, cleanup } = await fetchUpstreamSafe(
+      cfg.location,
+      'GET',
+      { 'user-agent': 'tv2026', accept: '*/*' },
+      AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    ))
   } catch (e) {
     const msg = scrubSecrets(e instanceof Error ? e.message : String(e))
     throw new XtreamError('NETWORK_ERROR', `Impossible de télécharger la playlist M3U : ${msg}`)
   }
-  if (!res.ok) {
-    throw new XtreamError(
-      res.status === 401 || res.status === 403 ? 'AUTH_FAILED' : 'NETWORK_ERROR',
-      `Playlist M3U inaccessible (HTTP ${res.status}).`
-    )
-  }
-  const cl = Number(res.headers.get('content-length') ?? '')
-  if (Number.isFinite(cl) && cl > MAX_PLAYLIST_BYTES) {
-    throw new XtreamError('MALFORMED', 'Playlist M3U trop volumineuse (> 150 Mo).')
-  }
-  if (!res.body) {
-    return res.text()
-  }
-  // Stream-read with a hard byte ceiling so pasting a live video URL cannot exhaust RAM.
-  const reader = res.body.getReader()
-  const chunks: Buffer[] = []
-  let received = 0
   try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (!value || value.length === 0) continue
-      received += value.length
-      if (received > MAX_PLAYLIST_BYTES) {
-        await reader.cancel().catch(() => undefined)
-        throw new XtreamError('MALFORMED', 'Playlist M3U trop volumineuse (> 150 Mo).')
-      }
-      chunks.push(Buffer.from(value))
+    if (!res.ok) {
+      throw new XtreamError(
+        res.status === 401 || res.status === 403 ? 'AUTH_FAILED' : 'NETWORK_ERROR',
+        `Playlist M3U inaccessible (HTTP ${res.status}).`
+      )
     }
+    const cl = Number(res.headers.get('content-length') ?? '')
+    if (Number.isFinite(cl) && cl > MAX_PLAYLIST_BYTES) {
+      throw new XtreamError('MALFORMED', 'Playlist M3U trop volumineuse (> 150 Mo).')
+    }
+    if (!res.body) {
+      return await res.text()
+    }
+    // Stream-read with a hard byte ceiling so pasting a live video URL cannot exhaust RAM.
+    const reader = res.body.getReader()
+    const chunks: Buffer[] = []
+    let received = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value || value.length === 0) continue
+        received += value.length
+        if (received > MAX_PLAYLIST_BYTES) {
+          await reader.cancel().catch(() => undefined)
+          throw new XtreamError('MALFORMED', 'Playlist M3U trop volumineuse (> 150 Mo).')
+        }
+        chunks.push(Buffer.from(value))
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    return Buffer.concat(chunks, received).toString('utf-8')
   } finally {
-    reader.releaseLock()
+    cleanup()
   }
-  return Buffer.concat(chunks, received).toString('utf-8')
 }
 
 /** Fetch/read & parse the configured M3U playlist without mutating SQLite. */

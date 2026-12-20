@@ -10,6 +10,7 @@ import type { GuideProgrammeRow } from '../store/epgRepo'
 import { getXtreamClient } from './index'
 import { parseXmltvByteStream } from './xmltv'
 import { appLog } from '../log/logger'
+import { fetchUpstreamSafe } from '../remoteServer/mediaStream'
 import { withRefreshLog } from './refreshLog'
 import { isM3uSource, refreshM3uAll, resolveM3uEpgUrl } from '../m3u/m3uService'
 import { getConnectionLogTag, getMasterConnectionId } from '../secrets/connectionsStore'
@@ -191,28 +192,37 @@ async function downloadGuide(sourceId: string): Promise<number> {
   const nowSecs = Math.floor(Date.now() / 1000)
   const kept: GuideProgrammeRow[] = []
 
-  const res = await fetch(url, {
-    headers: { 'user-agent': 'tv2026', accept: 'application/xml,text/xml,application/gzip,*/*' },
-    signal: AbortSignal.timeout(GUIDE_TIMEOUT_MS)
-  })
-  if (!res.ok || !res.body) throw new Error(`guide indisponible (HTTP ${res.status})`)
+  // No redirect from a public host to a LAN / loopback address (SSRF guard of
+  // the media proxy), bounded number of hops.
+  const { res, cleanup } = await fetchUpstreamSafe(
+    url,
+    'GET',
+    { 'user-agent': 'tv2026', accept: 'application/xml,text/xml,application/gzip,*/*' },
+    AbortSignal.timeout(GUIDE_TIMEOUT_MS)
+  )
+  let seen: number
+  try {
+    if (!res.ok || !res.body) throw new Error(`guide indisponible (HTTP ${res.status})`)
 
-  const reader = res.body.getReader()
-  async function* bodyChunks(): AsyncGenerator<Uint8Array> {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value && value.length > 0) yield value
+    const reader = res.body.getReader()
+    async function* bodyChunks(): AsyncGenerator<Uint8Array> {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (value && value.length > 0) yield value
+        }
+      } finally {
+        reader.releaseLock()
       }
-    } finally {
-      reader.releaseLock()
     }
-  }
 
-  const seen = await parseXmltvByteStream(bodyChunks(), (p) => {
-    if (p.endSecs > nowSecs && known.has(p.channel)) kept.push(p)
-  })
+    seen = await parseXmltvByteStream(bodyChunks(), (p) => {
+      if (p.endSecs > nowSecs && known.has(p.channel)) kept.push(p)
+    })
+  } finally {
+    cleanup()
+  }
   if (seen === 0) throw new Error('guide vide ou illisible')
 
   const stored = epgRepo.replaceGuide(kept, Date.now(), sourceId)
