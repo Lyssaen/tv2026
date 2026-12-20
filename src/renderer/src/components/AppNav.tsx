@@ -75,10 +75,12 @@ export function AppNav({
     />
   )
   return (
-    <FocusZone focusKey="nav" className="flex shrink-0">
+    <FocusZone focusKey="nav" className="flex min-h-0 shrink-0">
+      {/* Scrolls on short windows (1080p at 150 %, player bar open, TV mode) so
+          « Tout mettre à jour » and « Réglages » are never cut off. */}
       <nav
         className={cn(
-          'flex shrink-0 flex-col gap-1 border-r border-gray-800 bg-surface-sunken py-5',
+          'flex min-h-0 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-gray-800 bg-surface-sunken py-5',
           wide ? 'w-60 px-3' : 'w-16 items-center'
         )}
       >
