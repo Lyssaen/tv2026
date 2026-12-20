@@ -18,8 +18,13 @@
     local: false,
     directXtream: false,
     fallbackStreamUrl: null,
+    lastPlayUrl: null,
     hasPlayed: false,
     paused: false,
+    needsReconnectOnResume: false,
+    directRetryCount: 0,
+    retryTimer: null,
+    smoothSince: 0,
     positionSecs: 0,
     durationSecs: 0,
     audioTracks: [],
@@ -142,6 +147,8 @@
   function stopHardwareEngines() {
     clearTimeout(state.osdTimer);
     clearTimeout(state.silentAudioTimer);
+    clearTimeout(state.retryTimer);
+    state.retryTimer = null;
     clearSubtitleBox();
     var avObj = el('av-player');
     if (avObj) avObj.classList.add('hidden');
@@ -273,9 +280,49 @@
     }
   }
 
-  /* Same decision tree as avplay.js onerror / prepareAsync failure. */
-  function handlePlaybackFailure(seq, detail) {
+  function currentAudioOrder() {
+    var tr = state.audioTracks[state.selectedAudioIdx];
+    return tr ? tr.index : undefined;
+  }
+
+  /* Same decision tree as avplay.js onerror / prepareAsync failure.
+   * codecErr: the TV cannot decode the stream (MediaError 3/4, NotSupportedError),
+   * as opposed to a network drop. */
+  function handlePlaybackFailure(seq, detail, codecErr) {
     if (!state.active || seq !== state.playSeq) return;
+
+    // Connection dropped while the user had PAUSED: never restart playback on its
+    // own in an empty living room. Park and reconnect when the user presses Resume.
+    if (state.paused && !codecErr) {
+      stopHardwareEngines();
+      hideSpinner();
+      state.needsReconnectOnResume = true;
+      showOsd();
+      notifyStateChange();
+      return;
+    }
+
+    // Codec/format unsupported: jump straight to PC HLS without wasting Direct Play retries.
+    if (codecErr && !state.directXtream && !state.usingHls && !state.triedHlsFallback) {
+      state.triedHlsFallback = true;
+      toast('Bascule automatique en conversion audio/vidéo PC…');
+      void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
+      return;
+    }
+
+    // Network/CDN hiccup after the video already played: the TV proved it decodes
+    // this stream, so retry Direct Play with backoff instead of transcoding on the PC.
+    if (!state.usingHls && state.hasPlayed && !codecErr) {
+      if (state.directRetryCount < 5) {
+        retryDirectPlayback(seq, false);
+        return;
+      }
+      hideSpinner();
+      toast('Connexion IPTV interrompue' + (detail ? ' (' + detail + ')' : '') + ' — réessayez la lecture.');
+      stop();
+      return;
+    }
+
     if (state.directXtream) {
       if (state.fallbackStreamUrl) {
         var fb = state.fallbackStreamUrl;
@@ -292,12 +339,51 @@
     if (!state.usingHls && !state.triedHlsFallback) {
       state.triedHlsFallback = true;
       toast('Bascule automatique en conversion audio/vidéo PC…');
-      void startHlsPlayback(state.positionSecs || 0);
+      void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
       return;
     }
     hideSpinner();
     toast('Erreur lecteur TV' + (detail ? ' (' + detail + ')' : ''));
     stop();
+  }
+
+  /* Port of avplay.js retryDirectPlayback: reopen the Direct Play URL at the last
+   * position, 5 attempts with progressive backoff. */
+  function retryDirectPlayback(seq, immediate) {
+    state.directRetryCount++;
+    state.smoothSince = 0;
+    var resumeSecs = state.live ? 0 : Math.max(0, Math.floor(state.positionSecs || 0));
+    var delays = [1500, 2500, 4000, 6000, 8000];
+    var delayMs = immediate ? 50 : delays[Math.min(state.directRetryCount - 1, delays.length - 1)];
+    stopHardwareEngines();
+    showSpinner(immediate ? 'Reprise de la lecture…' : ('Micro-coupure réseau — reprise (' + state.directRetryCount + '/5)…'));
+    if (!immediate && state.directRetryCount === 1) {
+      toast('Micro-coupure du flux IPTV — reprise automatique…');
+    }
+    state.retryTimer = setTimeout(function () {
+      state.retryTimer = null;
+      if (!state.active || seq !== state.playSeq) return;
+      if (state.directXtream && state.lastPlayUrl) {
+        openInVideo(state.lastPlayUrl, resumeSecs, seq);
+        return;
+      }
+      window.TV2026Api.post('/api/media-link', Object.assign({}, state.payload, { client: 'webos' }))
+        .then(function (link) {
+          if (!state.active || seq !== state.playSeq) return;
+          state.lastPlayUrl = link.streamUrl;
+          openInVideo(link.streamUrl, resumeSecs, seq);
+        })
+        .catch(function () {
+          if (!state.active || seq !== state.playSeq) return;
+          if (state.directRetryCount < 5) {
+            retryDirectPlayback(seq, false);
+          } else {
+            hideSpinner();
+            toast('Connexion perdue avec le serveur.');
+            stop();
+          }
+        });
+    }, delayMs);
   }
 
   /* LG TVs without a DTS/TrueHD decoder usually play the picture silently instead of raising an error.
@@ -368,6 +454,11 @@
       if (!state.active || seq !== state.playSeq) return;
       var rel = Math.floor(v.currentTime || 0);
       if (rel > 0) state.hasPlayed = true;
+      // 30 s of smooth playback after a reconnect: the next hiccup gets 5 fresh retries.
+      if (!state.smoothSince) state.smoothSince = Date.now();
+      else if (state.directRetryCount > 0 && Date.now() - state.smoothSince > 30000) {
+        state.directRetryCount = 0;
+      }
       state.positionSecs = state.usingHls ? (state.hlsStartSecs + rel) : rel;
       updateProgressUi();
       syncProgress(false);
@@ -379,8 +470,10 @@
       else stop();
     };
     v.onerror = function () {
-      var code = v.error && v.error.code ? ('code ' + v.error.code) : '';
-      handlePlaybackFailure(seq, code);
+      var errCode = v.error && v.error.code ? v.error.code : 0;
+      // MEDIA_ERR_DECODE (3) / MEDIA_ERR_SRC_NOT_SUPPORTED (4) = codec or format,
+      // MEDIA_ERR_NETWORK (2) and the rest = transport.
+      handlePlaybackFailure(seq, errCode ? ('code ' + errCode) : '', errCode === 3 || errCode === 4);
     };
 
     v.src = safeUrl;
@@ -392,7 +485,7 @@
       p.catch(function (err) {
         // AbortError happens when src changes (seek in HLS, fallback): not a real failure
         if (err && err.name === 'AbortError') return;
-        if (err && err.name === 'NotSupportedError') handlePlaybackFailure(seq, 'format');
+        if (err && err.name === 'NotSupportedError') handlePlaybackFailure(seq, 'format', true);
       });
     }
     showOsd();
@@ -457,8 +550,12 @@
     state.local = false;
     state.directXtream = false;
     state.fallbackStreamUrl = null;
+    state.lastPlayUrl = null;
     state.hasPlayed = false;
     state.paused = false;
+    state.needsReconnectOnResume = false;
+    state.directRetryCount = 0;
+    state.smoothSince = 0;
     state.positionSecs = 0;
     state.durationSecs = 0;
     state.audioTracks = [];
@@ -486,6 +583,7 @@
       state.local = Boolean(link.local);
       state.directXtream = Boolean(link.directXtream);
       state.fallbackStreamUrl = link.fallbackStreamUrl || null;
+      state.lastPlayUrl = link.streamUrl || null;
       if (link.durationSecs > 0) state.durationSecs = link.durationSecs;
       var resumeSecs = options.fromStart ? 0 : (link.resumeSecs || options.startSecs || 0);
       state.positionSecs = resumeSecs;
@@ -521,8 +619,27 @@
     togglePause();
   }
 
+  // Resume after a drop that happened while paused: reopen the stream at the last position.
+  function reconnectFromPause() {
+    state.needsReconnectOnResume = false;
+    state.paused = false;
+    state.directRetryCount = 0;
+    setToggleIcon(false);
+    showOsd();
+    notifyStateChange();
+    if (state.usingHls) {
+      void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
+    } else {
+      retryDirectPlayback(state.playSeq, true);
+    }
+  }
+
   function togglePause() {
-    if (!state.active) return;
+    if (!state.active || state.retryTimer) return;
+    if (state.paused && state.needsReconnectOnResume) {
+      reconnectFromPause();
+      return;
+    }
     showOsd();
     var v = video();
     if (v.paused) {
