@@ -177,6 +177,7 @@ export function SeriesScreen({
                 <TextInput
                   className="pl-9"
                   clearOnBack
+                  downFocusKey="series-grid"
                   placeholder="Rechercher une série…"
                   value={rawQuery}
                   onChange={(e) => setRawQuery(e.target.value)}

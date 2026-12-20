@@ -32,7 +32,13 @@ import {
   setVideoRelay
 } from './lib/remote/RemoteRuntime'
 import { backStack } from './lib/remote/backStack'
-import { FocusZone, ScreenActiveContext, useBackHandler, useReturnFocus } from './lib/remote/focus'
+import {
+  FocusZone,
+  ScreenActiveContext,
+  noteScreenFallbackFocus,
+  useBackHandler,
+  useReturnFocus
+} from './lib/remote/focus'
 import { Button, LoadingState } from './components/ui'
 import { SearchScreen, type SearchTarget } from './features/search/SearchScreen'
 import { CatalogScreen } from './features/catalog/CatalogScreen'
@@ -49,6 +55,9 @@ import { ConflictDialog } from './features/reminders/ConflictDialog'
 import { ReminderPrompt } from './features/reminders/ReminderPrompt'
 import { MovieDetail } from './features/movie/MovieDetail'
 import { PlayerView, type PlayerNeighbor } from './features/player/PlayerView'
+
+/** Screens whose main list takes the selection once loaded (useFocusWhenReady). */
+const GRID_ROUTES: ReadonlySet<Route> = new Set<Route>(['catalog', 'series', 'live', 'library'])
 
 /** Minutes added to a catch-up, after the programme's announced end. */
 const ARCHIVE_PAD_MIN = 5
@@ -102,13 +111,24 @@ function AppShell(): ReactElement {
   // Browsing screens stay mounted (hidden) once visited, so category, scroll
   // and selection are still there when coming back (remote-control memory).
   const [visited, setVisited] = useState<ReadonlySet<Route>>(() => new Set<Route>(['home']))
+  const visitedRef = useRef(visited)
+  visitedRef.current = visited
   useEffect(() => {
     setVisited((v) => (v.has(route) ? v : new Set(v).add(route)))
     // The newly shown screen takes the selection (its zone restores its last
     // child) — unless it has nothing selectable yet (empty, or still loading):
     // the selection then stays on the menu, → enters the screen later.
-    const target = pendingFocus.current ?? `screen-${route}`
+    const pendingTarget = pendingFocus.current
+    const target = pendingTarget ?? `screen-${route}`
     pendingFocus.current = null
+    // First visit of a list screen: its grid is still loading. Leave the
+    // selection on the menu (landing on the first focusable — the categories
+    // filter — would also make that column remember it); the grid takes the
+    // selection when ready, unless the user moved meanwhile.
+    if (pendingTarget === null && GRID_ROUTES.has(route) && !visitedRef.current.has(route)) {
+      noteScreenFallbackFocus(`screen-${route}`)
+      return
+    }
     const zone = document.querySelector(`[data-focus-zone="screen-${route}"]`)
     if (zone?.querySelector('[data-remote]')) setFocus(target)
   }, [route])

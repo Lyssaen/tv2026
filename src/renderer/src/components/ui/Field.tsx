@@ -1,5 +1,9 @@
 import type { InputHTMLAttributes, ReactElement, ReactNode } from 'react'
-import { navigateByDirection } from '@noriginmedia/norigin-spatial-navigation'
+import {
+  doesFocusableExist,
+  navigateByDirection,
+  setFocus
+} from '@noriginmedia/norigin-spatial-navigation'
 import { cn } from './cn'
 import { useFocusItem } from '../../lib/remote/focus'
 
@@ -33,6 +37,11 @@ interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   focusKey?: string
   /** Search/filter field: Back empties it before going back (remote control). */
   clearOnBack?: boolean
+  /**
+   * ↓ goes straight to this focusable (the results) when it exists, rather
+   * than to the nearest control below (sort or filter chips).
+   */
+  downFocusKey?: string
 }
 
 export function TextInput({
@@ -40,6 +49,7 @@ export function TextInput({
   className,
   focusKey,
   clearOnBack,
+  downFocusKey,
   disabled,
   onMouseDown,
   ...rest
@@ -48,6 +58,11 @@ export function TextInput({
   const { ref, itemProps } = useFocusItem<HTMLInputElement>({
     focusKey,
     focusable: !disabled,
+    onArrow: (dir) => {
+      if (dir !== 'down' || !downFocusKey || !doesFocusableExist(downFocusKey)) return true
+      setFocus(downFocusKey)
+      return false
+    },
     // In a form (Settings: credentials), OK submits it like Enter always did.
     onEnter: () => {
       const form = ref.current?.form

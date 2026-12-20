@@ -125,6 +125,28 @@ export function FocusZone({
 }
 
 /**
+ * A list screen shown for the first time, before its list was loaded: the
+ * selection stayed on the menu. `useFocusWhenReady` hands it to the list once
+ * ready, as long as the user has not pressed a key or clicked meanwhile.
+ */
+let fallbackFocus: { scope: string; input: number } | null = null
+/** Key presses and clicks so far: any of them means the user moved on. */
+let userInput = 0
+let listening = false
+
+export function noteScreenFallbackFocus(scope: string): void {
+  if (!listening) {
+    listening = true
+    const bump = (): void => {
+      userInput++
+    }
+    window.addEventListener('keydown', bump, true)
+    window.addEventListener('pointerdown', bump, true)
+  }
+  fallbackFocus = { scope, input: userInput }
+}
+
+/**
  * Gives the selection to `target` once `ready` (e.g. the first page of a list
  * arrived) — only if nothing better is selected: the selection is still on
  * the screen zone itself (it had no children yet), on nothing, or on a
@@ -135,11 +157,17 @@ export function useFocusWhenReady(target: string, ready: boolean, scope: string)
   useEffect(() => {
     if (!ready || !screenActive) return
     const current = getCurrentFocusKey()
+    const fellBack =
+      fallbackFocus !== null &&
+      fallbackFocus.scope === scope &&
+      fallbackFocus.input === userInput
+    if (fallbackFocus?.scope === scope) fallbackFocus = null
     if (
       !current ||
       current === scope ||
       current === ROOT_FOCUS_KEY ||
-      !doesFocusableExist(current)
+      !doesFocusableExist(current) ||
+      fellBack
     ) {
       setFocus(target)
     }

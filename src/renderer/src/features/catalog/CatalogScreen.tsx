@@ -163,6 +163,7 @@ export function CatalogScreen({
                 <TextInput
                   className="pl-9"
                   clearOnBack
+                  downFocusKey="catalog-grid"
                   placeholder="Rechercher un film…"
                   value={rawQuery}
                   onChange={(e) => setRawQuery(e.target.value)}
