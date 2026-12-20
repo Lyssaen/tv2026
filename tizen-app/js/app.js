@@ -299,8 +299,9 @@
     el('pairScreen').classList.add('hidden');
     el('appShell').classList.remove('hidden');
     var startSec = initialSection || 'home';
-    void loadSection(startSec, true, startSec === 'home' ? 'hero' : undefined);
-    if (startSec !== 'home') {
+    var startFocus = startSec === 'home' ? 'hero' : (startSec === 'settings' ? 'mode' : undefined);
+    void loadSection(startSec, true, startFocus);
+    if (!startFocus) {
       var activeNav = el('sideNav').querySelector('[data-sec="' + startSec + '"]') || el('sideNav').querySelector('.nav-btn');
       if (activeNav) activeNav.focus();
     }
@@ -316,8 +317,11 @@
   el('tabPc').onclick = function () { selectPairTab('pc'); };
   el('tabDirect').onclick = function () { selectPairTab('direct'); };
 
-  el('modeSwitchBtn').onclick = async function () {
+  // focusContent: the switch was asked from the Réglages page (not the rail), so
+  // the re-rendered page takes the focus back.
+  async function switchMode(focusContent) {
     var sw = el('modeSwitchBtn');
+    var focusAfter = focusContent ? 'mode' : undefined;
     if (window.TV2026Api.isDirectMode()) {
       sw.disabled = true;
       sw.textContent = 'Recherche du PC…';
@@ -329,7 +333,7 @@
         window.TV2026Api.setMode('pc');
         refreshModeUi();
         toast('Reconnecté au serveur TV2026 sur le PC !');
-        void loadSection(S.section, true);
+        void loadSection(S.section, true, focusAfter);
         startRemotePollLoop();
         void syncDirectConfigFromPc(false);
       } else if (ping.reason === '401') {
@@ -347,9 +351,11 @@
       window.TV2026Api.setMode('direct');
       refreshModeUi();
       toast('Mode TV activé : connexion directe au fournisseur.');
-      void loadSection(S.section === 'library' ? 'movies' : S.section, true);
+      void loadSection(S.section === 'library' ? 'movies' : S.section, true, focusAfter);
     }
-  };
+  }
+
+  el('modeSwitchBtn').onclick = function () { void switchMode(false); };
 
   el('pairSubmit').onclick = async function () {
     var host = el('pairHost').value.trim();
@@ -725,7 +731,7 @@
     el('headerFilters').innerHTML = '';
 
     if (sec === 'settings') {
-      renderSettingsView();
+      renderSettingsView(focusTarget);
       return;
     }
     if (sec === 'guide') {
@@ -911,7 +917,7 @@
         window.TV2026Api.setMode('direct');
         refreshModeUi();
         toast('PC injoignable — bascule automatique en mode TV.');
-        void loadSection(sec === 'library' ? 'movies' : sec, true);
+        void loadSection(sec === 'library' ? 'movies' : sec, true, focusTarget === 'hero' ? 'hero' : undefined);
         return;
       }
       var errHtml = '<div class="empty-msg">' + esc(err.message || 'Erreur réseau.');
@@ -923,12 +929,18 @@
       }
       errHtml += '</div>';
       box.innerHTML = errHtml;
-      if (el('errRetry')) el('errRetry').onclick = function () { void loadSection(sec, true); };
+      if (el('errRetry')) el('errRetry').onclick = function () { void loadSection(sec, true, focusTarget === 'hero' ? 'hero' : undefined); };
       if (el('errSetupDirect')) el('errSetupDirect').onclick = function () { showPairScreen('', 'direct'); };
+      if (focusTarget === 'hero') {
+        var errFocus = box.querySelector('.focusable') || el('sideNav').querySelector('.nav-btn.active');
+        if (errFocus) errFocus.focus();
+      }
     }
   }
 
-  function renderSettingsView() {
+  // focusTarget 'mode': after a mode switch the clicked button is gone with the
+  // old page, so put the D-pad focus on the card of the mode now in use.
+  function renderSettingsView(focusTarget) {
     var box = el('contentScroll');
     var isDirect = window.TV2026Api.isDirectMode();
     var cfg = window.TV2026Api.loadConfig();
@@ -968,8 +980,9 @@
 
     el('setRemote').onclick = function () { showPairScreen('', 'pc'); };
     el('setTv').onclick = function () { showPairScreen('', 'direct'); };
-    if (el('useRemote')) el('useRemote').onclick = function () { el('modeSwitchBtn').click(); };
-    if (el('useTv')) el('useTv').onclick = function () { el('modeSwitchBtn').click(); };
+    if (el('useRemote')) el('useRemote').onclick = function () { void switchMode(true); };
+    if (el('useTv')) el('useTv').onclick = function () { void switchMode(true); };
+    if (focusTarget === 'mode') el(isDirect ? 'setTv' : 'setRemote').focus();
   }
 
   function renderGuideView() {
@@ -1367,6 +1380,11 @@
 
     if (!h && !rows && !retryHtml) {
       box.innerHTML = '<div class="empty-msg">Rien à afficher pour l’instant.<br/>Parcours les Films, les Séries ou le Direct depuis le menu.</div>';
+      // Nothing focusable in the page: hand the D-pad to the rail instead of leaving it nowhere.
+      if (focusTarget === 'hero') {
+        var navActive = el('sideNav').querySelector('.nav-btn.active');
+        if (navActive) navActive.focus();
+      }
       return;
     }
     box.innerHTML = h + '<div class="home-rows">' + rows + '</div>' + retryHtml;
