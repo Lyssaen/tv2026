@@ -1261,15 +1261,28 @@
 
   async function renderHome(seq, focusTarget) {
     var box = el('contentScroll');
+    // Rows load one after the other: in TV mode each one may pull a whole
+    // Xtream catalogue, and parallel loads exhaust memory or trigger HTTP 429
+    // on low-end TVs. A failed row is remembered so the page can offer
+    // « Réessayer » instead of silently showing less.
+    var browseError = null;
     var softGet = function (path) {
-      return window.TV2026Api.get(path).catch(function () { return null; });
+      return window.TV2026Api.get(path).catch(function (err) {
+        if (err && err.code === 401) throw err;
+        if (!browseError) browseError = err || new Error('Erreur réseau.');
+        return null;
+      });
     };
-    var results = await Promise.all([
-      window.TV2026Api.get('/api/resume'),
-      softGet('/api/browse?kind=movie&page=1&pageSize=20&sortBy=addedAt&sortDir=desc'),
-      softGet('/api/browse?kind=movie&page=1&pageSize=20&sortBy=rating&sortDir=desc'),
-      softGet('/api/browse?kind=series&page=1&pageSize=20&sortBy=lastModified&sortDir=desc')
-    ]);
+    var results = [await window.TV2026Api.get('/api/resume')];
+    var homeRows = [
+      '/api/browse?kind=movie&page=1&pageSize=20&sortBy=addedAt&sortDir=desc',
+      '/api/browse?kind=movie&page=1&pageSize=20&sortBy=rating&sortDir=desc',
+      '/api/browse?kind=series&page=1&pageSize=20&sortBy=lastModified&sortDir=desc'
+    ];
+    for (var hr = 0; hr < homeRows.length; hr++) {
+      if (seq !== S.loadSeq) return;
+      results.push(await softGet(homeRows[hr]));
+    }
     if (seq !== S.loadSeq) return;
     S.resume = results[0] || { items: [] };
     var all = S.resume.items || [];
@@ -1342,13 +1355,23 @@
     if (rated.length) rows += rowHtml('Les mieux notés', rated.map(function (x) { return cardHtml('movie', x); }).join(''));
     if (series.length) rows += rowHtml('Séries', series.map(function (x) { return cardHtml('series', x); }).join(''));
 
-    if (!h && !rows) {
+    var retryHtml = '';
+    if (browseError) {
+      retryHtml = '<div class="empty-msg">Une partie du catalogue n’a pas pu être chargée.<br/>' + esc(browseError.message || 'Erreur réseau.') +
+        '<div class="empty-actions"><button type="button" class="tv-btn primary focusable" id="homeRetry">Réessayer</button></div>' +
+        '</div>';
+    }
+
+    if (!h && !rows && !retryHtml) {
       box.innerHTML = '<div class="empty-msg">Rien à afficher pour l’instant.<br/>Parcours les Films, les Séries ou le Direct depuis le menu.</div>';
       return;
     }
-    box.innerHTML = h + '<div class="home-rows">' + rows + '</div>';
+    box.innerHTML = h + '<div class="home-rows">' + rows + '</div>' + retryHtml;
     box.scrollTop = 0;
     bindContentHandlers();
+    if (el('homeRetry')) {
+      el('homeRetry').onclick = function () { void loadSection('home', true, 'hero'); };
+    }
 
     if (hero) {
       el('heroPlay').onclick = function () {

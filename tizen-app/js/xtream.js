@@ -445,10 +445,10 @@
     return { tags: { audio: null, subFr: false }, strength: 0 };
   }
 
-  function languageTagsFor(name, categoryName) {
+  function languageTagsFor(name, categoryName, categoryParsed) {
     var n = langParseDetailed(name);
     if (n.strength === 2) return n.tags;
-    var c = langParseDetailed(categoryName);
+    var c = categoryParsed || langParseDetailed(categoryName);
     if (c.strength === 2) return c.tags;
     if (n.strength === 1) return n.tags;
     return c.tags;
@@ -461,8 +461,11 @@
     return tags.subFr ? 'ST FR' : null;
   }
 
-  function withLang(item) {
-    var tags = languageTagsFor(item.title, item.categoryName);
+  // catLang: langParseDetailed(categoryName) computed once per category id,
+  // so a catalogue of thousands of streams does not re-parse the same
+  // category name for every item.
+  function withLang(item, catLang) {
+    var tags = languageTagsFor(item.title, item.categoryName, catLang && catLang[item.categoryId]);
     item.langAudio = tags.audio;
     item.subFr = tags.subFr;
     item.lang = languageBadgeLabel(tags);
@@ -487,18 +490,22 @@
 
     var loadPromise = (async function () {
       if (kind === 'movie') {
-        var mRes = await Promise.all([
-          callXtream(cfg, 'get_vod_categories', null, 20000),
-          callXtream(cfg, 'get_vod_streams', null, 45000)
-        ]);
+        // One request at a time: low-end TVs (Samsung TU7000) run out of
+        // memory or hit HTTP 429 when the big catalogues load in parallel.
+        var mCatsRaw = await callXtream(cfg, 'get_vod_categories', null, 20000);
         var mCatMap = {};
-        cache.moviesCats = (Array.isArray(mRes[0]) ? mRes[0] : []).map(function (c) {
+        var mCatLang = {};
+        var mCats = (Array.isArray(mCatsRaw) ? mCatsRaw : []).map(function (c) {
           var cid = String(c.category_id || '');
           var cname = String(c.category_name || 'Sans catégorie');
           mCatMap[cid] = cname;
+          mCatLang[cid] = langParseDetailed(cname);
           return { id: cid, name: cname };
         });
-        cache.movies = (Array.isArray(mRes[1]) ? mRes[1] : []).map(function (s) {
+        mCatsRaw = null;
+        var mStreams = await callXtream(cfg, 'get_vod_streams', null, 45000);
+        cache.moviesCats = mCats;
+        cache.movies = (Array.isArray(mStreams) ? mStreams : []).map(function (s) {
           var cid = String(s.category_id || '');
           return withLang({
             id: toNum(s.stream_id),
@@ -510,24 +517,26 @@
             year: extractYear(s.name, s.year),
             containerExtension: sanitizeExt(s.container_extension),
             local: false
-          });
+          }, mCatLang);
         });
         return;
       }
 
       if (kind === 'series') {
-        var sRes = await Promise.all([
-          callXtream(cfg, 'get_series_categories', null, 20000),
-          callXtream(cfg, 'get_series', null, 45000)
-        ]);
+        var sCatsRaw = await callXtream(cfg, 'get_series_categories', null, 20000);
         var sCatMap = {};
-        cache.seriesCats = (Array.isArray(sRes[0]) ? sRes[0] : []).map(function (c) {
+        var sCatLang = {};
+        var sCats = (Array.isArray(sCatsRaw) ? sCatsRaw : []).map(function (c) {
           var cid = String(c.category_id || '');
           var cname = String(c.category_name || 'Sans catégorie');
           sCatMap[cid] = cname;
+          sCatLang[cid] = langParseDetailed(cname);
           return { id: cid, name: cname };
         });
-        cache.series = (Array.isArray(sRes[1]) ? sRes[1] : []).map(function (s) {
+        sCatsRaw = null;
+        var sList = await callXtream(cfg, 'get_series', null, 45000);
+        cache.seriesCats = sCats;
+        cache.series = (Array.isArray(sList) ? sList : []).map(function (s) {
           var sid = toNum(s.series_id);
           var cid = String(s.category_id || '');
           var safeCover = sanitizeImgUrl(s.cover, cfg);
@@ -543,23 +552,23 @@
             plot: s.plot || null,
             genre: s.genre || null,
             local: false
-          });
+          }, sCatLang);
         });
         return;
       }
 
-      var lRes = await Promise.all([
-        callXtream(cfg, 'get_live_categories', null, 20000),
-        callXtream(cfg, 'get_live_streams', null, 45000)
-      ]);
+      var lCatsRaw = await callXtream(cfg, 'get_live_categories', null, 20000);
       var lCatMap = {};
-      cache.liveCats = (Array.isArray(lRes[0]) ? lRes[0] : []).map(function (c) {
+      var lCats = (Array.isArray(lCatsRaw) ? lCatsRaw : []).map(function (c) {
         var cid = String(c.category_id || '');
         var cname = String(c.category_name || 'Sans catégorie');
         lCatMap[cid] = cname;
         return { id: cid, name: cname };
       });
-      cache.live = (Array.isArray(lRes[1]) ? lRes[1] : []).map(function (ch) {
+      lCatsRaw = null;
+      var lStreams = await callXtream(cfg, 'get_live_streams', null, 45000);
+      cache.liveCats = lCats;
+      cache.live = (Array.isArray(lStreams) ? lStreams : []).map(function (ch) {
         var cid = String(ch.category_id || '');
         return {
           id: toNum(ch.stream_id),
