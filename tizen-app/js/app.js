@@ -975,7 +975,7 @@
   function renderGuideView() {
     var box = el('contentScroll');
     if (window.TV2026Api.isDirectMode()) {
-      box.innerHTML = '<div class="empty-msg">La recherche dans le <strong>Guide TV</strong> nécessite le PC TV2026 allumé.<br/>Allumez votre PC puis cliquez sur <strong>Reconnecter au PC</strong> dans le menu à gauche.</div>';
+      box.innerHTML = '<div class="empty-msg">La recherche dans le <strong>Guide TV</strong> nécessite le PC TV2026 allumé.<br/>Allumez votre PC puis choisissez <strong>Passer sur Remote</strong> dans le menu à gauche.</div>';
       return;
     }
     el('headerFilters').innerHTML = '<button type="button" class="filter-btn focusable" id="guideRefreshBtn">Actualiser le guide</button>';
@@ -1075,10 +1075,12 @@
         (isDirect ? '' :
           '<button type="button" class="filter-btn focusable' + (S.searchMode === 'all' ? ' active' : '') + '" data-smode="all">Tout</button>' +
           '<button type="button" class="filter-btn focusable' + (S.searchMode === 'guide' ? ' active' : '') + '" data-smode="guide">Guide TV</button>' +
-          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'catalog' ? ' active' : '') + '" data-smode="catalog">Films, séries et chaînes</button>' +
-          '<span class="search-bar-sep" aria-hidden="true"></span>') +
-        '<button type="button" class="filter-btn focusable" id="searchLangBtn"></button>' +
-        '<button type="button" class="filter-btn focusable" id="searchSubFrBtn">Sous-titres FR</button>' +
+          '<button type="button" class="filter-btn focusable' + (S.searchMode === 'catalog' ? ' active' : '') + '" data-smode="catalog">Films, séries et chaînes</button>') +
+        // Langue / Sous-titres FR ne filtrent pas le Guide TV : absents de cet onglet.
+        (S.searchMode === 'guide' ? '' :
+          (isDirect ? '' : '<span class="search-bar-sep" aria-hidden="true"></span>') +
+          '<button type="button" class="filter-btn focusable" id="searchLangBtn"></button>' +
+          '<button type="button" class="filter-btn focusable" id="searchSubFrBtn">Sous-titres FR</button>') +
       '</div>' +
       '<div id="tvGuideSearchOut"></div><div id="tvSearchOut"></div>';
 
@@ -1169,6 +1171,7 @@
     }
     // Langue / Sous-titres FR : s'appliquent aux films et séries trouvés (pas aux chaînes ni au Guide TV).
     var refreshLangBtns = function () {
+      if (!el('searchLangBtn')) return;
       var lbl = 'Toutes';
       for (var li = 0; li < LANG_OPTIONS.length; li++) {
         if (LANG_OPTIONS[li][0] === S.searchLang) { lbl = LANG_OPTIONS[li][1]; break; }
@@ -1178,7 +1181,7 @@
       el('searchSubFrBtn').classList.toggle('active', S.searchSubFr);
     };
     refreshLangBtns();
-    el('searchLangBtn').onclick = function () {
+    if (el('searchLangBtn')) el('searchLangBtn').onclick = function () {
       var idx = 0;
       for (var k = 0; k < LANG_OPTIONS.length; k++) {
         if (LANG_OPTIONS[k][0] === S.searchLang) { idx = k; break; }
@@ -1187,7 +1190,7 @@
       refreshLangBtns();
       void run();
     };
-    el('searchSubFrBtn').onclick = function () {
+    if (el('searchSubFrBtn')) el('searchSubFrBtn').onclick = function () {
       S.searchSubFr = !S.searchSubFr;
       refreshLangBtns();
       void run();

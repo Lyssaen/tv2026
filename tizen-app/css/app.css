@@ -192,7 +192,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .side-nav { display: flex; flex-direction: column; }
 .nav-btn {
   display: flex; align-items: center;
-  width: 76px; height: 76px; margin-bottom: 12px; padding: 0 0 0 20px;
+  width: 76px; height: 76px; margin-bottom: 8px; padding: 0 0 0 20px;
   border-radius: 22px; border: 0; background: transparent;
   color: var(--muted); font-size: 26px; font-weight: 600; text-align: left; cursor: pointer; overflow: hidden;
 }
