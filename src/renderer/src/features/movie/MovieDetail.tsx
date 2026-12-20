@@ -66,6 +66,15 @@ export function MovieDetail({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  // Answers that arrive after the page closed (or was replaced) are dropped.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
   const [adding, setAdding] = useState(false)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -117,9 +126,11 @@ export function MovieDetail({
         .then((r) => {
           const res = unwrap(r)
           if (res.status === 'ok') publishFileCheck(stream.streamId, res)
-          setFileState(toPillState(res))
+          if (mounted.current) setFileState(toPillState(res))
         })
-        .catch((e) => setFileState({ kind: 'error', message: describeError(e) }))
+        .catch((e) => {
+          if (mounted.current) setFileState({ kind: 'error', message: describeError(e) })
+        })
     },
     [stream.streamId, stream.sourceId]
   )
@@ -132,15 +143,19 @@ export function MovieDetail({
       .catalog.analyzeFile(stream.streamId, stream.sourceId)
       .then((r) => {
         const res = unwrap(r)
-        if (res.status === 'ok') {
-          publishFileCheck(stream.streamId, res)
-          setFileState(toPillState(res))
-        } else if (res.status === 'busy')
+        if (res.status === 'ok') publishFileCheck(stream.streamId, res)
+        if (!mounted.current) return
+        if (res.status === 'ok') setFileState(toPillState(res))
+        else if (res.status === 'busy')
           setAnalyzeError('connexion occupée par un téléchargement ou une lecture')
         else if (res.status === 'error') setAnalyzeError(res.message)
       })
-      .catch((e) => setAnalyzeError(describeError(e)))
-      .finally(() => setAnalyzing(false))
+      .catch((e) => {
+        if (mounted.current) setAnalyzeError(describeError(e))
+      })
+      .finally(() => {
+        if (mounted.current) setAnalyzing(false)
+      })
   }, [stream.streamId, stream.sourceId])
 
   useEffect(() => {
@@ -163,9 +178,16 @@ export function MovieDetail({
     setError(null)
     api()
       .catalog.getInfo(stream.streamId, stream.sourceId)
-      .then((r) => setInfo(unwrap(r)))
-      .catch((e) => setError(describeError(e)))
-      .finally(() => setLoading(false))
+      .then((r) => {
+        const data = unwrap(r)
+        if (mounted.current) setInfo(data)
+      })
+      .catch((e) => {
+        if (mounted.current) setError(describeError(e))
+      })
+      .finally(() => {
+        if (mounted.current) setLoading(false)
+      })
   }, [stream.streamId, stream.sourceId])
 
   useEffect(() => {

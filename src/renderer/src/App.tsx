@@ -770,6 +770,9 @@ function AppShell(): ReactElement {
 
       {selected && (
         <MovieDetail
+          // A movie opened from « Si tu aimes… » is a new page: fresh state,
+          // scrolled to the top, no answer of the previous movie applied.
+          key={`${selected.sourceId ?? 'default'}:${selected.streamId}`}
           stream={selected}
           onClose={() => setSelected(null)}
           onPlay={handlePlay}
