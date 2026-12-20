@@ -1,3 +1,8 @@
 * text=auto
 tizen-app/** text eol=lf
 scripts/*.sh text eol=lf
+
+# Images : jamais de conversion de fin de ligne (sinon les PNG de tizen-app/ sont corrompus).
+*.png binary
+*.jpg binary
+*.woff2 binary
