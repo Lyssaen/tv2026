@@ -131,7 +131,7 @@ try {
   check('Journal : échec des séries', /Catalogue des séries non mis à jour/.test(journal))
 
   // Télécommande : tout l'écran Films au clavier seul (flèches, Entrée, Échap).
-  await page.getByRole('button', { name: 'Accueil' }).first().click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await page.waitForTimeout(800)
   const focusInfo = () =>
     page.evaluate(() => {
@@ -152,14 +152,18 @@ try {
       await page.waitForTimeout(150)
     }
   }
+  // ↑ until the search box: the sort and language rows sit between it and the grid.
+  const upToSearch = async () => {
+    for (let i = 0; i < 4 && (await focusInfo()).tag !== 'INPUT'; i++) await key('ArrowUp')
+  }
   let f = await focusInfo()
   check('Clavier : au démarrage la grille des films a la sélection', f.zone === 'screen-catalog' && f.card != null, JSON.stringify(f))
   await key('Escape', 2)
   f = await focusInfo()
-  check('Clavier : Retour remonte jusqu’au menu (Catalogue)', f.zone === 'nav' && f.label === 'Catalogue', JSON.stringify(f))
+  check('Clavier : Retour remonte jusqu’au menu (Films)', f.zone === 'nav' && f.label === 'Films', JSON.stringify(f))
   await key('Escape')
   f = await focusInfo()
-  check('Clavier : Retour dans le menu ne fait rien', f.zone === 'nav' && f.label === 'Catalogue' && (await page.getByRole('button', { name: 'Catalogue' }).first().isVisible()))
+  check('Clavier : Retour dans le menu ne fait rien', f.zone === 'nav' && f.label === 'Films' && (await page.getByRole('button', { name: 'Films', exact: true }).first().isVisible()))
   await key('ArrowRight') // into the screen: back to the categories
   await key('ArrowRight') // categories → grid
   await key('ArrowRight') // second poster
@@ -180,7 +184,7 @@ try {
   await page.waitForTimeout(300)
   f = await focusInfo()
   check('Clavier : Retour ferme la fiche, la sélection revient sur l’affiche', (await page.getByRole('dialog').count()) === 0 && f.card === opened, JSON.stringify(f))
-  await key('ArrowUp') // first row → search box
+  await upToSearch() // first row → search box
   await page.keyboard.type('elephant')
   await key('ArrowLeft')
   await key('Backspace')
@@ -201,7 +205,7 @@ try {
   check('Affiches : titre sans « FR - », affiché en entier sur l’affiche sélectionnée', caption.text === 'L’Éléphant bleu (2024)' && caption.clamp === 'none', JSON.stringify(caption))
   const catLabel = await page.locator('.category-sidebar:not([inert] *) nav li').filter({ hasText: 'Films test' }).first().innerText()
   check('Catégories : préfixe « |FR| » masqué', !catLabel.includes('|FR|'), catLabel)
-  await key('ArrowUp')
+  await upToSearch()
   await key('Escape')
   f = await focusInfo()
   check('Clavier : Retour dans une recherche remplie la vide sans quitter le champ', f.tag === 'INPUT' && f.value === '' && f.zone === 'catalog-toolbar', JSON.stringify(f))
@@ -210,7 +214,9 @@ try {
   await page.keyboard.type('elephant')
   await page.waitForTimeout(1200)
   await key('Home')
-  await key('ArrowLeft') // bord gauche du texte → colonne des catégories
+  // Bord gauche du texte → vers la colonne des catégories (les puces de tri
+  // sont sur le chemin, la recherche étant en haut à droite).
+  for (let i = 0; i < 8 && (await focusInfo()).zone !== 'catalog-categories'; i++) await key('ArrowLeft')
   const sidebar = () =>
     page.evaluate(() => {
       const zone = document.querySelector('.category-sidebar:not([inert] *)')
@@ -227,19 +233,14 @@ try {
   await key('ArrowRight')
   side = await sidebar()
   check('Catégories : la colonne reprend sa place en quittant', side.position === 'relative', JSON.stringify(side))
-  // Menu de tri : à la souris, un second clic sur le bouton le referme.
-  const sortButton = page.locator('button[title="Trier"]').filter({ visible: true })
-  await sortButton.click()
-  check('Tri : un clic ouvre la liste', (await page.getByRole('listbox').count()) === 1)
-  await sortButton.click()
-  await page.waitForTimeout(200)
-  check('Tri : un second clic referme la liste', (await page.getByRole('listbox').count()) === 0)
-  // Ouvert puis Ctrl+K : la liste ne reste pas ouverte dans l'écran caché.
-  await sortButton.click()
-  await page.keyboard.press('Control+k')
-  await page.waitForTimeout(300)
-  check('Tri : la liste se ferme quand on change d’écran', (await page.locator('[role=listbox]').count()) === 0)
-  await page.getByRole('button', { name: 'Catalogue' }).first().click()
+  // Tri : des puces, celle qui est active est marquée « pressée ».
+  const sortChip = (name) => page.getByRole('group', { name: 'Trier par' }).filter({ visible: true }).getByRole('button', { name })
+  await sortChip('Titre (A→Z)').click()
+  await page.waitForTimeout(800)
+  const firstTitle = await page.locator('.remote-card').filter({ visible: true }).first().getAttribute('title')
+  check('Tri : la puce « Titre (A→Z) » trie et devient active', (await sortChip('Titre (A→Z)').getAttribute('aria-pressed')) === 'true' && /^Autre Film/.test(firstTitle ?? ''), firstTitle)
+  await sortChip('Ajouts récents').click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await page.waitForTimeout(300)
   // « Tout mettre à jour ? » au clavier : sélection sur Annuler, Retour referme.
   await key('Escape', 2)
@@ -261,7 +262,7 @@ try {
   check('Clavier : taper une lettre ouvre la recherche avec elle', f.tag === 'INPUT' && f.value === 'fi' && /Rechercher partout/.test(await page.locator('input:focus').getAttribute('placeholder')), JSON.stringify(f))
   await page.keyboard.press('Control+a')
   await page.keyboard.press('Backspace')
-  await page.getByRole('button', { name: 'Catalogue' }).first().click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await page.waitForTimeout(300)
 
   // La souris reste maître : pas d'anneau de sélection après un clic.
@@ -273,10 +274,10 @@ try {
   check('Souris : après un clic, aucun anneau de sélection', f.input === 'pointer', JSON.stringify(f))
 
   // Fiche film : la taille vérifiée apparaît aussi sur l'affiche, sans recharger.
-  await page.getByRole('button', { name: 'Accueil' }).first().click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await searchField().fill('Film Test')
   await page.waitForTimeout(1200)
-  const poster = page.locator('button[title="Le Film Test (2026)"]').first()
+  const poster = page.locator('button[title="Le Film Test (2026)"]').filter({ visible: true }).first()
   check('Affiche sans taille avant la fiche', !/[GM]o/.test(await poster.innerText()))
   await poster.click()
   await page.getByRole('dialog').waitFor()
@@ -306,7 +307,7 @@ try {
   // Lecture réelle : la position est enregistrée à l'arrêt, puis la lecture reprend là.
   if (realPlayback) {
     await searchField().fill('Autre Film')
-    const other = page.locator('button[title="Autre Film (2025) CAM"]').first()
+    const other = page.locator('button[title="Autre Film (2025) CAM"]').filter({ visible: true }).first()
     await other.click()
     await page.getByRole('dialog').getByRole('button', { name: /^Lire/ }).click()
     await waitPlaying()
@@ -350,7 +351,7 @@ try {
 
     // Épisode suivant : bouton dans la barre, et enchaînement en fin d'épisode.
     await page.getByRole('button', { name: 'Séries', exact: true }).click()
-    await page.locator('button[title="La Série Test"]').first().click()
+    await page.locator('button[title="La Série Test"]').filter({ visible: true }).first().click()
     const episodes = page.getByRole('dialog')
     await episodes.getByText('Ép 1').waitFor()
     await episodes.getByRole('button', { name: 'Lire' }).first().click()
@@ -381,14 +382,14 @@ try {
     check('Épisode : « précédent » revient au premier', /S01E01/.test(chained?.title ?? ''), chained?.title ?? '')
     await closePlayer.click()
     await page.waitForTimeout(600)
-    await page.getByRole('button', { name: 'Catalogue' }).first().click()
+    await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   } else {
     console.log('– Lecture réelle ignorée (ffmpeg ou mpv absent)')
   }
 
   // Recherche tolérante : sans accents, mots dans le désordre.
   await searchField().fill('bleu elephant')
-  const elephant = page.locator('button[title="L’Éléphant bleu (2024)"]').first()
+  const elephant = page.locator('button[title="L’Éléphant bleu (2024)"]').filter({ visible: true }).first()
   await elephant.waitFor({ timeout: 5000 }).catch(() => undefined)
   check('Recherche sans accents, mots dans le désordre', await elephant.isVisible())
 
@@ -406,10 +407,10 @@ try {
   const seeAll = page.getByRole('button', { name: /^Tout voir/ })
   // 3 films « film » < 12 affichés : pas de « Tout voir » ; la requête reste en revenant.
   check('Recherche globale : pas de « Tout voir » si tout est affiché', (await seeAll.count()) === 0)
-  await page.getByRole('button', { name: 'Catalogue' }).first().click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await page.getByRole('button', { name: /^Recherche/ }).first().click()
   check('Recherche globale : la requête est conservée', (await globalField.inputValue()) === 'film')
-  await page.getByRole('button', { name: 'Catalogue' }).first().click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await page.waitForTimeout(400)
 
   // Téléchargements : le titre ouvre la fiche (film, série, ou message).
@@ -479,7 +480,7 @@ try {
   check('Zapping : chaîne précédente', await page.locator('p[title="Solo TV"]').isVisible())
   if (await closePlayer.isVisible()) await closePlayer.click()
   await page.waitForTimeout(600)
-  await page.getByRole('button', { name: /^🕘 Récentes/ }).click()
+  await page.getByRole('button', { name: /^(🕘 )?Récentes/ }).click()
   const recentNames = await page.locator('button[title^="Regarder "]').evaluateAll((els) => els.map((e) => e.title))
   check(
     'Chaînes récentes : la dernière regardée en premier',
@@ -491,7 +492,7 @@ try {
   if (realPlayback) {
     await page.getByRole('button', { name: /^Toutes les chaînes/ }).click()
     const guideOfChannel = async (name) => {
-      const rowOf = page.locator('div.rounded-lg', { has: page.locator(`button[title="Regarder ${name}"]`) })
+      const rowOf = page.locator('div.rounded-2xl', { has: page.locator(`button[title="Regarder ${name}"]`) })
       await rowOf.getByRole('button', { name: 'Guide', exact: true }).click()
       await page
         .getByRole('dialog')
@@ -533,7 +534,14 @@ try {
   if (realPlayback) copyFileSync(videoPath, autre)
   appendFileSync(autre, Buffer.alloc(2_000_000))
   writeFileSync(inconnu, Buffer.alloc(2_000_000))
-  await page.evaluate((dir) => window.api.settings.set({ downloadDir: dir }), dl)
+  // Le dossier doit venir du sélecteur système : on le simule, puis on l'enregistre.
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
+  }, dl)
+  await page.evaluate(async (dir) => {
+    await window.api.settings.pickDownloadDir()
+    await window.api.settings.set({ downloadDir: dir })
+  }, dl)
   await page.getByRole('button', { name: /^Bibliothèque/ }).first().click()
   await page.waitForTimeout(600)
   await page.getByRole('button', { name: 'Actualiser' }).click()
@@ -576,8 +584,8 @@ try {
   // Suppression au clavier dans « Autres fichiers ».
   await page.getByRole('button', { name: /^Autres fichiers/ }).click()
   await page.waitForTimeout(300)
-  await key('ArrowDown') // onglets → grille
-  await key('ArrowDown') // grille → barre d'actions
+  // onglets → langue → grille → barre d'actions
+  for (let i = 0; i < 5 && !/^(Lire|Supprimer)$/.test((await focusInfo()).label); i++) await key('ArrowDown')
   for (let i = 0; i < 4 && (await focusInfo()).label !== 'Supprimer'; i++) await key('ArrowRight')
   await key('Enter')
   let fi = await focusInfo()
@@ -601,13 +609,13 @@ try {
   check('Bibliothèque : « Oui, supprimer » met le fichier à la Corbeille', !existsSync(inconnu) && !/Autres fichiers/.test(libText), libText.match(/(mis à la Corbeille|Impossible[^\n]*)/)?.[0] ?? '')
   // Dossier débranché : rien n'est retiré.
   renameSync(dl, `${dl}-off`)
-  await page.getByRole('button', { name: 'Catalogue' }).first().click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await page.getByRole('button', { name: /^Bibliothèque/ }).first().click()
   await page.waitForTimeout(800)
   libText = await body()
   check('Bibliothèque : dossier introuvable → bandeau, entrées gardées', /introuvable/.test(libText) && /Autre Film \(2025\) CAM/.test(libText))
   renameSync(`${dl}-off`, dl)
-  await page.getByRole('button', { name: 'Catalogue' }).first().click()
+  await page.getByRole('button', { name: 'Films', exact: true }).first().click()
   await page.waitForTimeout(300)
 
   // Nouveautés : 3 versions, les autres repliées.
@@ -618,6 +626,8 @@ try {
   check('Nouveautés : versions précédentes repliées', /Afficher les versions précédentes \(\d+\)/.test(news))
 
   // Télécommande sur téléphone : activation, QR code, auth obligatoire, recherche catalogue, révocation.
+  await page.getByText('Télécommande', { exact: true }).first().click()
+  await page.waitForTimeout(400)
   const remoteToggle = page.getByLabel('Activer le serveur télécommande sur le réseau local')
   await remoteToggle.check()
   await page.waitForFunction(() => /Serveur actif/.test(document.body.innerText), null, { timeout: 10_000 })
@@ -649,7 +659,7 @@ try {
       (await tvSearchInput.isVisible()) && (await tvSearchInput.inputValue()) === 'elephant'
     )
     await page.getByRole('button', { name: /^Réglages/ }).first().click()
-    await page.getByText('Application', { exact: true }).first().click()
+    await page.getByText('Télécommande', { exact: true }).first().click()
     await page.waitForTimeout(400)
     await page.getByRole('button', { name: 'Régénérer le QR code' }).click()
     await page.waitForTimeout(400)
@@ -690,7 +700,7 @@ try {
   }
   await tvKey('Escape')
   await tvKey('Escape')
-  for (let i = 0; i < 10 && (await tvLabel()) !== 'Éteindre'; i++) await tvKey('ArrowDown')
+  for (let i = 0; i < 16 && (await tvLabel()) !== 'Éteindre'; i++) await tvKey('ArrowDown')
   await tvKey('Enter')
   const menuLabel = await tvLabel()
   await tvKey('Enter')
