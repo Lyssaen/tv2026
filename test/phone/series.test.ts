@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest'
+import type {
+  EpisodeDetail,
+  LibraryOther,
+  LibrarySeries,
+  ResumeItem,
+  SeasonDetail,
+  SeriesDetail
+} from '@shared/types/phoneApi'
+import {
+  episodeName,
+  episodeRequest,
+  libraryEpisodeRequest,
+  openLibraryOther,
+  pickEpisode,
+  pickSeason,
+  resumeRequest,
+  resumeRoute
+} from '@phone/lib/series'
+
+const ep = (id: number, over: Partial<EpisodeDetail> = {}): EpisodeDetail => ({
+  id,
+  season: 1,
+  episodeNum: id % 100,
+  title: `Épisode ${id}`,
+  durationSecs: 3000,
+  resumeSecs: 0,
+  watched: false,
+  local: false,
+  queued: false,
+  ...over
+})
+const season = (seasonNumber: number, episodes: EpisodeDetail[]): SeasonDetail => ({
+  seasonNumber,
+  name: null,
+  episodes
+})
+const serie = (seasons: SeasonDetail[]): SeriesDetail => ({
+  id: 3,
+  sourceId: 'b',
+  title: 'Titre',
+  image: null,
+  rating: null,
+  year: null,
+  genre: null,
+  plot: null,
+  favorite: false,
+  seasons
+})
+const seen = { watched: true }
+
+describe('choix de la saison et de l’épisode', () => {
+  it('choisit la saison : en cours, puis entamée, puis suivante, puis première', () => {
+    const ongoing = serie([
+      season(1, [ep(101, seen), ep(102)]),
+      season(2, [ep(201, { resumeSecs: 90 })])
+    ])
+    expect(pickSeason(ongoing)).toBe(2)
+    const partly = serie([season(1, [ep(101, seen)]), season(2, [ep(201, seen), ep(202)])])
+    expect(pickSeason(partly)).toBe(2)
+    const after = serie([season(1, [ep(101, seen)]), season(2, [ep(201)]), season(3, [ep(301)])])
+    expect(pickSeason(after)).toBe(2)
+    const fresh = serie([season(4, [ep(401)]), season(5, [ep(501)])])
+    expect(pickSeason(fresh)).toBe(4)
+  })
+
+  it('reste sur la dernière saison quand tout est vu', () => {
+    expect(pickSeason(serie([season(1, [ep(101, seen)]), season(2, [ep(201, seen)])]))).toBe(1)
+  })
+
+  it('choisit l’épisode : commencé, puis premier non vu, puis premier', () => {
+    expect(pickEpisode(season(1, [ep(101), ep(102, { resumeSecs: 30 })]))?.id).toBe(102)
+    expect(pickEpisode(season(1, [ep(101, seen), ep(102)]))?.id).toBe(102)
+    expect(pickEpisode(season(1, [ep(101, seen), ep(102, seen)]))?.id).toBe(101)
+    expect(pickEpisode(season(1, []))).toBeNull()
+  })
+})
+
+describe('demandes de lecture', () => {
+  const saison1 = season(1, [ep(301), ep(302, { resumeSecs: 120 }), ep(303)])
+  const serieB = serie([saison1])
+
+  it('porte la source et la suite', () => {
+    const r = episodeRequest(serieB, saison1, 0)
+    expect(r).toMatchObject({
+      title: 'Titre S01E01',
+      startSecs: 0,
+      payload: { type: 'episode', id: 301, seriesId: 3, sourceId: 'b' },
+      next: { startSecs: 120, payload: { id: 302, sourceId: 'b' } }
+    })
+    expect(r.next?.next?.payload.id).toBe(303)
+    expect(r.next?.next?.next).toBeUndefined()
+  })
+
+  it('enchaîne les épisodes d’une série de la bibliothèque jusqu’au dernier', () => {
+    const series: LibrarySeries = {
+      key: 'id:3',
+      seriesId: 3,
+      title: 'Titre',
+      image: null,
+      totalSizeBytes: 0,
+      episodes: [1, 2].map((n) => ({
+        libraryId: n,
+        streamId: null,
+        season: 1,
+        episode: n,
+        title: `Titre ${n}`,
+        sizeBytes: null,
+        resumeSecs: n * 10,
+        watched: false
+      }))
+    }
+    expect(libraryEpisodeRequest(series, 0)).toEqual({
+      title: 'Titre 1',
+      startSecs: 10,
+      payload: { type: 'library', id: 1 },
+      next: { title: 'Titre 2', startSecs: 20, payload: { type: 'library', id: 2 } }
+    })
+  })
+
+  it('lance un fichier sans fiche au catalogue', () => {
+    const r = openLibraryOther({ libraryId: 12, title: 'Vacances' } as LibraryOther)
+    expect(r.payload).toEqual({ type: 'library', id: 12 })
+    expect(r.title).toBe('Vacances')
+  })
+})
+
+describe('reprises', () => {
+  const item = (over: Partial<ResumeItem>) => ({ title: 'T', positionSecs: 0, ...over }) as ResumeItem
+
+  it('ouvre le film 7 de la source « b », pas celui de la principale', () => {
+    expect(resumeRoute(item({ kind: 'movie', id: 7, sourceId: 'b' }))).toEqual({
+      page: 'movie',
+      id: 7,
+      sourceId: 'b'
+    })
+  })
+
+  it('ouvre la série d’un épisode, dans sa source', () => {
+    expect(resumeRoute(item({ kind: 'series', id: 204, seriesId: 3, sourceId: 'a' }))).toEqual({
+      page: 'series',
+      id: 3,
+      sourceId: 'a'
+    })
+  })
+
+  it('n’ouvre pas de page pour le direct ni pour un épisode sans série', () => {
+    expect(resumeRoute(item({ kind: 'live', id: 7, sourceId: 'a' }))).toBeNull()
+    expect(resumeRoute(item({ kind: 'series', id: 9, seriesId: null }))).toBeNull()
+  })
+
+  it('les lance alors tels quels, à la position', () => {
+    expect(resumeRequest(item({ kind: 'live', id: 7, sourceId: 'b' }))).toEqual({
+      title: 'T',
+      payload: { type: 'live', id: 7, sourceId: 'b' }
+    })
+    expect(
+      resumeRequest(item({ kind: 'series', id: 9, seriesId: null, positionSecs: 40 }))
+    ).toEqual({ title: 'T', startSecs: 40, payload: { type: 'episode', id: 9 } })
+  })
+})
+
+describe('nom d’épisode', () => {
+  it('retire le nom de la série et le numéro', () => {
+    expect(episodeName('Titre - S01E02 - Le col', 'Titre', 2)).toBe('Le col')
+    expect(episodeName('Titre S01E02', 'Titre', 2)).toBe('Épisode 2')
+    expect(episodeName('Le col', 'Titre', 1)).toBe('Le col')
+    expect(episodeName('Titres croisés', 'Titre', 1)).toBe('Titres croisés')
+  })
+})

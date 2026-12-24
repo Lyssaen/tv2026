@@ -1,0 +1,108 @@
+/** Quoi reprendre dans une série, et ce qu'on envoie pour le lire. */
+import type {
+  LibraryOther,
+  LibrarySeries,
+  ResumeItem,
+  SeasonDetail,
+  SeriesDetail,
+  EpisodeDetail
+} from '@shared/types/phoneApi'
+import type { PlayRequest } from './launch'
+import type { Route } from './nav'
+
+/** La saison à ouvrir : en cours, sinon entamée, sinon celle après la dernière vue, sinon la première. */
+export function pickSeason({ seasons }: SeriesDetail): number {
+  const ongoing = seasons.find((s) => s.episodes.some((e) => e.resumeSecs > 0))
+  const partly = seasons.find(
+    (s) => s.episodes.some((e) => e.watched) && s.episodes.some((e) => !e.watched)
+  )
+  const lastSeen = seasons.findLastIndex((s) => s.episodes.some((e) => e.watched))
+  const next = lastSeen >= 0 ? seasons[lastSeen + 1] : undefined
+
+  return (ongoing ?? partly ?? next ?? seasons[0])?.seasonNumber ?? 1
+}
+
+/** L'épisode commencé, sinon le premier non vu, sinon le premier. */
+export function pickEpisode<E extends { resumeSecs: number; watched: boolean }>(season: {
+  episodes: E[]
+}): E | null {
+  const { episodes } = season
+  return (
+    episodes.find((e) => e.resumeSecs > 0) ?? episodes.find((e) => !e.watched) ?? episodes[0] ?? null
+  )
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+/** `S02E04` */
+export const episodeCode = (season: number, episode: number): string =>
+  `S${pad(season)}E${pad(episode)}`
+
+/** La demande d'un élément d'une liste, avec la suite jusqu'à son dernier. */
+function chain<T>(items: T[], index: number, request: (item: T) => PlayRequest): PlayRequest {
+  return items
+    .slice(index)
+    .reduceRight<PlayRequest | undefined>(
+      (next, item) => ({ ...request(item), ...(next ? { next } : {}) }),
+      undefined
+    )!
+}
+
+export function episodeRequest(
+  series: SeriesDetail,
+  season: SeasonDetail,
+  index: number
+): PlayRequest {
+  const { id: seriesId, sourceId, title } = series
+  return chain(season.episodes, index, (e: EpisodeDetail) => ({
+    title: `${title} ${episodeCode(e.season, e.episodeNum)}`,
+    startSecs: e.resumeSecs,
+    payload: { type: 'episode', id: e.id, seriesId, ...(sourceId ? { sourceId } : {}) }
+  }))
+}
+
+export function libraryEpisodeRequest(series: LibrarySeries, index: number): PlayRequest {
+  return chain(series.episodes, index, (e) => ({
+    title: e.title,
+    startSecs: e.resumeSecs,
+    payload: { type: 'library', id: e.libraryId }
+  }))
+}
+
+export function openLibraryOther({ libraryId, title }: LibraryOther): PlayRequest {
+  return { title, payload: { type: 'library', id: libraryId } }
+}
+
+/** La page d'une reprise ; `null` pour ce qui se lance directement, voir `resumeRequest`. */
+export function resumeRoute({ kind, id, seriesId, sourceId }: ResumeItem): Route | null {
+  if (kind === 'movie') return { page: 'movie', id, sourceId }
+  if (kind === 'series' && seriesId != null) return { page: 'series', id: seriesId, sourceId }
+  return null
+}
+
+/** Lancer une reprise sans page : une chaîne, ou un épisode dont on ne connaît pas la série. */
+export function resumeRequest(item: ResumeItem): PlayRequest {
+  const { kind, id, seriesId, sourceId, title, positionSecs } = item
+  return {
+    title,
+    ...(kind !== 'live' && positionSecs > 0 ? { startSecs: positionSecs } : {}),
+    payload: {
+      type: kind === 'series' ? 'episode' : kind,
+      id,
+      ...(seriesId == null ? {} : { seriesId }),
+      ...(sourceId ? { sourceId } : {})
+    }
+  }
+}
+
+/** « Titre - S01E02 - Le col » devient « Le col » : la série est déjà nommée. */
+export function episodeName(title: string, series: string, episode: number): string {
+  let name = title.trim()
+  if (series && name.toLowerCase().startsWith(series.toLowerCase())) {
+    const rest = name.slice(series.length)
+    // « Titres croisés » ne commence pas par la série « Titre ».
+    if (!/^[\p{L}\p{N}]/u.test(rest)) name = rest
+  }
+  name = name.replace(/^[\s\-–—:·]*(S\d+\s*E\d+)?[\s\-–—:·]*/i, '')
+  return name || `Épisode ${episode}`
+}
