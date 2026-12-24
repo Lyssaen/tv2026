@@ -8,7 +8,7 @@
  *
  * Ajouter un essai : `scenario('nom', { fixture, … }, async ({ page, … }) => { … })`.
  */
-/* global process, console, URL, document, history, localStorage, getComputedStyle, innerHeight, PointerEvent */
+/* global process, console, setTimeout, URL, document, window, history, localStorage, getComputedStyle, innerHeight, PointerEvent, HTMLMediaElement, HTMLVideoElement, Event, DOMException */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { build } from 'vite'
 import { findHidden, findOverflow, findOverlaps, findSmallTargets } from './phoneChecks.mjs'
-import { startPhoneFixture } from './phoneFixture.mjs'
+import { LONG_TITLE, startPhoneFixture } from './phoneFixture.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const SHOTS = join(ROOT, 'out/phone-shots')
@@ -85,6 +85,8 @@ const scenarios = []
  * - `fixture` : options de `startPhoneFixture`
  * - `size` : une de `SIZES` ; `path` : `/zapp` ou une page de la galerie
  * - `clock` : l'heure du navigateur obéit à `page.clock`
+ * - `video` : la page croit lire le HLS, voir `fakeVideo` ; `'blocked'` : pas sans geste ;
+ *   `'none'` : elle ne le lit pas
  * - `allowErrors` : les erreurs de console attendues, en expression régulière
  */
 function scenario(name, options, run) {
@@ -385,6 +387,411 @@ scenario('message pendant une feuille', {}, async ({ page, fixture }) => {
   check('les lignes ne bougent pas', Math.abs((await row.boundingBox()).y - before) < 1)
 })
 
+scenario('message sur une longue feuille', { path: '/gallery' }, async ({ page }) => {
+  await button(page, 'Écran de lecture : TV').click()
+  await sheet(page).getByRole('button', { name: 'Longue liste' }).click()
+  await sheet(page).getByRole('heading', { name: 'Longue liste' }).waitFor()
+  await page.waitForTimeout(320)
+  const row = sheet(page).getByRole('button', { name: 'Ligne 9' })
+  await row.scrollIntoViewIfNeeded()
+  const before = await row.boundingBox()
+  const body = () => page.locator('[data-sheet-body]').evaluate((el) => el.clientHeight)
+  const height = await body()
+  await row.click()
+  await page.locator('[data-toast]').waitFor()
+  const after = await row.boundingBox()
+  check('la ligne sous le doigt ne bouge pas', after.y === before.y, `${before.y} → ${after.y}`)
+  check('aucune ligne n’est cachée', (await body()) === height, `${height} → ${await body()} px`)
+  const toast = await page.locator('[data-toast]').boundingBox()
+  const panel = await sheet(page).boundingBox()
+  check(
+    'le message tient au-dessus de la feuille',
+    toast.y >= 0 && toast.y + toast.height <= panel.y,
+    `${toast.y} à ${toast.y + toast.height}, feuille à ${panel.y}`
+  )
+  await expectSoundLayout(page, 'message-longue-feuille')
+})
+for (const size of [SIZES[0], SIZES[3]]) {
+  scenario('long message, petit écran', { path: '/gallery', size }, async ({ page }) => {
+    await button(page, 'Écran de lecture : TV').click()
+    await sheet(page).getByRole('button', { name: 'Longue liste' }).click()
+    await sheet(page).getByRole('button', { name: 'Ligne 2', exact: true }).click()
+    await page.waitForTimeout(320)
+    const toast = await page.locator('[data-toast]').boundingBox()
+    check('le message tient dans l’écran', toast.y >= 0, `${toast.y} px`)
+    await expectSoundLayout(page, 'message-longue-feuille')
+  })
+}
+
+scenario('zone des messages', {}, async ({ page, fixture }) => {
+  await button(page, 'Menu').waitFor()
+  // La zone de la page : hors du cadre et de la feuille.
+  const region = await page.evaluateHandle(() => document.querySelector('#root > [role="status"]'))
+  await button(page, 'Menu').click()
+  await sheet(page).waitFor()
+  await showToast(page, fixture)
+  check(
+    'pendant une feuille, elle reste en place et vide',
+    await region.evaluate((el) => el?.isConnected === true && el.textContent === '')
+  )
+  await page.keyboard.press('Escape')
+  await vanishes(sheet(page))
+  check(
+    '… et annonce ce qui reste à dire quand la feuille se ferme',
+    await region.evaluate((el) => el?.isConnected === true && el.textContent !== '')
+  )
+})
+
+// --- Le lecteur. Le PC inventé n'a pas de vidéo : l'élément <video> est inventé aussi. ---
+/**
+ * Remplace la lecture dans la page : aucune image, mais les mêmes propriétés et
+ * événements. `window.fakeVideo` fait avancer, finir ou échouer la vidéo.
+ */
+function fakeVideo({ blocked, hls }) {
+  const proto = HTMLMediaElement.prototype
+  const control = { blocked, src: '', time: 0, paused: true, fullscreen: 0, element: null }
+  const fire = (type) => control.element.dispatchEvent(new Event(type))
+  const define = (name, descriptor) =>
+    Object.defineProperty(proto, name, { configurable: true, ...descriptor })
+  define('src', {
+    get: () => control.src,
+    set(value) {
+      control.element = this
+      control.src = value
+    }
+  })
+  define('currentTime', { get: () => control.time })
+  define('paused', { get: () => control.paused })
+  proto.canPlayType = (type) => (hls && /mpegurl/i.test(type) ? 'maybe' : '')
+  proto.load = () => Object.assign(control, { time: 0, paused: true })
+  proto.play = async () => {
+    if (control.blocked) throw new DOMException('geste', 'NotAllowedError')
+    control.paused = false
+    fire('playing')
+  }
+  proto.pause = () => {
+    if (control.paused) return
+    control.paused = true
+    fire('pause')
+  }
+  HTMLVideoElement.prototype.requestFullscreen = async () => void control.fullscreen++
+  window.fakeVideo = Object.assign(control, {
+    fire,
+    at(secs) {
+      control.time = secs
+      fire('timeupdate')
+    }
+  })
+}
+
+const EPISODE = {
+  payload: { type: 'episode', id: 101, seriesId: 3, sourceId: 'a' },
+  title: 'Les Hauts Plateaux S01E01',
+  startSecs: 2280,
+  next: {
+    payload: { type: 'episode', id: 102, seriesId: 3, sourceId: 'a' },
+    title: 'Les Hauts Plateaux S01E02'
+  }
+}
+const FILM = { payload: { type: 'movie', id: 7, sourceId: 'a' }, title: 'La Marée haute' }
+const LIVE = { payload: { type: 'live', id: 201, sourceId: 'a' }, title: 'Chaîne Une' }
+
+/** Appelle un lancement de `src/phone/lib/launch.ts`, comme le fera un écran. */
+async function zapp(page, name, ...args) {
+  await page.waitForFunction(() => window.zapp && document.querySelector('header'))
+  await page.evaluate(([fn, rest]) => void window.zapp[fn](...rest), [name, args])
+}
+/** Prête, et pas seulement en préparation. */
+const playing = (page) =>
+  page.getByRole('button', { name: 'Pause', exact: true, disabled: false }).waitFor()
+const videoDoes = (page, name, arg) =>
+  page.evaluate(([fn, value]) => window.fakeVideo[fn](value), [name, arg])
+const sentTo = (fixture, path) => fixture.calls.filter((c) => c.path === path).map((c) => c.body)
+/** Le PC a tout reçu : la page affiche souvent le résultat avant que la demande n'arrive. */
+async function received(test) {
+  for (let tries = 0; tries < 60 && !test(); tries++) {
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  return Boolean(test())
+}
+const posts = (fixture) => fixture.calls.filter((c) => c.method === 'POST').map((c) => c.path)
+const noToast = (page) => vanishes(page.locator('[data-toast]'))
+const PLAYER = { path: '/gallery-app', video: 'ok', fixture: { tvPlaying: false } }
+
+for (const longTitles of [false, true]) {
+  const kind = longTitles ? 'longs' : 'courts'
+  for (const size of SIZES) {
+    const options = { ...PLAYER, size, fixture: { ...PLAYER.fixture, longTitles } }
+    scenario(`lecteur, titres ${kind}`, options, async ({ page }) => {
+      const film = { ...FILM, startSecs: 2280 }
+      if (!longTitles) {
+        // La maquette : un film, une seule piste.
+        await zapp(page, 'launch', film, 'phone')
+        await playing(page)
+        await videoDoes(page, 'at', 5)
+        await page.getByText('38:05').waitFor()
+        await expectSoundLayout(page, 'lecteur-film')
+        await button(page, 'Fermer').click()
+        await vanishes(button(page, 'Continuer sur la TV'))
+      }
+      const title = longTitles ? LONG_TITLE : EPISODE.next.title
+      const next = { ...EPISODE.next, title }
+      await zapp(page, 'launch', { ...EPISODE, next }, 'phone')
+      await playing(page)
+      await expectSoundLayout(page, `lecteur-serie-${kind}`)
+      await page.evaluate(() => {
+        const main = document.querySelector('main')
+        main.scrollTop = main.scrollHeight
+      })
+      report(`${nameOf(page)} : bas de page, aucun recouvrement`, await findOverlaps(page))
+      await capture(page, `lecteur-serie-${kind}-bas`)
+    })
+
+    scenario(`feuille VLC, titres ${kind}`, { ...options, video: 'none' }, async ({ page }) => {
+      const next = { ...EPISODE.next, title: longTitles ? LONG_TITLE : EPISODE.next.title }
+      await zapp(page, 'launch', { ...EPISODE, next }, 'phone')
+      check(
+        'sans HLS, VLC est proposé',
+        await appears(sheet(page).getByRole('link', { name: 'Ouvrir dans VLC' }))
+      )
+      await expectSoundLayout(page, `vlc-${kind}`)
+    })
+  }
+}
+
+scenario('lecture sur le téléphone', PLAYER, async ({ page, fixture }) => {
+  await zapp(page, 'launch', EPISODE, 'phone')
+  await playing(page)
+  check(
+    'le PC prépare le bon épisode, au bon endroit',
+    JSON.stringify(sentTo(fixture, '/api/hls/start')) ===
+      JSON.stringify([{ ...EPISODE.payload, startSecs: 2280 }])
+  )
+  check(
+    'la vidéo vient du même serveur, et se lit dans la page',
+    await page.evaluate(
+      () =>
+        window.fakeVideo.src === '/hls/essai/index.m3u8' &&
+        document.querySelector('video').hasAttribute('playsinline')
+    )
+  )
+  await videoDoes(page, 'at', 5)
+  check('le temps écoulé et le temps restant', await appears(page.getByText('38:05')))
+  check('… avec un signe moins', await appears(page.getByText('−01:13:55')))
+  await button(page, 'Pause').click()
+  check('la pause se voit', await appears(button(page, 'Lecture')))
+  check(
+    '… et enregistre la position',
+    await received(() =>
+      sentTo(fixture, '/api/progress').some((b) => b.positionSecs === 2285 && b.sourceId === 'a')
+    )
+  )
+  await button(page, 'Lecture').click()
+  await playing(page)
+
+  const starts = () => sentTo(fixture, '/api/hls/start')
+  await button(page, '+30 s').click()
+  check('+30 s', await appears(page.getByText('38:35')))
+  await button(page, '−15 s').click()
+  check('−15 s', await appears(page.getByText('38:20')))
+  check(
+    'chacun demande une session',
+    await received(
+      () =>
+        starts()
+          .map((b) => b.startSecs)
+          .join() === '2280,2315,2300'
+    )
+  )
+  const bar = page.getByRole('slider')
+  const box = await bar.boundingBox()
+  await page.mouse.move(box.x + 100, box.y + 22)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + 22, { steps: 6 })
+  const held = starts().length
+  check('le curseur tenu montre le temps, sans rien lancer', held === 3)
+  await page.mouse.up()
+  await received(() => starts().length > held)
+  await playing(page)
+  const middle = starts().at(-1).startSecs
+  check(
+    'lâché, il lance une fois',
+    starts().length === 4 && Math.abs(middle - 3360) < 120,
+    `${middle} s`
+  )
+  await page.getByLabel('Piste audio').selectOption({ label: 'Anglais (ENG)' })
+  check(
+    'la piste change, au même endroit',
+    await received(() => starts().at(-1).audioOrder === 1 && starts().at(-1).startSecs === middle)
+  )
+  await playing(page)
+  await button(page, 'Plein écran').click()
+  check('plein écran', (await page.evaluate(() => window.fakeVideo.fullscreen)) === 1)
+
+  await videoDoes(page, 'fire', 'ended')
+  check('la fin le dit', await appears(page.getByText('C’est la fin.')))
+  await capture(page, 'lecteur-fin')
+  await button(page, 'Suivant : Les Hauts Plateaux S01E02').click()
+  await playing(page)
+  check('l’épisode suivant part', starts().at(-1).id === 102)
+  check(
+    '… et n’a pas de suite',
+    await vanishes(button(page, 'Suivant : Les Hauts Plateaux S01E02'))
+  )
+  await phoneBack(page)
+  check('Retour quitte le lecteur', await appears(button(page, 'Menu')))
+  check('… et arrête la lecture', await received(() => posts(fixture).at(-1) === '/api/hls/stop'))
+})
+
+scenario('départ bloqué', { ...PLAYER, video: 'blocked' }, async ({ page }) => {
+  await zapp(page, 'launch', FILM, 'phone')
+  const start = button(page, 'Lancer la lecture')
+  check('le navigateur refuse : un bouton le demande', await appears(start))
+  await expectSoundLayout(page, 'lecteur-bloque')
+  await page.evaluate(() => void (window.fakeVideo.blocked = false))
+  await start.click()
+  check('il lance la lecture', await appears(button(page, 'Pause')))
+  check('… et s’en va', await vanishes(start))
+})
+
+scenario('direct sur le téléphone', PLAYER, async ({ page }) => {
+  await zapp(page, 'launch', LIVE, 'phone')
+  await playing(page)
+  check('ni curseur ni sauts', (await page.getByRole('slider').count()) === 0)
+  await expectSoundLayout(page, 'lecteur-direct')
+})
+
+scenario('lecture en échec', PLAYER, async ({ page, fixture }) => {
+  await zapp(page, 'launch', FILM, 'phone')
+  await playing(page)
+  await videoDoes(page, 'at', 90)
+  await videoDoes(page, 'fire', 'error')
+  check('l’échec se dit', await appears(page.getByText(/^La lecture a été interrompue/)))
+  await expectSoundLayout(page, 'lecteur-echec')
+  await button(page, 'Réessayer').click()
+  await playing(page)
+  check(
+    '« Réessayer » garde la position',
+    sentTo(fixture, '/api/hls/start').at(-1).startSecs === 90
+  )
+
+  fixture.sse('player', { state: 'loading', source: 'stream', title: 'X', positionSecs: 0 })
+  check(
+    'un autre écran prend la connexion : la page le dit',
+    await appears(page.getByText('Lecture arrêtée : un autre écran utilise la connexion IPTV.'))
+  )
+  await expectSoundLayout(page, 'lecteur-interrompu')
+})
+
+scenario('du téléphone à la TV', PLAYER, async ({ page, fixture }) => {
+  await zapp(page, 'launch', EPISODE, 'phone')
+  await playing(page)
+  await videoDoes(page, 'at', 5)
+  await videoDoes(page, 'at', 25)
+  await received(() => posts(fixture).includes('/api/progress'))
+  const from = posts(fixture).length
+  await button(page, 'Continuer sur la TV').click()
+  check('la page revient', await appears(button(page, 'Menu')))
+  check('… et montre la TV', await appears(page.getByText('En lecture sur la TV')))
+  check(
+    'enregistrer, arrêter, puis lancer',
+    posts(fixture).slice(from).join() === '/api/progress,/api/hls/stop,/api/play',
+    posts(fixture).slice(from).join()
+  )
+  check('la position enregistrée', sentTo(fixture, '/api/progress').at(-1).positionSecs === 2305)
+  await capture(page, 'telephone-vers-tv')
+})
+
+scenario('TV éteinte', { ...PLAYER, fixture: { tvOnline: false } }, async ({ page, fixture }) => {
+  await zapp(page, 'launch', FILM, 'phone')
+  await playing(page)
+  await button(page, 'Continuer sur la TV').click()
+  check('la page dit pourquoi', await appears(page.getByText(/^La TV est hors ligne/)))
+  check('… et continue de lire', await button(page, 'Pause').isVisible())
+  check('… sans rien arrêter', !posts(fixture).includes('/api/hls/stop'))
+  await noToast(page)
+})
+
+scenario(
+  'lancer sur une TV éteinte',
+  { ...PLAYER, fixture: { tvOnline: false }, allowErrors: /409/ },
+  async ({ page }) => {
+    await zapp(page, 'launch', FILM, 'samsung')
+    check('le choix de l’écran s’ouvre', await appears(sheet(page).getByText('Regarder sur')))
+    check('… avec la raison', await appears(sheet(page).getByText(/^La TV est hors ligne/)))
+    await expectSoundLayout(page, 'lancement-tv-eteinte')
+  }
+)
+
+scenario('de la TV au téléphone', { ...PLAYER, fixture: {} }, async ({ page, fixture }) => {
+  await page.getByText('En lecture sur la TV').waitFor()
+  await zapp(page, 'continueOnPhone')
+  await playing(page)
+  check(
+    'la TV s’arrête, puis le téléphone reprend',
+    posts(fixture).join() === '/api/player,/api/hls/start',
+    posts(fixture).join()
+  )
+  check('… au même endroit', sentTo(fixture, '/api/hls/start')[0].startSecs === 1752)
+})
+
+scenario(
+  'de la TV au téléphone, en échec',
+  { ...PLAYER, fixture: { failing: ['/api/hls/start'] }, allowErrors: /500/ },
+  async ({ page, fixture }) => {
+    await page.getByText('En lecture sur la TV').waitFor()
+    await zapp(page, 'continueOnPhone')
+    const back = button(page, 'Reprendre sur la TV')
+    check('la page propose de rendre la lecture à la TV', await appears(back))
+    await expectSoundLayout(page, 'lecteur-rendre-tv')
+    await back.click()
+    check('la TV reprend', await appears(page.getByText('En lecture sur la TV')))
+    check(
+      '… à la position qu’elle avait',
+      sentTo(fixture, '/api/progress').at(-1).positionSecs === 1752
+    )
+  }
+)
+
+scenario('VLC depuis le lecteur', PLAYER, async ({ page, fixture }) => {
+  await zapp(page, 'launch', EPISODE, 'phone')
+  await playing(page)
+  await button(page, 'Ouvrir dans VLC').click()
+  const link = sheet(page).getByRole('link', { name: 'Ouvrir dans VLC' })
+  await link.waitFor()
+  check(
+    'la connexion est rendue avant',
+    posts(fixture).slice(-2).join() === '/api/hls/stop,/api/media-link',
+    posts(fixture).join()
+  )
+  check(
+    'le lien est celui du PC',
+    (await link.getAttribute('href')) === `${fixture.url}/media/essai`
+  )
+  await button(page, 'Copier l’adresse de la vidéo').click()
+  check('copier répond', await appears(page.locator('[data-toast]')))
+  await capture(page, 'vlc-copie')
+  await button(sheet(page), 'Suivant : Les Hauts Plateaux S01E02').click()
+  await until(
+    page,
+    () => !document.querySelector('[role="dialog"]').textContent.includes('Suivant')
+  )
+  check('la suite s’ouvre aussi dans VLC', sentTo(fixture, '/api/media-link').at(-1).id === 102)
+  await phoneBack(page)
+  check('dessous, le lecteur propose de reprendre', await appears(button(page, 'Reprendre ici')))
+  await expectSoundLayout(page, 'lecteur-arrete')
+})
+
+scenario('lecteur rechargé', PLAYER, async ({ page }) => {
+  await zapp(page, 'launch', FILM, 'phone')
+  await playing(page)
+  await page.reload()
+  check('rien ne joue, et la page le dit', await appears(page.getByText(/^Rien ne joue/)))
+  await expectSoundLayout(page, 'lecteur-vide')
+  await button(page, 'Fermer').click()
+  check('on en sort', await appears(button(page, 'Menu')))
+})
+
 scenario('programme en cours', { path: '/gallery', clock: true }, async ({ page }) => {
   const bar = page.getByRole('button', { name: /^1 ?Chaîne Une/ }).locator('[style*="width"]')
   const width = () => bar.evaluate((el) => parseFloat(el.style.width))
@@ -535,7 +942,7 @@ async function addGallery() {
   return (extras) => {
     for (const [name, body] of files) {
       if (name === 'index.html') {
-        for (const variant of ['', '-long', '-late', '-pending']) {
+        for (const variant of ['', '-long', '-late', '-pending', '-app']) {
           extras.set(`/gallery${variant}`, { body, type: 'text/html' })
         }
       } else extras.set(`/phone-assets/${name}`, { body, type: TYPES[extname(name)] })
@@ -584,6 +991,11 @@ try {
     const page = await context.newPage()
     page.setDefaultTimeout(8000)
     if (s.clock) await page.clock.install()
+    if (s.video)
+      await page.addInitScript(fakeVideo, {
+        blocked: s.video === 'blocked',
+        hls: s.video !== 'none'
+      })
     const errors = []
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     page.on('pageerror', (e) => errors.push(String(e)))

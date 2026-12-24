@@ -1,6 +1,7 @@
 import type { ComponentType, ReactElement } from 'react'
 import { useNav, type Route, type Section, type SheetName } from './lib/nav'
 import { NotReady, NotReadyPage, NotReadySheet } from './screens/NotReady'
+import { PhonePlayer } from './screens/PhonePlayer'
 import { TargetSheet } from './screens/TargetSheet'
 import { Dock } from './ui/Dock'
 import { Frame } from './ui/Frame'
@@ -8,6 +9,7 @@ import { Header } from './ui/Header'
 import { Sections } from './ui/Sections'
 import { SheetLayer } from './ui/Sheet'
 import { Toast } from './ui/Toast'
+import { VlcSheet } from './ui/VlcSheet'
 
 /** Le contenu des rubriques, posé dans le cadre commun. */
 const SECTIONS: Record<Section, ComponentType> = {
@@ -27,12 +29,13 @@ const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { pag
   librarySeries: NotReadyPage,
   search: NotReadyPage,
   remote: NotReadyPage,
-  player: NotReadyPage
+  player: PhonePlayer
 }
 
 /** Les feuilles. Chacune pose son propre `Sheet` ; `data` vient de `openSheet`. */
 const SHEETS: Partial<Record<SheetName, ComponentType<{ data?: unknown }>>> = {
-  target: TargetSheet
+  target: TargetSheet,
+  vlc: VlcSheet
 }
 
 function SectionPage({

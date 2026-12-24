@@ -1,8 +1,9 @@
 /** L'état de la page, hors de React pour que la connexion et les actions l'écrivent. */
 import { useState, useSyncExternalStore } from 'react'
 import type { PlayerStatus } from '@shared/types/player'
-import type { PhoneState, RefreshState, TvStatus } from '@shared/types/phoneApi'
+import type { MediaPayload, PhoneState, RefreshState, TvStatus } from '@shared/types/phoneApi'
 import { api } from './api'
+import { titleKey } from './format'
 import {
   activeScreens,
   browserStorage,
@@ -17,8 +18,16 @@ const TOAST_MS = 2800
 export interface PendingLaunch {
   screen: Screen
   title: string
+  /** Ce que l'écran lisait déjà : ce titre-là ne met pas fin à l'attente. */
+  previous?: string | null
   /** `Date.now()` au-delà duquel on n'attend plus l'écran. */
   until: number
+}
+
+/** Un titre lancé ou vu sur un écran, avec le nom que cet écran affiche. */
+export interface PlayedTitle {
+  payload: MediaPayload
+  title: string
 }
 
 export interface PhoneStoreState {
@@ -31,6 +40,11 @@ export interface PhoneStoreState {
   target: Target
   sourceScope: string
   pending: PendingLaunch | null
+  /**
+   * Le dernier titre connu de chaque écran, gardé quand l'écran ne le dit plus :
+   * il faut son identité pour poursuivre la lecture ailleurs.
+   */
+  lastPlayed: { samsung: PlayedTitle | null; pc: PlayedTitle | null }
   toast: string | null
 }
 
@@ -44,6 +58,7 @@ export function initialState(): PhoneStoreState {
     target: readTarget(browserStorage, Date.now()),
     sourceScope: 'master',
     pending: null,
+    lastPlayed: { samsung: null, pc: null },
     toast: null
   }
 }
@@ -81,12 +96,49 @@ export const phoneStore = {
   }
 }
 
-/** Retire « Lancement… » dès que l'écran visé lit. */
+/** Le titre qu'un écran dit lire, ou `null` s'il ne lit pas ou ne le dit pas. */
+export function playingTitle(screen: 'samsung' | 'pc'): string | null {
+  if (!activeScreens(state).includes(screen)) return null
+  return (screen === 'samsung' ? state.tv?.player.title : state.player?.title) || null
+}
+
+/** Retire « Lancement… » dès que l'écran visé lit le titre attendu. */
 function settlePending(): void {
   const { pending } = state
-  if (pending && (activeScreens(state) as Screen[]).includes(pending.screen)) {
+  if (!pending || pending.screen === 'phone') return
+  if (!activeScreens(state).includes(pending.screen)) return
+  const title = playingTitle(pending.screen)
+  if (!pending.previous || title === pending.title || title !== pending.previous) {
     phoneStore.set({ pending: null })
   }
+}
+
+export function rememberPlayed(screen: 'samsung' | 'pc', played: PlayedTitle): void {
+  phoneStore.set({ lastPlayed: { ...state.lastPlayed, [screen]: played } })
+}
+
+/** Retient ce que la TV annonce : elle nomme son titre à chaque changement. */
+function rememberTv({ player }: TvStatus): void {
+  if (player.active && player.payload) {
+    rememberPlayed('samsung', { payload: player.payload, title: player.title })
+  }
+}
+
+/** Clé de ce qu'on lit : source et id, avec le genre. */
+export const payloadKey = ({ type, id, sourceId }: MediaPayload): string =>
+  titleKey({ kind: type, id, sourceId })
+
+/**
+ * Le PC ne nomme que le dernier titre lancé d'un téléphone. Passé seul à
+ * l'épisode suivant, il garde l'ancien : on ne rattache donc pas ce titre au
+ * nouveau nom.
+ */
+function rememberPc(payload: MediaPayload | null): void {
+  const title = playingTitle('pc')
+  if (!payload || !title) return
+  const known = state.lastPlayed.pc
+  if (known && payloadKey(known.payload) === payloadKey(payload)) return
+  rememberPlayed('pc', { payload, title })
 }
 
 /** Compte les nouvelles du direct : une lecture partie avant ne les écrase pas. */
@@ -110,6 +162,7 @@ export function applyTv(tv: TvStatus): void {
     server: mirror({ tizen: tv }),
     target: targetAfterTvOnline(state.target, Boolean(state.tv?.online), tv.online)
   })
+  rememberTv(tv)
   settlePending()
 }
 
@@ -156,39 +209,45 @@ function applyState(snapshot: PhoneState, sentAt: typeof liveCount): void {
     target: targetAfterTvOnline(state.target, Boolean(state.tv?.online), tv.online),
     sourceScope
   })
+  rememberTv(tv)
+  rememberPc(snapshot.pcPayload)
   settlePending()
 }
 
-async function readState(): Promise<void> {
+async function readState(): Promise<boolean> {
   const sentAt = { ...liveCount }
   let snapshot: PhoneState
   try {
     snapshot = await api.get<PhoneState>('/api/state')
   } catch (e) {
     phoneStore.set({ toast: (e as Error).message })
-    return
+    return false
   }
   applyState(snapshot, sentAt)
+  return true
 }
 
-let loading: Promise<void> | null = null
+let loading: Promise<boolean> | null = null
 let stale = false
 
 /**
  * Relit `/api/state`. Demandé pendant une lecture, il en relance une ensuite :
- * la promesse rendue n'aboutit qu'après elle.
+ * la promesse rendue n'aboutit qu'après elle. Rend `false`, message affiché, si
+ * le PC n'a pas répondu.
  */
-export function loadState(): Promise<void> {
+export function loadState(): Promise<boolean> {
   if (loading) {
     stale = true
     return loading
   }
   loading = (async () => {
     try {
+      let read: boolean
       do {
         stale = false
-        await readState()
+        read = await readState()
       } while (stale)
+      return read
     } finally {
       loading = null
     }

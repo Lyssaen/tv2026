@@ -17,7 +17,16 @@ export type Route =
   | { page: 'player' }
 
 export type SheetName =
-  'target' | 'menu' | 'sources' | 'refresh' | 'feedback' | 'power' | 'category' | 'more' | 'resume'
+  | 'target'
+  | 'menu'
+  | 'sources'
+  | 'refresh'
+  | 'feedback'
+  | 'power'
+  | 'category'
+  | 'more'
+  | 'resume'
+  | 'vlc'
 
 export interface NavView {
   route: Route

@@ -4,10 +4,12 @@
  * emploient. Construit et ouvert par `phone.mjs` ; jamais livré.
  * Adresses `/gallery-long`, `-late`, `-pending` : titres de 90 caractères et
  * affiches absentes ; contenu en retard, comme une réponse du PC ; un lancement
- * qui attend son écran.
+ * qui attend son écran. `/gallery-app` : la vraie page, avec ses lancements dans
+ * `window.zapp`, tant qu'aucun écran ne les propose.
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import { continueOnPhone, continueOnTv, launch, openInVlc } from '@phone/lib/launch'
 import { nav, useNav } from '@phone/lib/nav'
 import { loadState, phoneStore } from '@phone/lib/store'
 import { Button } from '@phone/ui/Button'
@@ -30,6 +32,9 @@ const LONG =
   'L’extraordinaire et interminable traversée des Hauts Plateaux anticonstitutionnellement vôtre'
 const t = (title: string): string => (long ? LONG.slice(0, 90) : title)
 const poster = (n: number): string | null => (long ? null : `/fixture/poster-${n}.svg`)
+/** Le plus long message que le PC envoie. */
+const LONG_MESSAGE =
+  'La TV utilise déjà la connexion IPTV. Arrête la lecture sur la TV, ou télécharge la vidéo pour regarder à deux en même temps.'
 const nothing = (): void => {}
 const now = Math.floor(Date.now() / 1000)
 
@@ -147,9 +152,20 @@ function Sheets(): ReactElement | null {
         <Sheet key="sources" name="sources" title="Seconde feuille">
           <SheetRow title="Une ligne" onSelect={nothing} />
         </Sheet>
+      ) : sheet.name === 'category' ? (
+        <Sheet key="category" name="category" title="Longue liste">
+          {Array.from({ length: 30 }, (_, i) => (
+            <SheetRow
+              key={i}
+              title={`Ligne ${i + 1}`}
+              onSelect={() => phoneStore.set({ toast: LONG_MESSAGE })}
+            />
+          ))}
+        </Sheet>
       ) : (
         <Sheet key="first" name={sheet.name} title="Première feuille">
           <SheetRow title="Remplacer" onSelect={() => nav.openSheet('sources')} />
+          <SheetRow title="Longue liste" onSelect={() => nav.openSheet('category')} />
         </Sheet>
       )}
     </SheetLayer>
@@ -173,4 +189,9 @@ function App(): ReactElement {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+if (params.includes('app')) {
+  Object.assign(window, { zapp: { launch, openInVlc, continueOnPhone, continueOnTv } })
+  void import('@phone/main')
+} else {
+  createRoot(document.getElementById('root')!).render(<App />)
+}

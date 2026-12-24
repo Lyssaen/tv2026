@@ -22,6 +22,8 @@ export class ApiError extends Error {
 export interface RequestOptions {
   signal?: AbortSignal
   timeoutMs?: number
+  /** La demande part même si la page se ferme. */
+  keepalive?: boolean
 }
 
 export type Params = Record<string, string | string[]>
@@ -64,6 +66,7 @@ async function request<T>(path: string, init: RequestInit, opts: RequestOptions)
     const response = await fetch(path, {
       ...init,
       credentials: 'same-origin',
+      ...(opts.keepalive ? { keepalive: true } : {}),
       signal: controller.signal
     })
     if (response.status === 401) {

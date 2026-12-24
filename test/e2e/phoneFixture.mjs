@@ -54,11 +54,12 @@ const LONG_DETAIL =
   'Une raison bien trop longue pour tenir, même sur deux lignes, sous une petite affiche'
 
 /**
- * @param {{ tvOnline?: boolean, longTitles?: boolean, empty?: boolean, failing?: boolean | string[] }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, failing?: boolean | string[] }} [options]
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
 export async function startPhoneFixture({
   tvOnline = true,
+  tvPlaying = true,
   longTitles = false,
   empty = false,
   failing = false
@@ -177,7 +178,7 @@ export async function startPhoneFixture({
     online: tvOnline,
     lastSeenAt: tvOnline ? Date.now() : null,
     player:
-      tvOnline && !empty
+      tvOnline && tvPlaying && !empty
         ? {
             active: true,
             state: 'playing',

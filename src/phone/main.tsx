@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { startEvents } from './lib/events'
+import { phonePlayer } from './lib/launch'
 import { nav } from './lib/nav'
 import { loadState, phoneStore } from './lib/store'
 import './styles.css'
@@ -26,7 +27,10 @@ window.addEventListener('pageshow', onForeground)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) nav.save()
 })
-window.addEventListener('pagehide', nav.save)
+window.addEventListener('pagehide', () => {
+  nav.save()
+  phonePlayer.leave()
+})
 window.addEventListener('online', onForeground)
 window.addEventListener('offline', () => phoneStore.set({ connected: false }))
 

@@ -100,7 +100,7 @@ export function Sheet({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="sheet-in relative flex max-h-[calc(100dvh-24px-env(safe-area-inset-top))] w-full max-w-[560px] flex-col rounded-t-[28px] bg-surface-raised outline-none"
+        className="sheet-in relative flex max-h-[calc(100dvh-108px-env(safe-area-inset-top))] w-full max-w-[560px] flex-col rounded-t-[28px] bg-surface-raised outline-none"
       >
         <div
           onPointerDown={onDown}
@@ -116,13 +116,15 @@ export function Sheet({
             <IconX size={22} strokeWidth={2} />
           </IconButton>
         </div>
-        <ToastMessage className="px-5 pb-3" />
         <div
           data-sheet-body
           className="no-scrollbar min-h-0 overflow-y-auto overscroll-contain pb-safe-26"
         >
           {children}
         </div>
+        {/* Au-dessus de la feuille, dans la place que sa hauteur lui laisse toujours :
+            une ligne sous le doigt ne bouge pas. */}
+        <ToastMessage className="pointer-events-none absolute inset-x-4 bottom-full mb-2" />
       </div>
     </div>
   )

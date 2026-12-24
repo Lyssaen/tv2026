@@ -3,9 +3,19 @@ import { cn } from '@renderer/components/ui/cn'
 import { useNav } from '../lib/nav'
 import { useToast } from '../lib/store'
 
-/** Le message du moment, à la place que lui donne `className`. */
-export function ToastMessage({ className }: { className: string }): ReactElement {
-  const message = useToast()
+/**
+ * Le message du moment, à la place que lui donne `className`. Vide, la zone reste
+ * en place : un lecteur d'écran n'annonce que ce qui change dans une zone connue.
+ */
+export function ToastMessage({
+  className,
+  silent = false
+}: {
+  className: string
+  silent?: boolean
+}): ReactElement {
+  const toast = useToast()
+  const message = silent ? null : toast
   return (
     <div role="status" className={cn(message && className)}>
       {message && (
@@ -21,10 +31,12 @@ export function ToastMessage({ className }: { className: string }): ReactElement
 }
 
 /** Au-dessus du bas de la page. Une feuille ouverte montre elle-même le message. */
-export function Toast(): ReactElement | null {
+export function Toast(): ReactElement {
   const { sheet } = useNav()
-  if (sheet) return null
   return (
-    <ToastMessage className="pointer-events-none fixed inset-x-4 bottom-[calc(160px+env(safe-area-inset-bottom))] z-30 short:bottom-20" />
+    <ToastMessage
+      silent={sheet !== null}
+      className="pointer-events-none fixed inset-x-4 bottom-[calc(160px+env(safe-area-inset-bottom))] z-30 short:bottom-20"
+    />
   )
 }

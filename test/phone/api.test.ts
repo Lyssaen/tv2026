@@ -51,6 +51,14 @@ describe('api', () => {
     expect(init).toMatchObject({ method: 'GET', credentials: 'same-origin' })
   })
 
+  it('laisse partir une demande quand la page se ferme, si on le veut', async () => {
+    fetchMock.mockImplementation(async () => reply(200, { ok: true }))
+    await mod.api.post('/api/hls/stop', {}, { keepalive: true })
+    await mod.api.post('/api/play', {})
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ keepalive: true })
+    expect(fetchMock.mock.calls[1]![1]).not.toHaveProperty('keepalive')
+  })
+
   it('envoie un corps JSON', async () => {
     fetchMock.mockResolvedValue(reply(200, { ok: true }))
     await mod.api.post('/api/play', { id: 7 })
