@@ -505,7 +505,8 @@ describe('fichier de la Bibliothèque : la progression suit sa source', () => {
     expect(file.sourceId).toBe('b')
     expect(libraryRepo.listLibraryItems()[0]!.sourceId).toBe('b')
     const read = (): number | undefined =>
-      fileProgress((s) => progressRepo.getProgress('series', 901, s), file.sourceId)?.positionSecs
+      fileProgress((s) => progressRepo.getProgress('series', 901, s), file.sourceId, file)
+        ?.positionSecs
     // Une position d'avant (sans source) reste reprise tant que rien de plus récent n'existe.
     orphanRow('default', 300)
     expect(read()).toBe(300)
@@ -588,6 +589,41 @@ describe('lignes laissées par le défaut : la source du fichier et « default �
     const series = JSON.stringify(await api.get('/api/series?id=3&sourceId=b'))
     expect(series).toContain('"resumeSecs":595')
     expect(JSON.stringify(await api.get('/api/library'))).toContain('"resumeSecs":595')
+  })
+
+  it('une ligne sans source d’une autre série ne sert pas au fichier', async () => {
+    const libraryId = addFile('b.mkv', 901, 'b')
+    getDb().prepare('UPDATE library_items SET series_id = 3 WHERE id = ?').run(libraryId)
+    save('default', 600, 1, { seriesId: 4 })
+    const emit = vi.fn()
+    const api = await start({ ...storeDeps, emit: emit as unknown as RemoteServerDeps['emit'] })
+    await api.post('/api/play', { type: 'library', id: libraryId, target: 'pc' })
+    expect(emit.mock.calls.at(-1)![1].startSecs).toBeUndefined()
+    await api.tvOnline()
+    const link = (await api.tvPost('/api/media-link', {
+      type: 'library',
+      id: libraryId,
+      client: 'tizen'
+    })) as { resumeSecs: number }
+    expect(link.resumeSecs).toBe(0)
+    expect(JSON.stringify(await api.get('/api/library'))).not.toContain('"resumeSecs":595')
+  })
+
+  it('la fiche de la série lit la progression en une fois', async () => {
+    addFile('b.mkv', 301, 'b')
+    progressRepo.saveProgress({
+      ...progress({ kind: 'series', itemId: 301, seriesId: 3, name: 'E1' }),
+      sourceId: 'b',
+      positionSecs: 600
+    })
+    const getProgress = vi.fn(storeDeps.getProgress!)
+    const listProgress = vi.fn(storeDeps.listProgress!)
+    const api = await start({ ...storeDeps, getProgress, listProgress })
+    expect(JSON.stringify(await api.get('/api/series?id=3&sourceId=b'))).toContain(
+      '"resumeSecs":595'
+    )
+    expect(getProgress).not.toHaveBeenCalled()
+    expect(listProgress).toHaveBeenCalledTimes(1)
   })
 
   it('un épisode fini depuis ne revient pas', async () => {

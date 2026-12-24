@@ -134,20 +134,23 @@ const reader =
   (sourceId = 'default'): WatchProgress | undefined =>
     rows.find((r) => r.sourceId === sourceId)
 
+/** Ce qu'on sait du fichier : de quoi juger une ligne sans source restée seule. */
+const file = { seriesId: null, title: 'E1' }
+
 describe('progression d’un fichier : sa source et l’ancienne ligne sans source', () => {
   it('prend la plus récente, sous la source du fichier', () => {
     const read = reader(saved('b', 1), saved('default', 2, { positionSecs: 600 }))
-    expect(fileProgress(read, 'b')).toMatchObject({ sourceId: 'b', positionSecs: 600 })
+    expect(fileProgress(read, 'b', file)).toMatchObject({ sourceId: 'b', positionSecs: 600 })
   })
 
   it('garde celle de la source quand elle est plus récente', () => {
     const read = reader(saved('b', 2), saved('default', 1, { positionSecs: 600 }))
-    expect(fileProgress(read, 'b')).toMatchObject({ sourceId: 'b', positionSecs: 120 })
+    expect(fileProgress(read, 'b', file)).toMatchObject({ sourceId: 'b', positionSecs: 120 })
   })
 
   it('ignore la ligne sans source d’un autre titre de même id', () => {
     const read = reader(saved('b', 1), saved('default', 2, { name: 'Autre', positionSecs: 600 }))
-    expect(fileProgress(read, 'b')).toMatchObject({ positionSecs: 120 })
+    expect(fileProgress(read, 'b', file)).toMatchObject({ positionSecs: 120 })
   })
 
   it('reconnaît le titre à sa série, sinon à son nom affiché', () => {
@@ -155,22 +158,22 @@ describe('progression d’un fichier : sa source et l’ancienne ligne sans sour
       saved('b', 1, { seriesId: 3 }),
       saved('default', 2, { seriesId: 3, name: 'autre nom', positionSecs: 600 })
     )
-    expect(fileProgress(series, 'b')).toMatchObject({ positionSecs: 600 })
+    expect(fileProgress(series, 'b', file)).toMatchObject({ positionSecs: 600 })
     const other = reader(
       saved('b', 1, { seriesId: 3 }),
       saved('default', 2, { seriesId: 4, positionSecs: 600 })
     )
-    expect(fileProgress(other, 'b')).toMatchObject({ positionSecs: 120 })
+    expect(fileProgress(other, 'b', file)).toMatchObject({ positionSecs: 120 })
     const prefixed = reader(
       saved('b', 1, { name: 'FR - E1' }),
       saved('default', 2, { positionSecs: 600 })
     )
-    expect(fileProgress(prefixed, 'b')).toMatchObject({ positionSecs: 600 })
+    expect(fileProgress(prefixed, 'b', file)).toMatchObject({ positionSecs: 600 })
   })
 
   it('un épisode fini sans source reste vu', () => {
     const read = reader(saved('b', 1), saved('default', 2, { positionSecs: 0, watched: true }))
-    expect(fileProgress(read, 'b')).toMatchObject({ watched: true })
+    expect(fileProgress(read, 'b', file)).toMatchObject({ watched: true })
   })
 
   it('« Reprendre » montre une seule entrée pour ce fichier', () => {
@@ -183,5 +186,43 @@ describe('progression d’un fichier : sa source et l’ancienne ligne sans sour
     expect(
       resumeRows([saved('default', 2, { name: 'Autre' }), saved('b', 1, { fromFile: true })])
     ).toHaveLength(2)
+  })
+})
+
+describe('ligne sans source restée seule', () => {
+  const other = reader(saved('default', 1, { seriesId: 4, name: 'Autre S01E02' }))
+  const asked = { seriesId: 3, title: 'Série S01E02' }
+
+  it('épisode voisin : ignorée si c’est un autre titre', () => {
+    expect(fileProgress(other, 'b', asked, 'neighbor')).toBeUndefined()
+    const named = reader(saved('default', 1, { name: 'Autre S01E02' }))
+    expect(
+      fileProgress(named, 'b', { seriesId: null, title: 'Série S01E02' }, 'neighbor')
+    ).toBeUndefined()
+  })
+
+  it('épisode voisin : reprise si c’est le même titre', () => {
+    const same = reader(saved('default', 1, { seriesId: 3, name: 'autre nom' }))
+    expect(fileProgress(same, 'b', asked, 'neighbor')).toMatchObject({ positionSecs: 120 })
+    const named = reader(saved('default', 1, { name: 'Série S01E02' }))
+    expect(fileProgress(named, 'b', asked, 'neighbor')).toMatchObject({ positionSecs: 120 })
+  })
+
+  it('fichier : reprise malgré un autre nom, à série égale ou inconnue', () => {
+    const renamed = { seriesId: 4, title: 'serie.s01e02.mkv' }
+    expect(fileProgress(other, 'b', renamed)).toMatchObject({ positionSecs: 120 })
+    expect(fileProgress(other, 'b', { ...renamed, seriesId: null })).toMatchObject({
+      positionSecs: 120
+    })
+    const unknown = reader(saved('default', 1, { name: 'Autre' }))
+    expect(fileProgress(unknown, 'b', asked)).toMatchObject({ positionSecs: 120 })
+  })
+
+  it('fichier : ignorée si la série est une autre', () => {
+    expect(fileProgress(other, 'b', asked)).toBeUndefined()
+  })
+
+  it('reste la ligne de la source « default » elle-même', () => {
+    expect(fileProgress(other, 'default', asked, 'neighbor')).toMatchObject({ positionSecs: 120 })
   })
 })

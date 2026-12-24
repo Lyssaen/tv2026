@@ -265,7 +265,16 @@ function AppShell(): ReactElement {
         ? undefined
         : (resumeStart(
             item.fromFile
-              ? progress.ofFile(item.mediaKind, { streamId: item.id, sourceId: item.sourceId })
+              ? progress.ofFile(
+                  item.mediaKind,
+                  {
+                    streamId: item.id,
+                    sourceId: item.sourceId,
+                    seriesId: item.seriesId,
+                    title: item.title
+                  },
+                  'neighbor'
+                )
               : progress.get(item.mediaKind, item.id, item.sourceId)
           ) ?? undefined)
 

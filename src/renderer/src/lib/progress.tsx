@@ -22,7 +22,7 @@ import {
   resumeStart,
   sourceProgress
 } from '@shared/index'
-import type { ProgressKind, SetWatchedRequest, WatchProgress } from '@shared/index'
+import type { KnownItem, ProgressKind, SetWatchedRequest, WatchProgress } from '@shared/index'
 import { api, describeError, unwrap } from './ipc'
 
 /** Synthetic category ids of the sidebar entries fed by this store. */
@@ -32,10 +32,14 @@ export const RECENT_CATEGORY_ID = '__recent__'
 interface ProgressContextValue {
   /** Progress of one item, if it was ever played. */
   get: (kind: ProgressKind, itemId: number, sourceId?: string) => WatchProgress | undefined
-  /** Progress of a library file (by its stream id and the source it comes from). */
+  /**
+   * Progress of a library file (by its stream id and the source it comes from),
+   * or of a `neighbor` of one (see `fileProgress`).
+   */
   ofFile: (
     kind: ProgressKind,
-    file: { streamId: number | null; sourceId?: string }
+    file: KnownItem & { streamId: number | null; sourceId?: string },
+    match?: 'file' | 'neighbor'
   ) => WatchProgress | undefined
   /** Started but not finished, most recent first ("Reprendre"). */
   inProgress: (kind: 'movie' | 'series') => WatchProgress[]
@@ -76,10 +80,11 @@ export function ProgressProvider({ children }: { children: ReactNode }): ReactEl
     () => ({
       get: (kind, itemId, sourceId) =>
         sourceProgress((s) => byKey.get(keyOf(kind, itemId, s)), sourceId),
-      ofFile: (kind, { streamId, sourceId }) =>
-        streamId == null
-          ? undefined
-          : fileProgress((s) => byKey.get(keyOf(kind, streamId, s)), sourceId),
+      ofFile: (kind, file, match) => {
+        const { streamId, sourceId } = file
+        if (streamId == null) return undefined
+        return fileProgress((s) => byKey.get(keyOf(kind, streamId, s)), sourceId, file, match)
+      },
       inProgress: (kind) =>
         resumeRows(rows).filter((r) => r.kind === kind && resumeStart(r) != null),
       recentChannels: rows.filter((r) => r.kind === 'live'),

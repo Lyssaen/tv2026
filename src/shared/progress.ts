@@ -38,22 +38,48 @@ type ReadProgress = (sourceId?: string) => WatchProgress | null | undefined
  * title only with the same series, or else the same name. Both rows are already
  * of the same kind and item id.
  */
-export function sameTitle(a: WatchProgress, b: WatchProgress): boolean {
+export function sameTitle(
+  a: Pick<WatchProgress, 'seriesId' | 'name'>,
+  b: Pick<WatchProgress, 'seriesId' | 'name'>
+): boolean {
   if (a.seriesId != null && b.seriesId != null) return a.seriesId === b.seriesId
-  const name = (p: WatchProgress): string => displayName(p.name).trim().toLowerCase()
+  const name = (p: { name: string }): string => displayName(p.name).trim().toLowerCase()
   return name(a) === name(b)
 }
 
+/** What is known of the item whose progress is asked. */
+export interface KnownItem {
+  seriesId?: number | null
+  title: string
+}
+
 /**
- * Progress of a library file: under its source, or in the row stored without one
- * (files of unknown source, and positions saved before the source was kept).
- * With both, the most recent wins if it is the same title.
+ * Progress of a library file, or of an episode reached from one: under its
+ * source, or in the row stored without one (files of unknown source, and
+ * positions saved before the source was kept). With both, the most recent wins
+ * if it is the same title. An unsourced row alone is judged against `item`:
+ * a 'file' wrote it most likely itself, under whatever name, so only another
+ * series rejects it; a 'neighbor' was never played here and must be `sameTitle`.
  */
-export function fileProgress(read: ReadProgress, sourceId?: string): WatchProgress | undefined {
+export function fileProgress(
+  read: ReadProgress,
+  sourceId: string | undefined,
+  item: KnownItem,
+  match: 'file' | 'neighbor' = 'file'
+): WatchProgress | undefined {
   const unsourced = read(undefined) ?? undefined
   if (!sourceId || sourceId === DEFAULT_SOURCE_ID) return unsourced
   const own = read(sourceId)
-  if (!own) return unsourced
+  if (!own) {
+    if (!unsourced) return undefined
+    const accepted =
+      match === 'neighbor'
+        ? sameTitle({ seriesId: item.seriesId ?? null, name: item.title }, unsourced)
+        : item.seriesId == null ||
+          unsourced.seriesId == null ||
+          item.seriesId === unsourced.seriesId
+    return accepted ? unsourced : undefined
+  }
   if (!unsourced || unsourced.updatedAt <= own.updatedAt || !sameTitle(own, unsourced)) return own
   return {
     ...unsourced,
@@ -64,10 +90,12 @@ export function fileProgress(read: ReadProgress, sourceId?: string): WatchProgre
   }
 }
 
+const knownFrom = (row: WatchProgress): KnownItem => ({ seriesId: row.seriesId, title: row.name })
+
 /** Progress under a source; a title downloaded from it is read as its file is. */
 export function sourceProgress(read: ReadProgress, sourceId?: string): WatchProgress | undefined {
   const own = read(sourceId) ?? undefined
-  return own?.fromFile ? fileProgress(read, sourceId) : own
+  return own?.fromFile ? fileProgress(read, sourceId, knownFrom(own)) : own
 }
 
 /**
@@ -83,7 +111,8 @@ export function resumeRows(rows: WatchProgress[]): WatchProgress[] {
     if (!r.fromFile) return r
     const twin = byKey.get(key(r, DEFAULT_SOURCE_ID))
     if (twin && sameTitle(r, twin)) shown.add(key(twin))
-    return fileProgress((s) => byKey.get(key(r, s ?? DEFAULT_SOURCE_ID)), r.sourceId)!
+    const read = (s = DEFAULT_SOURCE_ID): WatchProgress | undefined => byKey.get(key(r, s))
+    return fileProgress(read, r.sourceId, knownFrom(r))!
   })
   return merged.filter((r) => !shown.has(key(r))).sort((a, b) => b.updatedAt - a.updatedAt)
 }

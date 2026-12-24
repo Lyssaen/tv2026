@@ -26,6 +26,7 @@ import {
   EventChannels,
   fileProgress,
   resumeRows,
+  sourceProgress,
   isRelayState,
   languageBadgeLabel,
   MPV_KEY_FOR_ACTION,
@@ -1968,15 +1969,22 @@ export class RemoteServer {
         progressMap.set(`${p.kind}:${p.itemId}`, p)
         bySource.set(`${p.kind}:${p.itemId}:${p.sourceId ?? DEFAULT_SOURCE_ID}`, p)
       }
+      const sourcedRow = (
+        kind: ProgressKind,
+        streamId: number,
+        i: LibraryItem
+      ): WatchProgress | undefined => {
+        const read = (s = DEFAULT_SOURCE_ID): WatchProgress | undefined =>
+          bySource.get(`${kind}:${streamId}:${s}`)
+        // Sans ligne de sa source ni sans source : la dernière trouvée, comme avant.
+        return i.sourceId && (read(i.sourceId) ?? read())
+          ? fileProgress(read, i.sourceId, i)
+          : progressMap.get(`${kind}:${streamId}`)
+      }
       const fileRow = (kind: ProgressKind, i: LibraryItem): WatchProgress | undefined =>
         i.streamId == null
           ? undefined
-          : ((i.sourceId
-              ? fileProgress(
-                  (s) => bySource.get(`${kind}:${i.streamId}:${s ?? DEFAULT_SOURCE_ID}`),
-                  i.sourceId
-                )
-              : undefined) ?? progressMap.get(`${kind}:${i.streamId}`))
+          : sourcedRow(kind, i.streamId, i)
 
       const movies: LibraryMovie[] = items
         .filter((i) => i.kind === 'movie')
@@ -2708,12 +2716,21 @@ export class RemoteServer {
         throw { status: 400, message: 'Identifiant de série invalide.' } satisfies HttpError
       }
       const info = await deps.getSeriesInfo(id, sourceId)
+      // Une seule lecture : les lignes des épisodes de cette série, par source et id.
+      const episodeIds = new Set(info.seasons.flatMap((s) => s.episodes.map((ep) => ep.episodeId)))
+      const rows = deps
+        .listProgress()
+        .filter((p) => p.kind === 'series' && episodeIds.has(p.itemId))
+      const bySource = new Map(
+        rows.map((p) => [`${p.sourceId ?? DEFAULT_SOURCE_ID}:${p.itemId}`, p])
+      )
       const progressMap = new Map<number, WatchProgress>()
-      for (const p of deps.listProgress()) {
-        if (p.kind === 'series' && (!sourceId || !p.sourceId || p.sourceId === sourceId)) {
+      for (const p of rows) {
+        if (!sourceId || !p.sourceId || p.sourceId === sourceId) {
           // Un titre téléchargé de sa source se lit comme son fichier.
-          const read = p.fromFile ? deps.getProgress('series', p.itemId, p.sourceId) : null
-          progressMap.set(p.itemId, read ?? p)
+          const read = (s = DEFAULT_SOURCE_ID): WatchProgress | undefined =>
+            bySource.get(`${s}:${p.itemId}`)
+          progressMap.set(p.itemId, sourceProgress(read, p.sourceId) ?? p)
         }
       }
       const isFav = deps
@@ -2959,7 +2976,8 @@ export class RemoteServer {
             if (pk) {
               const saved = fileProgress(
                 (s) => deps.getProgress(pk, streamId, s),
-                libEntry.sourceId
+                libEntry.sourceId,
+                libEntry
               )
               resumeSecs = resumeStart(saved) ?? 0
             }
@@ -3661,7 +3679,11 @@ export class RemoteServer {
         requested ??
         (!fromStart && progressKind && streamId !== undefined
           ? (resumeStart(
-              fileProgress((s) => deps.getProgress(progressKind, streamId, s), entry.sourceId)
+              fileProgress(
+                (s) => deps.getProgress(progressKind, streamId, s),
+                entry.sourceId,
+                entry
+              )
             ) ?? undefined)
           : undefined)
       return {
