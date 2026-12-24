@@ -181,6 +181,11 @@ pnpm run test:phone   # la construit, puis l'essaie dans un navigateur masqué
 
 > La page du téléphone est lue une fois, au démarrage : après `build:phone`,
 > relancez TV2026. Sans elle, l'app répond 503 au téléphone et le dit.
+>
+> Il lui faut au moins **iOS / Safari 15.0** ou **Chrome 100**. Ce plancher est fixé
+> dans `vite.phone.config.ts` et vérifié sur les fichiers construits par
+> `test/phone/browserFloor.test.ts`. En dessous, ou si la page ne démarre pas,
+> `src/phone/boot.js` le dit au lieu de laisser un écran vide.
 
 > Quirk WSL2 : les scripts neutralisent `ELECTRON_RUN_AS_NODE` (`env -u`) pour
 > qu'Electron démarre correctement. Si la fenêtre ne s'ouvre pas (« Missing X

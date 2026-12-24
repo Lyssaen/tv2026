@@ -32,7 +32,7 @@ export function CategorySheet({ data }: { data?: unknown }): ReactElement {
   return (
     <Sheet name="category" title="Catégorie">
       {/* La hauteur ne fond pas pendant la saisie : le champ resterait sous le clavier. */}
-      <div className={searchable ? 'min-h-[55dvh]' : undefined}>
+      <div className={searchable ? 'min-h-[55vh]' : undefined}>
         {searchable && (
           <div className="sticky top-0 bg-surface-raised px-4 py-2">
             <input

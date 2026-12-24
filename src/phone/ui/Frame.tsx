@@ -68,7 +68,7 @@ export function Frame({
   }, [])
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden" style={style}>
+    <div className="flex h-visible flex-col overflow-hidden" style={style}>
       <div className="flex-none px-safe pt-safe">
         {top}
         <div role="status">

@@ -333,8 +333,7 @@ function same(a: unknown, b: unknown): boolean {
     keys.length === Object.keys(b).length &&
     keys.every(
       (key) =>
-        Object.hasOwn(b, key) &&
-        same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+        key in b && same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
     )
   )
 }

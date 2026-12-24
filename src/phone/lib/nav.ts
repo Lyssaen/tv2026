@@ -101,7 +101,7 @@ function rootEntry(): Entry {
 function readEntry(state: unknown): Entry | null {
   const entry = state as Partial<Entry> | null
   if (typeof entry !== 'object' || entry?.zapp !== 1) return null
-  return entry.route && Object.hasOwn(PAGES, entry.route.page) ? (entry as Entry) : null
+  return entry.route && Object.keys(PAGES).includes(entry.route.page) ? (entry as Entry) : null
 }
 
 export function createNav(history: NavHistory): Nav {
@@ -214,6 +214,8 @@ export function memoryHistory(): NavHistory & { forward(): void } {
     index += step
     listeners.forEach((listener) => listener(states[index]))
   }
+  /** Comme le vrai historique, qui garde une copie. */
+  const copy = (state: unknown): unknown => JSON.parse(JSON.stringify(state))
   return {
     get state() {
       return states[index]
@@ -222,10 +224,10 @@ export function memoryHistory(): NavHistory & { forward(): void } {
       return states.length
     },
     pushState(state) {
-      states.splice(++index, states.length, structuredClone(state))
+      states.splice(++index, states.length, copy(state))
     },
     replaceState(state) {
-      states[index] = structuredClone(state)
+      states[index] = copy(state)
     },
     back: () => move(-1),
     forward: () => move(1),
