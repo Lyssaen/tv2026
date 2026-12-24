@@ -159,7 +159,7 @@ export function SheetRow({
     >
       {icon && <span className={cn('flex-none', selected && 'text-emerald-400')}>{icon}</span>}
       <span className="min-w-0 flex-1">
-        <span className="block text-base font-semibold">{title}</span>
+        <span className="block text-base font-semibold wrap-anywhere">{title}</span>
         {detail && (
           <span className="line-clamp-2 text-[13px] wrap-anywhere text-gray-400">{detail}</span>
         )}

@@ -2832,6 +2832,365 @@ scenario('télécommande, sans lecteur ici', { video: 'none' }, async ({ page })
   check('« Continuer ici » n’est pas proposé', !(await button(page, 'Continuer ici').count()))
 })
 
+// --- Le menu. ---
+const openMenu = async (page, row) => {
+  await button(page, 'Menu').click()
+  await sheet(page).getByRole('heading', { name: 'Menu' }).waitFor()
+  if (row) await sheet(page).getByRole('button', { name: row }).click()
+}
+const openRefresh = (page) => openMenu(page, /^Mettre à jour le catalogue/)
+const openFeedback = (page) => openMenu(page, /^Signaler un problème/)
+const openPower = (page) => openMenu(page, /^(Éteindre ou mettre|Quitter TV2026)/)
+const closeSheet = async (page) => {
+  await sheet(page).getByRole('button', { name: 'Fermer', exact: true }).click()
+  await vanishes(sheet(page))
+}
+const inSheet = (page, name) => sheet(page).getByRole('button', { name })
+const message = (page) => sheet(page).getByRole('textbox', { name: 'Ton retour' })
+/** La page ouverte n’affiche plus aucun message passager. */
+const settled = async (page) => {
+  await vanishes(page.locator('[data-toast]'))
+  await page.waitForTimeout(350)
+}
+
+for (const longTitles of [false, true]) {
+  const kind = longTitles ? 'longs' : 'courts'
+  for (const size of SIZES) {
+    scenario(`menu, titres ${kind}`, { size, fixture: { longTitles } }, async ({ page }) => {
+      await page.getByRole('heading', { name: 'En direct' }).waitFor()
+      await openMenu(page)
+      await expectSoundLayout(page, `menu-${kind}`)
+      for (const [row, shot] of [
+        [/^Sources/, 'sources'],
+        [/^Mettre à jour le catalogue/, 'maj'],
+        [/^Signaler un problème/, 'retour'],
+        [/^Éteindre ou mettre/, 'alimentation']
+      ]) {
+        await inSheet(page, row).click()
+        await page.getByRole('button', { name: row }).waitFor({ state: 'detached' })
+        await expectSoundLayout(page, `menu-${shot}-${kind}`)
+        await closeSheet(page)
+        await openMenu(page)
+      }
+    })
+  }
+}
+
+scenario('menu, sources', idle, async ({ page, fixture }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await openMenu(page)
+  check(
+    'la source en cours se lit dans le menu',
+    await appears(inSheet(page, 'Sources Principale, et 1 secondaire'))
+  )
+  await inSheet(page, /^Sources/).click()
+  check(
+    'la principale est choisie',
+    (await inSheet(page, /^Principale/).getAttribute('aria-pressed')) === 'true'
+  )
+  await inSheet(page, /^Secondaire/).click()
+  check('choisir ferme la feuille', await vanishes(sheet(page)))
+  const sources = (path, from = 0) =>
+    gets(fixture, path)
+      .slice(from)
+      .map((q) => q.source)
+  check(
+    '« Pour toi » suit',
+    await received(() => sources('/api/for-you').at(-1) === 'b'),
+    sources('/api/for-you').join()
+  )
+  await button(page, 'Films').click()
+  await titles(page).first().waitFor()
+  check('les films aussi', sources('/api/browse').join() === 'b', sources('/api/browse').join())
+  await openMenu(page, /^Sources/)
+  await inSheet(page, /^Toutes les sources/).click()
+  check(
+    '… puis toutes les sources',
+    await received(() => sources('/api/browse').at(-1) === 'mix'),
+    sources('/api/browse').join()
+  )
+  await openMenu(page, /^Sources/)
+  check(
+    'la feuille montre le choix',
+    (await inSheet(page, /^Toutes les sources/).getAttribute('aria-pressed')) === 'true'
+  )
+})
+
+scenario('menu, une seule source', { fixture: { oneSource: true } }, async ({ page }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await openMenu(page)
+  check('pas de ligne « Sources »', !(await inSheet(page, /^Sources/).count()))
+})
+
+scenario('menu, mise à jour', idle, async ({ page, fixture }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await openMenu(page)
+  check(
+    'sans heure connue, pas d’heure',
+    !(await sheet(page).getByText('Dernière mise à jour').count())
+  )
+  await inSheet(page, /^Mettre à jour le catalogue/).click()
+  await inSheet(page, 'Films').dblclick()
+  check(
+    'une seule demande',
+    await received(() => same(sentTo(fixture, '/api/refresh'), [{ target: 'movie' }])),
+    JSON.stringify(sentTo(fixture, '/api/refresh'))
+  )
+  check('l’avancement se dit', await appears(sheet(page).getByText('Mise à jour des films…')))
+  for (const name of [/^Tout/, /^Films/, 'Séries', 'Direct', 'Guide TV']) {
+    check(`« ${name} » attend`, await inSheet(page, name).isDisabled())
+  }
+  check('la cible en cours est dite', await appears(inSheet(page, 'Films, en cours')))
+  fixture.setRefresh({ step: 'Mise à jour des séries…' })
+  check('… et suit le direct', await appears(sheet(page).getByText('Mise à jour des séries…')))
+  await expectSoundLayout(page, 'menu-maj-en-cours')
+  fixture.setRefresh({
+    running: false,
+    step: null,
+    summary: 'Catalogues à jour : 12 films.',
+    error: 'Échec pour : séries (délai dépassé).',
+    finishedAt: Date.now()
+  })
+  check(
+    'la fin et l’échec se disent',
+    (await appears(sheet(page).getByText('Catalogues à jour : 12 films.').first())) &&
+      (await appears(sheet(page).getByText('Échec pour : séries (délai dépassé).').first()))
+  )
+  check('avec son heure', await appears(sheet(page).getByText(/^Terminée à \d\d:\d\d$/)))
+  check('les boutons reviennent', await inSheet(page, 'Séries').isEnabled())
+  check('en haut de page, rien à actualiser', !(await inSheet(page, 'Actualiser').count()))
+  await settled(page)
+  await expectSoundLayout(page, 'menu-maj-finie')
+  await closeSheet(page)
+  await openMenu(page)
+  check(
+    'le menu donne l’heure',
+    await appears(sheet(page).getByText(/^Dernière mise à jour à \d\d:\d\d$/))
+  )
+})
+
+scenario('menu, mise à jour en route', idle, async ({ page, fixture }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  fixture.setRefresh({ running: true, target: 'all', step: 'Mise à jour des chaînes…' })
+  await page.reload()
+  await openRefresh(page)
+  check('ouverte en cours de route', await appears(sheet(page).getByText(/des chaînes…$/)))
+  check('… les boutons attendent', await inSheet(page, 'Séries').isDisabled())
+  await fixture.pause()
+  fixture.setRefresh({
+    running: false,
+    step: null,
+    summary: 'Catalogues à jour : 3 chaînes.',
+    finishedAt: Date.now()
+  })
+  await fixture.resume()
+  check(
+    'au retour du PC, la feuille est à jour',
+    await appears(sheet(page).getByText('Catalogues à jour : 3 chaînes.').first())
+  )
+  check('… et les boutons reviennent', await inSheet(page, 'Séries').isEnabled())
+})
+scenarios.at(-1).allowErrors = /ERR_|Failed to load/
+
+scenario('menu, actualiser', idle, async ({ page, fixture }) => {
+  await readFarDown(page, fixture)
+  // Le menu est en haut de la page, hors du contenu qui défile.
+  await openRefresh(page)
+  const before = browsed(fixture).length
+  await inSheet(page, 'Films').click()
+  await sheet(page).getByText('Mise à jour des films…').waitFor()
+  fixture.addMovies(3)
+  fixture.setRefresh({
+    running: false,
+    step: null,
+    summary: 'Catalogues à jour : 3 films.',
+    finishedAt: Date.now()
+  })
+  check('la liste est relue derrière', await received(() => browsed(fixture).length > before))
+  const scrolled = () => page.evaluate(() => document.querySelector('main').scrollTop)
+  check('sans quitter sa place', (await scrolled()) > 200, String(await scrolled()))
+  await inSheet(page, 'Actualiser').click()
+  check('« Actualiser » ferme la feuille', await vanishes(sheet(page)))
+  check(
+    '… et montre le haut',
+    await until(page, () => document.querySelector('main').scrollTop === 0)
+  )
+  check('… avec les nouveautés', await appears(page.getByRole('button', { name: /^Nouveauté 1/ })))
+})
+
+scenario('menu, retour', idle, async ({ page, fixture }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await openFeedback(page)
+  await message(page).fill('abcd')
+  await inSheet(page, 'Envoyer le retour').click()
+  check(
+    'trop court, c’est dit',
+    await appears(sheet(page).getByText('Écris au moins 5 caractères.'))
+  )
+  check('… et rien ne part', sentTo(fixture, '/api/feedback').length === 0)
+  await inSheet(page, 'Idée').click()
+  await message(page).fill('Une grille du soir serait bien')
+  await sheet(page)
+    .getByRole('textbox', { name: /^Résumé/ })
+    .fill('Grille')
+  await sheet(page).getByRole('checkbox').uncheck()
+  await inSheet(page, 'Envoyer le retour').dblclick()
+  check(
+    'envoyé une fois, sans le journal',
+    await received(() =>
+      same(sentTo(fixture, '/api/feedback'), [
+        {
+          category: 'feature',
+          title: 'Grille',
+          message: 'Une grille du soir serait bien',
+          includeLogs: false,
+          source: 'iphone-remote'
+        }
+      ])
+    ),
+    JSON.stringify(sentTo(fixture, '/api/feedback'))
+  )
+  check('merci', await appears(sheet(page).getByText(/Retour enregistré sur GitHub \(#12\)/)))
+  check(
+    'le lien du ticket',
+    await appears(sheet(page).getByRole('link', { name: 'Voir le ticket' }))
+  )
+  check('le texte est vidé', (await message(page).inputValue()) === '')
+  await expectSoundLayout(page, 'menu-retour-envoye')
+})
+
+scenario(
+  'menu, retour en échec',
+  { fixture: { tvPlaying: false, failing: ['/api/feedback'] }, allowErrors: /500/ },
+  async ({ page }) => {
+    await openFeedback(page)
+    await message(page).fill('Le son est décalé')
+    await inSheet(page, 'Envoyer le retour').click()
+    check(
+      'l’échec se dit, sans détail',
+      (await appears(sheet(page).getByRole('alert'))) &&
+        !(await sheet(page).getByText('Erreur interne.').count())
+    )
+    check('le texte reste', (await message(page).inputValue()) === 'Le son est décalé')
+    await expectSoundLayout(page, 'menu-retour-echec')
+    await closeSheet(page)
+    await openFeedback(page)
+    check('… même refermée', (await message(page).inputValue()) === 'Le son est décalé')
+  }
+)
+
+scenario('menu, retour sans relai', { fixture: { noRelay: true } }, async ({ page }) => {
+  await openFeedback(page)
+  await message(page).fill('Le son est décalé')
+  await inSheet(page, 'Envoyer le retour').click()
+  const link = sheet(page).getByRole('link', { name: 'Ouvrir sur GitHub' })
+  check('le lien GitHub', await appears(link))
+  check(
+    'sans détail interne',
+    !(await sheet(page)
+      .getByText(/ECONNREFUSED/)
+      .count())
+  )
+  check('le texte reste', (await message(page).inputValue()) === 'Le son est décalé')
+  await expectSoundLayout(page, 'menu-retour-lien')
+})
+
+scenario(
+  'menu, alimentation',
+  { fixture: { tvPlaying: false }, allowErrors: /ERR_|Failed to load/ },
+  async ({ page, fixture }) => {
+    const sent = () => sentTo(fixture, '/api/power')
+    await openPower(page)
+    await inSheet(page, /^Éteindre/).click()
+    check('un premier appui n’envoie rien', sent().length === 0)
+    check('… et demande confirmation', await appears(inSheet(page, /^Touche encore pour éteindre/)))
+    await inSheet(page, /^Touche encore pour éteindre/).dblclick()
+    await page.waitForTimeout(100)
+    check('un double appui ne confirme pas', sent().length === 0, JSON.stringify(sent()))
+    await expectSoundLayout(page, 'menu-alimentation-armee')
+    await closeSheet(page)
+    await openPower(page)
+    check('quitter la feuille annule', !(await inSheet(page, /^Touche encore/).count()))
+    await inSheet(page, /^Mettre en veille/).click()
+    await page.waitForTimeout(4300)
+    check('la confirmation expire', !(await inSheet(page, /^Touche encore/).count()))
+    check(
+      'quitter dit ce qu’il coupe',
+      await appears(inSheet(page, /^Quitter TV2026.*La TV et ce téléphone perdront l’accès/))
+    )
+    await inSheet(page, /^Éteindre/).click()
+    await page.waitForTimeout(700)
+    await inSheet(page, /^Touche encore pour éteindre/).click()
+    check(
+      'le second appui envoie',
+      await received(() => same(sent(), [{ action: 'shutdown', confirm: true }])),
+      JSON.stringify(sent())
+    )
+    check('la feuille se ferme', await vanishes(sheet(page)))
+    check('la page le dit', await appears(page.getByText('Extinction du PC demandée.')))
+    await fixture.pause()
+    check('puis que le PC est éteint', await appears(page.getByText(/^PC éteint\./)))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await page.waitForTimeout(600)
+    check('sans message de panne', !(await page.locator('[data-toast]').count()))
+    check('ni bandeau d’alerte', !(await page.getByText('PC injoignable.').count()))
+    await settled(page)
+    await expectSoundLayout(page, 'menu-pc-eteint')
+    await fixture.resume()
+    check('au retour du PC, tout reprend', await vanishes(page.getByText(/^PC éteint\./)))
+    check('un seul ordre envoyé', sent().length === 1)
+  }
+)
+
+scenario('menu, PC sans veille', { fixture: { canPowerOff: false } }, async ({ page }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await openMenu(page)
+  check('la ligne ne parle que de quitter', await appears(inSheet(page, /^Quitter TV2026/)))
+  await inSheet(page, /^Quitter TV2026/).click()
+  check('veille et extinction absentes', !(await inSheet(page, /veille|Éteindre/i).count()))
+  check('… et c’est dit', await appears(sheet(page).getByText(/sous Windows/)))
+  await expectSoundLayout(page, 'menu-sans-veille')
+})
+
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Safari/604.1'
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 16) Chrome/141.0 Mobile Safari/537.36'
+const hint = (page) => page.getByRole('complementary', { name: 'Ajouter à l’écran d’accueil' })
+
+for (const [kind, userAgent, words, size] of [
+  ['iOS', IPHONE_UA, /Partager/, SIZES[0]],
+  ['Android', ANDROID_UA, /menu de Chrome/, SIZES[1]]
+]) {
+  scenario(`écran d’accueil, ${kind}`, { userAgent, size }, async ({ page }) => {
+    check('l’astuce', await appears(hint(page)))
+    check('… pour cet appareil', await appears(hint(page).getByText(words)))
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    const [box, dock] = [
+      await hint(page).boundingBox(),
+      await button(page, 'Télécommande').boundingBox()
+    ]
+    check('sans couvrir le bas', box.y + box.height <= dock.y, `${box.y + box.height} / ${dock.y}`)
+    await expectSoundLayout(page, `astuce-${kind}`)
+    await button(page, 'Masquer l’astuce').click()
+    check('masquée', await vanishes(hint(page)))
+    check(
+      'le choix est retenu',
+      (await page.evaluate(() => localStorage.getItem('tv2026_a2hs_dismissed'))) === '1'
+    )
+    await page.reload()
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    check('… après un rechargement', !(await hint(page).count()))
+  })
+}
+
+scenario('écran d’accueil, déjà installée', { userAgent: IPHONE_UA }, async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window.navigator, 'standalone', { get: () => true })
+  )
+  await page.reload()
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  check('pas d’astuce', !(await hint(page).count()))
+})
+
 const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',
   sheet: '[role="dialog"] button + button { margin-top: -50px }',
@@ -2909,7 +3268,8 @@ try {
       viewport: s.size,
       isMobile: true,
       hasTouch: true,
-      reducedMotion: s.reducedMotion
+      reducedMotion: s.reducedMotion,
+      userAgent: s.userAgent
     })
     const page = await context.newPage()
     page.setDefaultTimeout(8000)

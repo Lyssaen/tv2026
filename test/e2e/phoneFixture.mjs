@@ -106,11 +106,13 @@ const CATEGORIES = [
 ]
 
 /**
- * @param {{ tvOnline?: boolean, tvPlaying?: boolean, pcPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number, orphanEpisode?: boolean }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, pcPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number, orphanEpisode?: boolean, canPowerOff?: boolean, oneSource?: boolean, noRelay?: boolean }} [options]
  *   `mix` : la page s'ouvre sur les deux sources.
  *   `noGuide` : le guide est vide jusqu'à `endGuideRefresh()`.
  *   `extraChannels` : des chaînes en plus, pour faire défiler « Toutes ».
  *   `pcPlaying` : le PC lit un film.
+ *   `canPowerOff` : faux, le PC n'est pas sous Windows. `oneSource` : une seule connexion.
+ *   `noRelay` : les retours ne partent pas, le PC donne le lien GitHub.
  *   `orphanEpisode` : la dernière reprise est un épisode sans série, avec son fichier.
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
@@ -126,7 +128,10 @@ export async function startPhoneFixture({
   mix = false,
   noGuide = false,
   extraChannels = 0,
-  orphanEpisode = false
+  orphanEpisode = false,
+  canPowerOff = true,
+  oneSource = false,
+  noRelay = false
 } = {}) {
   const bundle = loadPhoneBundle(PHONE_OUT)
   if (!bundle) throw new Error('out/phone est absent : lance « npm run build:phone ».')
@@ -366,11 +371,11 @@ export async function startPhoneFixture({
       pcPayload: null,
       tizen: tv,
       refresh,
-      platform: 'win32',
-      canPowerOff: true,
+      platform: canPowerOff ? 'win32' : 'linux',
+      canPowerOff,
       hlsAvailable: true,
       guideAvailable: true,
-      connections,
+      connections: oneSource ? connections.slice(0, 1) : connections,
       defaultSourceScope: mix ? 'mix' : 'master',
       counts: {
         movies: movies.length,
@@ -933,10 +938,16 @@ export async function startPhoneFixture({
       return { ok: true, id: 1 }
     },
     '/api/refresh': (body) => {
+      if (!['all', 'movie', 'series', 'live', 'guide'].includes(body.target)) {
+        throw new HttpError(400, 'Cible de mise à jour invalide (all, movie, series, live, guide).')
+      }
+      if (refresh.running) {
+        throw new HttpError(409, 'Une mise à jour des catalogues est déjà en cours.')
+      }
       refresh = {
         running: true,
         target: body.target,
-        step: 'Films',
+        step: 'Mise à jour des films…',
         summary: null,
         error: null,
         finishedAt: null
@@ -946,11 +957,36 @@ export async function startPhoneFixture({
     },
     '/api/feedback': (body) => {
       if ((body.message ?? '').trim().length < 5)
-        throw new HttpError(400, 'Décris ton retour (5 caractères au moins).')
-      return { ok: true }
+        throw new HttpError(400, 'Veuillez décrire votre retour (5 caractères minimum).')
+      const fallbackUrl = 'https://github.com/exemple/tv2026/issues/new?title=Retour'
+      return noRelay
+        ? {
+            ok: true,
+            mode: 'fallback',
+            fallbackUrl,
+            markdown: '## Retour',
+            relayError: 'connect ECONNREFUSED 127.0.0.1:9'
+          }
+        : {
+            ok: true,
+            mode: 'relay',
+            issueNumber: 12,
+            issueUrl: 'https://github.com/exemple/tv2026/issues/12',
+            fallbackUrl,
+            markdown: '## Retour'
+          }
     },
     '/api/power': (body) => {
+      if (!['quit', 'sleep', 'shutdown'].includes(body.action)) {
+        throw new HttpError(400, 'Action d’alimentation invalide.')
+      }
       if (body.confirm !== true) throw new HttpError(400, 'Confirmation explicite requise.')
+      if (body.action !== 'quit' && !canPowerOff) {
+        throw new HttpError(
+          400,
+          'La veille et l’extinction du PC ne sont disponibles que sous Windows.'
+        )
+      }
       return { ok: true }
     }
   }
@@ -1077,6 +1113,11 @@ export async function startPhoneFixture({
     endGuideRefresh() {
       guideEmpty = false
       refresh = { ...refresh, running: false, step: null, finishedAt: Date.now() }
+      sse('refresh', refresh)
+    },
+    /** La mise à jour change, avec ou sans page branchée. */
+    setRefresh(patch) {
+      refresh = { ...refresh, ...patch }
       sse('refresh', refresh)
     },
     /** Envoie un événement du direct : `player`, `tizen` ou `refresh`. */

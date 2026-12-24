@@ -7,6 +7,7 @@ import {
   type ReactNode
 } from 'react'
 import { useNav } from '../lib/nav'
+import { powerMessage } from '../lib/power'
 import { usePhone } from '../lib/store'
 
 /**
@@ -31,6 +32,7 @@ export function Frame({
 }): ReactElement {
   const { pageId, current, setScroll } = useNav()
   const connected = usePhone((s) => s.connected)
+  const power = usePhone((s) => s.power)
   const scroller = useRef<HTMLElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const restoring = useRef(false)
@@ -69,10 +71,17 @@ export function Frame({
       <div className="flex-none px-safe pt-safe">
         {top}
         <div role="status">
-          {!connected && (
-            <p className="mx-4 mb-2 rounded-xl bg-red-800 px-4 py-2 text-sm font-semibold text-red-50">
-              PC injoignable. Nouvelle tentative…
+          {/* Un PC éteint sur demande n'est pas une panne. */}
+          {power ? (
+            <p className="mx-4 mb-2 rounded-xl bg-surface-overlay px-4 py-2 text-sm font-semibold">
+              {powerMessage(power)}
             </p>
+          ) : (
+            !connected && (
+              <p className="mx-4 mb-2 rounded-xl bg-red-800 px-4 py-2 text-sm font-semibold text-red-50">
+                PC injoignable. Nouvelle tentative…
+              </p>
+            )
           )}
         </div>
       </div>

@@ -4,17 +4,16 @@ import type {
   FavoriteEntry,
   FavoritesResponse,
   GuideHit,
-  GuideSearchResponse,
-  RefreshState
+  GuideSearchResponse
 } from '@shared/types/phoneApi'
 import { IconSearch, IconX } from '@renderer/components/ui/icons'
 import { ProgressBar } from '@renderer/components/ui/ProgressBar'
-import { api } from '../lib/api'
 import { programmeProgress, useClock } from '../lib/clock'
 import { fmtSlot } from '../lib/format'
 import { isLiked } from '../lib/home'
 import { usePageData } from '../lib/pageData'
-import { applyRefresh, phoneStore, usePhone } from '../lib/store'
+import { startRefresh } from '../lib/refresh'
+import { usePhone } from '../lib/store'
 import { Button, IconButton } from '../ui/Button'
 import { Chips } from '../ui/Chips'
 import { LiveRow } from '../ui/LiveRow'
@@ -191,20 +190,15 @@ function Programme({
 /** Le PC n'a aucun programme : il peut aller les chercher. */
 function NoGuide(): ReactElement {
   const running = usePhone((s) => Boolean(s.refresh?.running))
-  const update = async (): Promise<void> => {
-    try {
-      const { refresh } = await api.post<{ refresh?: RefreshState }>('/api/refresh', {
-        target: 'guide'
-      })
-      if (refresh) applyRefresh(refresh)
-    } catch (e) {
-      phoneStore.set({ toast: (e as Error).message })
-    }
-  }
+  const sending = usePhone((s) => s.refreshSending)
   return (
     <div className="flex flex-col items-center">
       <Empty>Aucun programme dans le guide.</Empty>
-      <Button tone="secondary" disabled={running} onClick={() => void update()}>
+      <Button
+        tone="secondary"
+        disabled={running || sending}
+        onClick={() => void startRefresh('guide')}
+      >
         {running ? 'Mise à jour en cours…' : 'Mettre à jour le guide'}
       </Button>
     </div>

@@ -112,3 +112,10 @@ export const IconSwap = (p: IconProps): ReactElement => (
     <path d="M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7" />
   </svg>
 )
+
+/** Deux boîtiers empilés : les sources IPTV. */
+export const IconSources = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M4 6h16v5H4zM4 14h16v5H4zM7.5 8.5h.01M7.5 16.5h.01" />
+  </svg>
+)

@@ -2,22 +2,27 @@ import type { ComponentType, ReactElement } from 'react'
 import { useNav, type Route, type Section, type SheetName } from './lib/nav'
 import { Catalogue } from './screens/Catalogue'
 import { CategorySheet } from './screens/CategorySheet'
+import { FeedbackSheet } from './screens/FeedbackSheet'
 import { Home } from './screens/Home'
 import { LibraryMovie } from './screens/LibraryMovie'
 import { LibrarySeries } from './screens/LibrarySeries'
 import { Live } from './screens/Live'
+import { MenuSheet } from './screens/MenuSheet'
 import { Mine } from './screens/Mine'
 import { MoreSheet } from './screens/MoreSheet'
 import { MovieDetail } from './screens/MovieDetail'
-import { NotReadySheet } from './screens/NotReady'
 import { PhonePlayer } from './screens/PhonePlayer'
+import { PowerSheet } from './screens/PowerSheet'
+import { RefreshSheet } from './screens/RefreshSheet'
 import { Remote } from './screens/Remote'
 import { Search } from './screens/Search'
 import { SeriesDetail } from './screens/SeriesDetail'
+import { SourcesSheet } from './screens/SourcesSheet'
 import { TargetSheet } from './screens/TargetSheet'
 import { Dock } from './ui/Dock'
 import { Frame } from './ui/Frame'
 import { Header } from './ui/Header'
+import { InstallHint } from './ui/InstallHint'
 import { Sections } from './ui/Sections'
 import { SheetLayer } from './ui/Sheet'
 import { Toast } from './ui/Toast'
@@ -47,6 +52,11 @@ const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { pag
 /** Les feuilles. Chacune pose son propre `Sheet` ; `data` vient de `openSheet`. */
 const SHEETS: Partial<Record<SheetName, ComponentType<{ data?: unknown }>>> = {
   target: TargetSheet,
+  menu: MenuSheet,
+  sources: SourcesSheet,
+  refresh: RefreshSheet,
+  feedback: FeedbackSheet,
+  power: PowerSheet,
   category: CategorySheet,
   more: MoreSheet,
   vlc: VlcSheet
@@ -67,6 +77,7 @@ function SectionPage({
       }
       bottom={<Dock />}
     >
+      <InstallHint />
       <Content key={section} />
     </Frame>
   )
@@ -78,17 +89,13 @@ export function App(): ReactElement {
   const SheetContent = sheet && SHEETS[sheet.name]
   return (
     <>
-      <div inert={sheet !== null}>
+      <div inert={Boolean(SheetContent)}>
         {/* D'une rubrique à l'autre, le cadre reste et garde le focus. */}
         <Page key={route.page === 'section' ? 'section' : pageId} route={route} />
       </div>
-      {sheet && (
+      {SheetContent && (
         <SheetLayer>
-          {SheetContent ? (
-            <SheetContent key={sheet.name} data={sheet.data} />
-          ) : (
-            <NotReadySheet key={sheet.name} name={sheet.name} />
-          )}
+          <SheetContent key={sheet.name} data={sheet.data} />
         </SheetLayer>
       )}
       <Toast />

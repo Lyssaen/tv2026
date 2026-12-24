@@ -36,6 +36,8 @@ export interface PlayedTitle {
   next?: PlayRequest
 }
 
+export type PowerAction = 'quit' | 'sleep' | 'shutdown'
+
 export interface PhoneStoreState {
   connected: boolean
   /** La dernière réponse de `/api/state`, `player`, `tizen` et `refresh` suivant le direct. */
@@ -45,6 +47,10 @@ export interface PhoneStoreState {
   tv: TvStatus | null
   player: PlayerStatus | null
   refresh: RefreshState | null
+  /** Une demande de mise à jour est en route. */
+  refreshSending: boolean
+  /** L'ordre d'alimentation accepté par le PC ; `lost` : depuis, il ne répond plus. */
+  power: { action: PowerAction; lost: boolean } | null
   target: Target
   sourceScope: string
   pending: PendingLaunch | null
@@ -69,6 +75,8 @@ export function initialState(): PhoneStoreState {
     tv: null,
     player: null,
     refresh: null,
+    refreshSending: false,
+    power: null,
     target: readTarget(browserStorage, Date.now()),
     sourceScope: 'master',
     pending: null,
@@ -264,8 +272,9 @@ async function readState(quiet: boolean): Promise<boolean> {
     snapshot = await api.get<PhoneState>('/api/state')
   } catch (e) {
     const { message } = e as Error
-    // Les reprises automatiques ne répètent pas le message.
-    if (!quiet) phoneStore.set({ toast: message })
+    // Les reprises automatiques ne répètent pas le message ; un PC qu'on vient
+    // d'éteindre n'a pas à en donner.
+    if (!quiet && !state.power) phoneStore.set({ toast: message })
     if (!state.server) phoneStore.set({ stateError: message })
     return false
   }
