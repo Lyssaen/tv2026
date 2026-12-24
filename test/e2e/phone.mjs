@@ -8,7 +8,7 @@
  *
  * Ajouter un essai : `scenario('nom', { fixture, … }, async ({ page, … }) => { … })`.
  */
-/* global process, console, setTimeout, URL, document, window, history, localStorage, getComputedStyle, innerHeight, PointerEvent, HTMLMediaElement, HTMLVideoElement, Event, DOMException */
+/* global process, console, setTimeout, URL, document, window, history, localStorage, getComputedStyle, innerHeight, PointerEvent, HTMLMediaElement, HTMLVideoElement, Event, Document, DOMException */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { build } from 'vite'
 import { findHidden, findOverflow, findOverlaps, findSmallTargets } from './phoneChecks.mjs'
-import { LONG_TITLE, startPhoneFixture } from './phoneFixture.mjs'
+import { LONG_TITLE, REFUSALS, startPhoneFixture } from './phoneFixture.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const SHOTS = join(ROOT, 'out/phone-shots')
@@ -618,7 +618,7 @@ scenario('lecture sur le téléphone', PLAYER, async ({ page, fixture }) => {
     'la vidéo vient du même serveur, et se lit dans la page',
     await page.evaluate(
       () =>
-        window.fakeVideo.src === '/hls/essai/index.m3u8' &&
+        /^\/hls\/[\w-]+\/index\.m3u8$/.test(window.fakeVideo.src) &&
         document.querySelector('video').hasAttribute('playsinline')
     )
   )
@@ -1333,7 +1333,7 @@ scenario(
     const asked = gets(fixture, '/api/series').length
     await page.getByRole('button', { name: /Télécharger la saison 1 \(6 épisodes\)/ }).click()
     await button(page, 'Télécharger').click()
-    check('le refus est dit', await appears(page.getByText('Le disque est plein.')))
+    check('le refus est dit', await appears(page.getByText('Aucun identifiant IPTV configuré.')))
     check('la fiche est relue', await received(() => gets(fixture, '/api/series').length > asked))
     check(
       'ce qui est parti le dit',
@@ -2239,11 +2239,11 @@ scenario('recherche dans mes titres', idle, async ({ page }) => {
   check('les titres commencés', await appears(page.getByRole('heading', { name: 'En cours' })))
   check(
     'sans les répéter dans les favoris',
-    (await card(page, /^La Marée haute/).count()) === 1 &&
-      (await page
-        .locator('main')
-        .getByRole('button', { name: /^La Marée haute/ })
-        .count()) === 1
+    // Le fichier du PC est à part, avec sa taille.
+    (await page
+      .locator('main')
+      .getByRole('button', { name: /^La Marée haute(?!.*Go$)/ })
+      .count()) === 1
   )
   await field(page).fill('Sport')
   check('les chaînes favorites', await appears(page.getByRole('heading', { name: 'Favoris' })))
@@ -2440,6 +2440,134 @@ for (const [size, height] of [
     await button(page, 'Fermer').click()
     await page.getByText('En lecture sur la TV').waitFor()
     check('quittée, la page n’écoute plus', (await keyboardListeners(page)) === 0)
+  })
+}
+
+/** Remplace un fichier servi, puis rouvre la page. */
+async function reopen(page, pattern, change) {
+  await page.route(pattern, change)
+  await page.goto(page.url())
+}
+const notStarted = (page) => page.getByRole('alert').filter({ hasText: 'Zapp ne démarre pas' })
+const PAGE_SCRIPT = /\/phone-assets\/index-[^/]+\.js$/
+const js = (body) => (route) => route.fulfill({ body, contentType: 'text/javascript' })
+
+for (const [name, size, allowErrors, pattern, change] of [
+  ['script absent', SIZES[0], /404/, PAGE_SCRIPT, (route) => route.fulfill({ status: 404 })],
+  ['script coupé', PHONE, /ERR_FAILED/, PAGE_SCRIPT, (route) => route.abort()],
+  ['erreur au départ', SIZES[3], /pas encore/, PAGE_SCRIPT, js('throw new Error("pas encore")')],
+  ['syntaxe trop récente', PHONE, /SyntaxError/, PAGE_SCRIPT, js('let = = 1')],
+  [
+    'sans modules',
+    PHONE,
+    undefined,
+    /\/$/,
+    async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text()).replace(/<script type="module"[^>]*><\/script>/, '')
+      await route.fulfill({ response, body })
+    }
+  ]
+]) {
+  scenario(`ne démarre pas : ${name}`, { size, allowErrors }, async ({ page }) => {
+    if (name === 'sans modules') {
+      await page.addInitScript(() => delete window.HTMLScriptElement.prototype.noModule)
+    }
+    // La feuille de style manque aussi : le message se lit sans elle.
+    await page.route(/\/phone-assets\/index-[^/]+\.css$/, (route) =>
+      route.fulfill({ body: '', contentType: 'text/css' })
+    )
+    await reopen(page, pattern, change)
+    check('la page le dit', await appears(notStarted(page)))
+    check('elle dit quoi faire', await page.getByText(/au moins iOS 15.*Chrome 100/).isVisible())
+    await expectSoundLayout(page)
+    await capture(page, `ne-demarre-pas-${name.replaceAll(' ', '-')}`)
+    await page.unrouteAll()
+    if (name !== 'sans modules') {
+      await button(page, 'Réessayer').click()
+      await page.getByText('En lecture sur la TV').waitFor()
+      check('Réessayer rouvre la page', !(await notStarted(page).isVisible()))
+    }
+  })
+}
+
+scenario('démarrage lent : aucun message', { allowErrors: /extension/ }, async ({ page }) => {
+  await page.addInitScript(() => {
+    window.seen = []
+    document.addEventListener('DOMContentLoaded', () => {
+      new window.MutationObserver(() => {
+        if (document.querySelector('[role=alert]')) window.seen.push(document.body.innerText)
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+  })
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  await page.route(PAGE_SCRIPT, async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto(page.url(), { waitUntil: 'commit' })
+  // Une extension du navigateur se trompe pendant ce temps.
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new window.ErrorEvent('error', {
+        message: 'extension',
+        filename: 'safari-extension://x/a.js'
+      })
+    )
+  )
+  await page.waitForTimeout(1500)
+  release()
+  await page.getByText('En lecture sur la TV').waitFor()
+  await page.waitForTimeout(500)
+  const seen = await page.evaluate(() => window.seen)
+  check('le message n’est jamais passé', seen.length === 0, seen[0])
+})
+
+/** Ce que Safari 15.0 et Chrome 100 n'ont pas, retiré du navigateur d'essai et de la feuille. */
+const withoutRecentCss = (css) =>
+  css
+    .replace(/@property [^{]+\{[^}]*\}/g, '')
+    .replaceAll('@supports (color:color-mix(in lab, red, red))', '@supports (color:inconnu)')
+    .replace(/@supports \(\(\(-webkit-hyphens:none\)\)[^{]*\{/, '@supports (color:red){')
+    .replace(/@supports not \(height:\s*100dvh\)/, '@supports (color:red)')
+    .replace(/@supports \((height:\s*100dvh|color:\s*lab\([^)]*\))\)/g, '@supports (color:inconnu)')
+    .replace(/[\w-]+:[^;{}]*(\ddvh|\b(ok)?l(ab|ch)\(|color-mix)[^;{}]*(?=[;}])/g, '')
+    .replace(/(overscroll-behavior|text-wrap):[^;}]*/g, '')
+for (const size of [SIZES[0], PHONE, SIZES[3]]) {
+  scenario('navigateur au plancher', { size }, async ({ page }) => {
+    await page.addInitScript(() => {
+      delete Object.hasOwn
+      delete Object.groupBy
+      delete window.structuredClone
+      delete Array.prototype.at
+      delete Array.prototype.findLast
+      delete window.HTMLElement.prototype.inert
+      delete window.reportError
+      delete window.navigation
+      delete Document.prototype.startViewTransition
+    })
+    let served = ''
+    await reopen(page, /\/phone-assets\/index-[^/]+\.css$/, async (route) => {
+      const response = await route.fetch()
+      served = withoutRecentCss(await response.text())
+      await route.fulfill({ response, body: served })
+    })
+    await page.getByText('En lecture sur la TV').waitFor()
+    check('la feuille est bien réduite', served.length > 20_000 && !/@layer|dvh|lab\(/.test(served))
+    const frame = await page.locator('#root > div > div').boundingBox()
+    check('le cadre prend tout l’écran', frame.height === size.height, String(frame.height))
+    const dock = await page.getByRole('main').boundingBox()
+    check('le contenu défile dedans', dock.y + dock.height <= size.height)
+    await expectSoundLayout(page)
+    await capture(page, 'plancher-accueil')
+    await openFeedback(page)
+    await expectSoundLayout(page, 'feuille')
+    await capture(page, 'plancher-feuille')
+    await closeSheet(page)
+    await openRemote(page)
+    await expectSoundLayout(page, 'télécommande')
+    await capture(page, 'plancher-telecommande')
   })
 }
 
@@ -3798,7 +3926,7 @@ for (const size of SIZES) {
 const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',
   sheet: '[role="dialog"] button + button { margin-top: -50px }',
-  targets: 'nav button { min-height: 30px }',
+  targets: 'nav button { min-height: 30px !important }',
   cutTargets: 'nav { height: 20px; overflow: hidden }',
   overflow: 'body { width: 120vw }',
   wideContent: 'main p { min-width: 900px }',
@@ -3814,6 +3942,412 @@ const TYPES = {
   '.css': 'text/css',
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml'
+}
+
+// --- Quand le PC répond comme le vrai : refus, lenteurs, champs absents. ---
+/** Une promesse à tenir plus tard : ce que le PC attend avant de répondre. */
+function later() {
+  let release
+  const until = new Promise((resolve) => (release = resolve))
+  return { until, release: () => release() }
+}
+const preparing = (page) => page.getByText('Préparation de la vidéo…')
+
+for (const [name, refusal] of [
+  ['le PC sert déjà la TV', REFUSALS.tvUsesPc],
+  ['la TV a la connexion', REFUSALS.tvUsesSource],
+  ['la TV a la conversion', REFUSALS.tvUsesConversion],
+  ['le fournisseur refuse', REFUSALS.provider],
+  ['pas de ffmpeg', REFUSALS.noFfmpeg]
+]) {
+  scenario(
+    `lecture ici refusée : ${name}`,
+    { ...PLAYER, size: SIZES[0], allowErrors: /40\d|50\d/ },
+    async ({ page, fixture }) => {
+      const { until, release } = later()
+      fixture.answer('/api/hls/start', { ...refusal, until })
+      await zapp(page, 'launch', EPISODE, 'phone')
+      check('la préparation se voit', await appears(preparing(page)))
+      await expectSoundLayout(page, 'lecteur-prepare')
+      release()
+      check('le refus se dit, mot pour mot', await appears(page.getByText(refusal.error)))
+      check('… une fois', (await page.getByText(refusal.error).count()) === 1)
+      check('rien n’attend plus', !(await preparing(page).isVisible()))
+      await expectSoundLayout(page, 'lecteur-refuse')
+      check(
+        'rien à arrêter : le PC n’a rien commencé',
+        !posts(fixture).includes('/api/hls/stop'),
+        posts(fixture).join()
+      )
+      await button(page, 'Réessayer').click()
+      await playing(page)
+      check(
+        '« Réessayer » garde la position',
+        sentTo(fixture, '/api/hls/start')[1].startSecs === 2280
+      )
+    }
+  )
+}
+
+scenario(
+  'quitter pendant la préparation',
+  { ...PLAYER, allowErrors: /502/ },
+  async ({ page, fixture }) => {
+    fixture.answer('/api/hls/start', { until: later().until })
+    await zapp(page, 'launch', EPISODE, 'phone')
+    await preparing(page).waitFor()
+    await button(page, 'Fermer').click()
+    check('la page revient', await appears(button(page, 'Menu')))
+    check(
+      'le PC arrête ce qu’il préparait',
+      await received(() => same(sentTo(fixture, '/api/hls/stop'), [{}])),
+      JSON.stringify(sentTo(fixture, '/api/hls/stop'))
+    )
+    await page.waitForTimeout(300)
+    check('sans se plaindre', (await page.locator('[data-toast]').count()) === 0)
+    await zapp(page, 'launch', FILM, 'phone')
+    await playing(page)
+    check('un autre titre part ensuite', sentTo(fixture, '/api/hls/start').at(-1).id === 7)
+    await button(page, 'Fermer').click()
+    check(
+      'prête, la session s’arrête par son nom',
+      await received(() => Boolean(sentTo(fixture, '/api/hls/stop')[1]?.sessionId))
+    )
+  }
+)
+
+scenario(
+  'continuer ici, refusé',
+  { video: 'ok', allowErrors: /409/ },
+  async ({ page, fixture }) => {
+    const { until, release } = later()
+    fixture.answer('/api/hls/start', { ...REFUSALS.tvUsesSource, until })
+    await openRemote(page)
+    await button(page, 'Continuer ici').tap()
+    check('la préparation se voit', await appears(preparing(page)))
+    release()
+    check('le refus se dit', await appears(page.getByText(REFUSALS.tvUsesSource.error)))
+    await expectSoundLayout(page, 'continuer-ici-refuse')
+    await button(page, 'Reprendre sur la TV').click()
+    check(
+      'la TV reprend où elle en était',
+      await received(() => {
+        const body = sentTo(fixture, '/api/play')[0]
+        return body?.id === 204 && body.startSecs === 1752
+      })
+    )
+  }
+)
+
+const connectionLost = (page) => page.getByText('PC injoignable. Nouvelle tentative…')
+scenario(
+  'trop de téléphones sur le direct',
+  { fixture: { tvPlaying: false, retryMs: 2000 }, clock: true, allowErrors: /503|ERR_|Failed/ },
+  async ({ page, fixture }) => {
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    await received(() => fixture.listeners() === 1)
+    fixture.refuseEvents(true)
+    check('le bandeau s’affiche', await appears(connectionLost(page)))
+    // Le navigateur a retenté, reçu 503, et abandonné : seule la page peut le refaire.
+    await page.waitForTimeout(2600)
+    const asked = gets(fixture, '/api/state').length
+    await page.clock.runFor(10_500)
+    check('la page retente seule', await received(() => gets(fixture, '/api/state').length > asked))
+    check('… sans message en plus du bandeau', (await page.locator('[data-toast]').count()) === 0)
+    fixture.refuseEvents(false)
+    await page.clock.runFor(10_500)
+    check('une place se libère : le bandeau part', await vanishes(connectionLost(page)))
+    check('… et le direct revient', fixture.listeners() === 1)
+  }
+)
+
+scenario(
+  'direct muet',
+  { fixture: { tvPlaying: false, retryMs: 2000 }, clock: true },
+  async ({ page, fixture }) => {
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    await received(() => fixture.listeners() === 1)
+    const states = () => gets(fixture, '/api/state').length
+    const before = states()
+    for (let i = 0; i < 4; i++) {
+      await page.clock.runFor(25_000)
+      fixture.sse('ping', {})
+      await page.waitForTimeout(60)
+    }
+    check('un signe toutes les 25 s suffit', states() === before, `${states() - before} relectures`)
+    await page.clock.runFor(51_000)
+    check('40 s sans un signe : la page se rebranche', await received(() => states() > before))
+    check('… une fois', await received(() => fixture.listeners() === 1))
+  }
+)
+
+scenario(
+  'du PC au téléphone',
+  { fixture: { tvPlaying: false, pcPlaying: true }, video: 'ok' },
+  async ({ page, fixture }) => {
+    await openRemote(page)
+    await button(page, 'Continuer ici').tap()
+    await playing(page)
+    check(
+      'le PC s’arrête',
+      same(orders(fixture)[0], { action: 'stop', target: 'pc' }),
+      JSON.stringify(orders(fixture))
+    )
+    await received(() => sentTo(fixture, '/api/hls/start').length)
+    const started = sentTo(fixture, '/api/hls/start')[0]
+    check(
+      'le titre qu’il lisait continue ici',
+      started?.type === 'movie' && started.id === 8 && started.startSecs === 2285,
+      JSON.stringify(started)
+    )
+  }
+)
+
+scenario(
+  'la TV ne dit pas ce qu’elle lit',
+  { ...PLAYER, fixture: { tvPayload: false } },
+  async ({ page, fixture }) => {
+    await zapp(page, 'continueOnPhone', 'samsung')
+    check('la page le dit', await appears(page.getByText(/^Zapp ne sait pas quel titre/)))
+    check('… sans arrêter la TV', orders(fixture).length === 0, JSON.stringify(orders(fixture)))
+    await expectSoundLayout(page, 'tv-sans-titre')
+    await openRemote(page)
+    await button(page, 'Arrêter').waitFor()
+    check('la télécommande ne le propose pas', !(await button(page, 'Continuer ici').count()))
+  }
+)
+
+scenario(
+  'un PC sans ffmpeg ni guide',
+  { fixture: { hls: false, guide: false }, video: 'ok', allowErrors: /50\d/ },
+  async ({ page, fixture }) => {
+    await openRemote(page)
+    await button(page, 'Arrêter').waitFor()
+    check('« Continuer ici » n’est pas proposé', !(await button(page, 'Continuer ici').count()))
+    await button(page, 'Fermer').click()
+    await button(page, 'Direct').click()
+    await button(page, 'Toutes').waitFor()
+    check('pas d’onglet Guide', (await button(page, 'Guide TV').count()) === 0)
+    await openSearch(page)
+    await field(page).fill('match')
+    await appears(page.getByText(/^Aucun/))
+    check(
+      'la recherche n’y renvoie pas',
+      !(await button(page, 'Chercher dans le Guide TV').count())
+    )
+    await button(page, 'Retour').click()
+    await openRefresh(page)
+    check(
+      'ni sa mise à jour',
+      await sheet(page)
+        .getByRole('button', { name: /^Guide/ })
+        .isDisabled()
+    )
+    await closeSheet(page)
+    await button(page, 'Écran de lecture : TV').click()
+    await sheet(page).getByText('Dans VLC', { exact: true }).waitFor()
+    await sheet(page)
+      .getByRole('button', { name: /^Ce téléphone/ })
+      .click()
+    await vanishes(sheet(page))
+    await button(page, 'Accueil').click()
+    await button(page, 'Reprendre').click()
+    check(
+      'sur le téléphone, tout passe par VLC',
+      await appears(sheet(page).getByRole('link', { name: 'Ouvrir dans VLC' }))
+    )
+    check('… sans demander de conversion', !posts(fixture).includes('/api/hls/start'))
+  }
+)
+
+scenario('recherche, les fichiers du PC', idle, async ({ page, fixture }) => {
+  await openSearch(page)
+  const files = page.getByRole('button', { name: /[MG]o$/ })
+  await field(page).fill('maree haute')
+  const film = files.filter({ hasText: 'La Marée haute' })
+  check('un film', await appears(film))
+  await expectSoundLayout(page, 'recherche-fichiers')
+  await film.click()
+  check('… ouvre sa fiche de la bibliothèque', await appears(heading(page, 'La Marée haute')))
+  await button(page, 'Retour').click()
+  await field(page).fill('hauts plateaux')
+  const episode = files.filter({ hasText: 'S02E05' })
+  check('un épisode, trouvé par sa série', await appears(episode))
+  check('… avec son titre', ((await episode.textContent()) ?? '').includes('Avalanche'))
+  await episode.click()
+  await sheet(page).getByRole('button', { name: /^TV/ }).click()
+  check(
+    '… part comme fichier',
+    await received(() => {
+      const body = sentTo(fixture, '/api/play')[0]
+      return body?.type === 'library' && body.id === 3
+    })
+  )
+})
+
+scenario('films, triés et filtrés par le PC', idle, async ({ page }) => {
+  await button(page, 'Films').click()
+  await titles(page).first().waitFor()
+  const shown = () => titles(page).evaluateAll((all) => all.map((el) => el.textContent))
+  await page.getByRole('combobox', { name: 'Trier' }).selectOption('name:asc')
+  check(
+    'de A à Z',
+    await until(page, () =>
+      /^Contre-marée 1(?!\d)/.test(document.querySelector('main .grid button')?.textContent)
+    ),
+    (await shown())[0]
+  )
+  await page.getByRole('combobox', { name: 'Trier' }).selectOption('rating:desc')
+  check(
+    'le mieux noté d’abord',
+    await until(page, () =>
+      document.querySelector('main .grid button')?.textContent.startsWith('Trois Sommets')
+    ),
+    (await shown())[0]
+  )
+  await button(page, 'ST FR').click()
+  await until(page, () =>
+    document.querySelector('main .grid button')?.textContent.includes('VOSTFR')
+  )
+  const subtitled = await shown()
+  check(
+    'sous-titrés seulement',
+    subtitled.length > 5 && subtitled.every((text) => text.includes('VOSTFR')),
+    subtitled.find((text) => !text.includes('VOSTFR'))
+  )
+  await button(page, 'VF').click()
+  check(
+    'aucun film en français sous-titré : la page le dit',
+    await appears(page.getByText('Aucun titre avec ces filtres.'))
+  )
+})
+
+scenario(
+  'catégories sans nombre',
+  { fixture: { tvPlaying: false, counts: false } },
+  async ({ page }) => {
+    await button(page, 'Films').click()
+    await button(page, 'Catégorie : Toutes les catégories').click()
+    const row = sheet(page).getByRole('button', { name: /^Aventure/ })
+    await row.waitFor()
+    const text = await sheet(page).textContent()
+    check(
+      'ni « null » ni « 0 film »',
+      !/null|NaN|undefined|\d+ films?/.test(text),
+      text.slice(0, 90)
+    )
+    await expectSoundLayout(page, 'categories-sans-nombre')
+    await row.click()
+    check('elle se choisit', await appears(button(page, 'Catégorie : Aventure')))
+  }
+)
+
+scenario(
+  'reprises d’une source disparue',
+  { fixture: { tvPlaying: false, defaultRows: true }, allowErrors: /404/ },
+  async ({ page, fixture }) => {
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    check(
+      'les autres chaînes disent leur programme',
+      await appears(page.getByText('Minuit rue Basse, jusqu’à'))
+    )
+    check(
+      '… sans demander la chaîne perdue',
+      !refsAsked(fixture)
+        .flat()
+        .some((ref) => ref.startsWith('default:')),
+      JSON.stringify(refsAsked(fixture))
+    )
+    await openMine(page)
+    await card(page, /^Marée ancienne/).click()
+    check(
+      'la fiche dit pourquoi',
+      await appears(page.getByText('Film introuvable dans le catalogue.'))
+    )
+    await expectSoundLayout(page, 'fiche-source-disparue')
+    await button(page, 'Retour').click()
+    check('… et on en revient', await appears(card(page, /^Marée ancienne/)))
+  }
+)
+
+scenario(
+  'source principale « default »',
+  { fixture: { tvPlaying: false, masterId: 'default' } },
+  async ({ page, fixture }) => {
+    check('le direct dit son programme', await appears(page.getByText('Minuit rue Basse, jusqu’à')))
+    check(
+      'l’étoile d’une chaîne reprise est la bonne',
+      await button(page, 'Retirer Ciné Sept des favoris').isVisible()
+    )
+    await openMine(page)
+    await card(page, /^La Marée haute/).click()
+    check('une reprise ouvre sa fiche', await appears(heading(page, 'La Marée haute')))
+    check('… sans dire sa source', !(await page.getByText(/^Source :/).count()))
+    await page.getByRole('button', { name: /^Reprendre à/ }).click()
+    check(
+      'elle part dans sa source',
+      await received(() => sentTo(fixture, '/api/play')[0]?.sourceId === 'a')
+    )
+  }
+)
+
+scenario(
+  'favori d’un titre disparu',
+  { ...idle, allowErrors: /404/ },
+  async ({ page, fixture }) => {
+    await button(page, 'Direct').click()
+    await button(page, 'Toutes').click()
+    await button(page, 'Retirer Sport Douze des favoris').click()
+    const add = button(page, 'Ajouter Sport Douze aux favoris')
+    check('retirée', await appears(add))
+    await noToast(page)
+    fixture.dropChannel(212)
+    await add.click()
+    check('la remettre est refusé, et dit', await appears(page.getByText('Chaîne introuvable.')))
+    check('l’étoile revient à la vérité', await appears(add))
+    await expectSoundLayout(page, 'favori-refuse')
+  }
+)
+
+for (const [name, refusal] of [
+  ['sans dossier', REFUSALS.noFolder],
+  ['sans compte', REFUSALS.noAccount]
+]) {
+  scenario(
+    `téléchargement refusé, ${name}`,
+    { ...idle, allowErrors: /400/ },
+    async ({ page, fixture }) => {
+      fixture.answer('/api/download', refusal)
+      await card(page, /^Trois Sommets/).click()
+      await button(page, 'Télécharger').click()
+      check('la page dit pourquoi', await appears(page.getByText(refusal.error)))
+      await expectSoundLayout(page, `telechargement-refuse-${name.replace(' ', '-')}`)
+      check('le bouton reste', await button(page, 'Télécharger').isEnabled())
+      await button(page, 'Télécharger').click()
+      check('il se retente', await appears(page.getByText('En file', { exact: true })))
+    }
+  )
+}
+
+for (const [path, name, open] of [
+  ['/api/movie', 'un film', (page) => card(page, /^Trois Sommets/).click()],
+  ['/api/series', 'une série', (page) => card(page, /^Marée basse/).click()]
+]) {
+  scenario(
+    `fiche en échec, ${name}`,
+    { ...idle, allowErrors: /500/ },
+    async ({ page, fixture }) => {
+      fixture.answer(path, REFUSALS.internal)
+      await open(page)
+      check('la page le dit', await appears(page.getByText('Erreur interne.')))
+      await expectSoundLayout(page, `fiche-echec-${name.split(' ')[1]}`)
+      await button(page, 'Réessayer').click()
+      check(
+        '… et se relit',
+        await appears(page.getByRole('button', { name: /^(Regarder|Reprendre l’épisode)/ }))
+      )
+    }
+  )
 }
 
 /** La galerie des composants, construite comme la page mais jamais livrée. */

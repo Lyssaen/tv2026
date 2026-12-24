@@ -7,6 +7,7 @@
  * les types tout seul, dès la 22.18) : elles ne peuvent pas s'en écarter.
  */
 /* global console, Buffer, URL, structuredClone */
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { loadPhoneBundle, PHONE_CSP } from '../../src/main/remoteServer/phoneBundle.ts'
@@ -62,6 +63,36 @@ const PC_ACTIONS = new Set([
   'previous'
 ])
 
+/** Les refus de `RemoteServer`, mot pour mot. */
+export const REFUSALS = {
+  tvUsesPc: {
+    status: 409,
+    error:
+      'La TV utilise déjà la connexion IPTV. Arrête la lecture sur la TV, ou télécharge la vidéo pour regarder à deux en même temps.'
+  },
+  tvUsesSource: {
+    status: 409,
+    error:
+      'La TV utilise déjà cette connexion IPTV. Arrête la lecture sur la TV, télécharge la vidéo ou utilise ta deuxième source.'
+  },
+  tvUsesConversion: {
+    status: 409,
+    error:
+      'La TV utilise déjà la conversion vidéo du PC. Arrête la lecture sur la TV, ou utilise VLC pour un fichier de la bibliothèque.'
+  },
+  provider: { status: 502, error: 'Flux indisponible auprès du fournisseur.' },
+  noFfmpeg: {
+    status: 503,
+    error: 'ffmpeg introuvable sur ce PC. Installe ffmpeg ou utilise « Ouvrir dans VLC ».'
+  },
+  noFolder: {
+    status: 400,
+    error: 'Aucun dossier de téléchargement configuré dans TV2026 (Réglages → Téléchargements).'
+  },
+  noAccount: { status: 400, error: 'Aucun identifiant IPTV configuré.' },
+  internal: { status: 500, error: 'Erreur interne.' }
+}
+
 const MIN = 60
 const HOUR = 3600
 const now = () => Math.floor(Date.now() / 1000)
@@ -110,7 +141,7 @@ const CATEGORIES = [
 ]
 
 /**
- * @param {{ tvOnline?: boolean, tvPlaying?: boolean, pcPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number, orphanEpisode?: boolean, canPowerOff?: boolean, oneSource?: boolean, noRelay?: boolean }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, pcPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number, orphanEpisode?: boolean, canPowerOff?: boolean, oneSource?: boolean, noRelay?: boolean, hls?: boolean, guide?: boolean, tvPayload?: boolean, counts?: boolean, defaultRows?: boolean, masterId?: string, retryMs?: number }} [options]
  *   `mix` : la page s'ouvre sur les deux sources.
  *   `noGuide` : le guide est vide jusqu'à `endGuideRefresh()`.
  *   `extraChannels` : des chaînes en plus, pour faire défiler « Toutes ».
@@ -118,6 +149,12 @@ const CATEGORIES = [
  *   `canPowerOff` : faux, le PC n'est pas sous Windows. `oneSource` : une seule connexion.
  *   `noRelay` : les retours ne partent pas, le PC donne le lien GitHub.
  *   `orphanEpisode` : la dernière reprise est un épisode sans série, avec son fichier.
+ *   `hls` : faux, le PC n'a pas ffmpeg. `guide` : faux, il n'a pas de guide TV.
+ *   `tvPayload` : faux, la TV ne dit pas quel titre elle lit.
+ *   `counts` : faux, les catégories sont sans nombre de titres.
+ *   `defaultRows` : des reprises d'une source « default », que le PC n'a plus.
+ *   `masterId` : le nom de la source principale, « default » sur une installation simple.
+ *   `retryMs` : le délai de reconnexion annoncé par `/events` ; 2000 sur le vrai PC.
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
 export async function startPhoneFixture({
@@ -135,7 +172,14 @@ export async function startPhoneFixture({
   orphanEpisode = false,
   canPowerOff = true,
   oneSource = false,
-  noRelay = false
+  noRelay = false,
+  hls = true,
+  guide = true,
+  tvPayload = true,
+  counts = true,
+  defaultRows = false,
+  masterId = 'a',
+  retryMs = 300
 } = {}) {
   const bundle = loadPhoneBundle(PHONE_OUT)
   if (!bundle) throw new Error('out/phone est absent : lance « npm run build:phone ».')
@@ -144,6 +188,9 @@ export async function startPhoneFixture({
   const calls = []
   const streams = new Set()
   const extras = new Map()
+  /** Par route, les réponses à donner à la place : voir `answer`. */
+  const planned = new Map()
+  let refuseEvents = false
 
   const t = (title) => (longTitles ? LONG_TITLE : title)
   const poster = (n) => (longTitles ? null : `/fixture/poster-${n}.svg`)
@@ -289,7 +336,9 @@ export async function startPhoneFixture({
             durationSecs: 3136,
             audioTrack: 'Français',
             subtitleTrack: null,
-            payload: { type: 'episode', id: 204, seriesId: 3, sourceId: 'a' }
+            ...(tvPayload
+              ? { payload: { type: 'episode', id: 204, seriesId: 3, sourceId: 'a' } }
+              : {})
           }
         : {
             active: false,
@@ -300,8 +349,7 @@ export async function startPhoneFixture({
             positionSecs: 0,
             durationSecs: 0,
             audioTrack: null,
-            subtitleTrack: null,
-            payload: null
+            subtitleTrack: null
           }
   }
   /** @type {import('../../src/shared/types/player').PlayerStatus} */
@@ -326,6 +374,13 @@ export async function startPhoneFixture({
         }
       : {})
   }
+  /**
+   * Le titre lancé d'un téléphone et que le PC lit encore.
+   * @type {import('../../src/shared/types/phoneApi').MediaPayload | null}
+   */
+  let pcPayload = pcPlaying ? { type: 'movie', id: 8, sourceId: 'a' } : null
+  /** La conversion en cours : sans `sessionId`, elle se prépare. */
+  let conversion = null
   /** @type {import('../../src/shared/types/phoneApi').RefreshState} */
   let refresh = {
     running: false,
@@ -336,8 +391,15 @@ export async function startPhoneFixture({
     finishedAt: null
   }
 
+  /** La source principale s'appelle « a » ici et `masterId` sur le réseau. */
+  const toWire = (data) =>
+    JSON.stringify(data, (key, value) =>
+      value === 'a' && (key === 'sourceId' || key === 'id') ? masterId : value
+    )
+  const fromWire = (source) => (source === masterId ? 'a' : source)
+  const eventText = (event, data) => `event: ${event}\ndata: ${toWire(data)}\n\n`
   function sse(event, data) {
-    for (const res of streams) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    for (const res of streams) res.write(eventText(event, data))
   }
 
   class HttpError extends Error {
@@ -371,18 +433,69 @@ export async function startPhoneFixture({
     return t('Souvenirs de juillet')
   }
 
+  const inLang = (query) => (i) => {
+    const audio = query.get('audio')
+    const known = ['fr', 'vo', 'multi'].includes(audio)
+    return (!known || i.lang === audio) && (query.get('subFr') !== '1' || Boolean(i.subFr))
+  }
+  /** Le tri demandé, ou celui du type : un tri inconnu ne compte pas. */
+  const sortOf = (kind, query) => {
+    const recent = { movie: 'addedAt', series: 'lastModified', live: 'number' }[kind]
+    const allowed = kind === 'live' ? ['name', recent] : ['name', recent, 'rating', 'year']
+    const asked = query.get('sortBy')
+    const sortBy = allowed.includes(asked) ? asked : recent
+    const dir = query.get('sortDir')
+    const natural = sortBy === 'name' || kind === 'live' ? 'asc' : 'desc'
+    return { sortBy, sortDir: ['asc', 'desc'].includes(dir) ? dir : natural }
+  }
+  /** En place. Le catalogue inventé est écrit du plus récent au plus ancien. */
+  const sortTitles = (items, sortBy, sortDir) => {
+    if (sortBy === 'addedAt' || sortBy === 'lastModified') {
+      return sortDir === 'desc' ? items : items.reverse()
+    }
+    const way = sortDir === 'asc' ? 1 : -1
+    return items.sort((a, b) =>
+      sortBy === 'name'
+        ? way * plain(a.title).localeCompare(plain(b.title), 'fr')
+        : way * ((a[sortBy] ?? 0) - (b[sortBy] ?? 0))
+    )
+  }
+  /** Les fichiers du PC, comme `/api/search` les rend. */
+  const libraryFiles = () => {
+    const { movies: films, series: shows, others } = GET['/api/library']()
+    const file = { streamId: null, seriesId: null, seriesName: null, season: null, episode: null }
+    return [
+      ...films.map(({ libraryId, streamId, source, title, image, sizeBytes }) => ({
+        ...file,
+        ...{ libraryId, kind: /** @type {const} */ ('movie'), source, streamId, title },
+        ...{ image, sizeBytes }
+      })),
+      ...shows.flatMap((show) =>
+        show.episodes.map(({ libraryId, streamId, season, episode, title, sizeBytes }) => ({
+          ...{ libraryId, kind: /** @type {const} */ ('episode'), streamId, title },
+          ...{ source: /** @type {const} */ ('download'), season, episode, sizeBytes },
+          ...{ seriesId: show.seriesId, seriesName: show.title, image: show.image }
+        }))
+      ),
+      ...others.map(({ libraryId, kind, source, seriesName, title, image, sizeBytes }) => ({
+        ...file,
+        ...{ libraryId, kind, source, seriesName, title, image, sizeBytes }
+      }))
+    ]
+  }
+
   // --- Réponses. ---
   /** @type {Reads} */
   const GET = {
     '/api/state': () => ({
       player,
-      pcPayload: null,
+      pcPayload: player.state === 'idle' ? (pcPayload = null) : pcPayload,
       tizen: tv,
       refresh,
       platform: canPowerOff ? 'win32' : 'linux',
       canPowerOff,
-      hlsAvailable: true,
-      guideAvailable: true,
+      hlsAvailable: hls,
+      guideAvailable: guide,
       connections: oneSource ? connections.slice(0, 1) : connections,
       defaultSourceScope: mix ? 'mix' : 'master',
       counts: {
@@ -394,6 +507,32 @@ export async function startPhoneFixture({
     }),
     '/api/resume': () => ({
       items: list([
+        ...(defaultRows
+          ? [
+              {
+                kind: /** @type {const} */ ('live'),
+                id: 212,
+                seriesId: null,
+                sourceId: 'default',
+                title: t('Sport Douze'),
+                image: null,
+                positionSecs: 0,
+                durationSecs: null,
+                local: false
+              },
+              {
+                kind: /** @type {const} */ ('movie'),
+                id: 7,
+                seriesId: null,
+                sourceId: 'default',
+                title: t('Marée ancienne'),
+                image: poster(4),
+                positionSecs: 900,
+                durationSecs: 6000,
+                local: false
+              }
+            ]
+          : []),
         ...(orphanEpisode
           ? [
               {
@@ -572,13 +711,13 @@ export async function startPhoneFixture({
       return {
         movies: pick('movie', [...movies, ...gone]),
         series: pick('series', series),
-        live: pick('live', channels)
+        live: pick('live', [...channels, ...gone])
       }
     },
     '/api/browse': (query) => {
       const kind = query.get('kind') || 'movie'
       const all = { movie: movies, series, live: channels }[kind]
-      if (!all) throw new HttpError(400, 'Type de catalogue invalide.')
+      if (!all) throw new HttpError(400, 'Type invalide (movie, series ou live).')
       const scoped = all.filter(inScope(query))
       // Une catégorie est source + id.
       const keyOf = (i) => `${i.sourceId}:${i.categoryId}`
@@ -586,19 +725,22 @@ export async function startPhoneFixture({
       const items = scoped.filter(
         (i) =>
           (!query.get('categoryId') || i.categoryId === query.get('categoryId')) &&
-          (!query.get('categorySource') || i.sourceId === query.get('categorySource'))
+          (!query.get('categorySource') || i.sourceId === query.get('categorySource')) &&
+          (kind === 'live' || inLang(query)(i))
       )
-      const page = Number(query.get('page') || 1)
-      const pageSize = Number(query.get('pageSize') || 30)
+      const { sortBy, sortDir } = sortOf(kind, query)
+      sortTitles(items, sortBy, sortDir)
+      const page = Math.max(1, Number(query.get('page') || 1))
+      const pageSize = Math.min(60, Number(query.get('pageSize') || 30))
       return {
         kind,
-        sortBy: query.get('sortBy') || (kind === 'live' ? 'number' : 'addedAt'),
-        sortDir: query.get('sortDir') || 'desc',
+        sortBy,
+        sortDir,
         categories: [...groups].map(([key, i]) => ({
           id: i.categoryId,
           sourceId: i.sourceId,
           name: i.categoryName,
-          count: scoped.filter((other) => keyOf(other) === key).length
+          count: counts ? scoped.filter((other) => keyOf(other) === key).length : null
         })),
         total: items.length,
         page,
@@ -615,35 +757,21 @@ export async function startPhoneFixture({
       const asked = query.get('scope') || 'all'
       const scope = ['movie', 'series', 'live', 'library'].includes(asked) ? asked : 'all'
       const page = Math.max(1, Number(query.get('page') || 1))
-      const pageSize = Number(query.get('pageSize') || (scope === 'all' ? 20 : 30))
+      const pageSize = Math.min(60, Number(query.get('pageSize') || (scope === 'all' ? 20 : 30)))
       const words = q.split(' ').filter(Boolean)
       const named = (title) => words.every((w) => plain(title).includes(w))
-      const audio = query.get('audio')
-      const inLang = (i) =>
-        (!audio || i.lang === audio) && (query.get('subFr') !== '1' || Boolean(i.subFr))
-      const hit = (items) => (q ? items.filter(inScope(query)).filter((i) => named(i.title)) : [])
+      const hit = (kind, items) => {
+        const hits = q ? items.filter(inScope(query)).filter((i) => named(i.title)) : []
+        const { sortBy, sortDir } = sortOf(kind, query)
+        return sortTitles(hits, sortBy, sortDir)
+      }
       const found = {
-        movie: hit(movies).filter(inLang),
-        series: hit(series).filter(inLang),
-        live: hit(channels),
-        library:
-          q && !empty && named(t('Souvenirs de juillet'))
-            ? [
-                {
-                  libraryId: 4,
-                  kind: 'recording',
-                  source: 'recording',
-                  streamId: null,
-                  seriesId: null,
-                  seriesName: null,
-                  season: null,
-                  episode: null,
-                  title: t('Souvenirs de juillet'),
-                  image: null,
-                  sizeBytes: 700_000_000
-                }
-              ]
-            : []
+        movie: hit('movie', movies).filter(inLang(query)),
+        series: hit('series', series).filter(inLang(query)),
+        live: hit('live', channels),
+        library: q
+          ? libraryFiles().filter((file) => named(`${file.title} ${file.seriesName ?? ''}`))
+          : []
       }
       const slice = (type) => {
         if (scope !== 'all' && scope !== type) return []
@@ -685,6 +813,7 @@ export async function startPhoneFixture({
       }
     },
     '/api/guide/search': (query) => {
+      if (!guide) throw new HttpError(503, 'Recherche dans le guide TV indisponible.')
       // Sous 2 caractères, le vrai serveur ne cherche pas.
       const none = guideEmpty || empty || (query.get('q') || '').trim().length < 2
       const air = (c) => ({
@@ -716,8 +845,8 @@ export async function startPhoneFixture({
               }
             ],
         truncated: false,
-        guideFetchedAt: guideEmpty || empty ? null : Date.now() - HOUR * 1000,
-        guideProgrammes: guideEmpty || empty ? 0 : 1200
+        guideFetchedAt: none ? null : Date.now() - HOUR * 1000,
+        guideProgrammes: none ? 0 : 1200
       }
     },
     '/api/for-you': () => ({
@@ -777,7 +906,8 @@ export async function startPhoneFixture({
       }
     },
     '/api/movie': (query) => {
-      const m = find(movies, Number(query.get('id')), query.get('sourceId'), 'Film introuvable.')
+      const id = Number(query.get('id'))
+      const m = find(movies, id, query.get('sourceId'), 'Film introuvable dans le catalogue.')
       return {
         id: m.id,
         sourceId: m.sourceId,
@@ -834,6 +964,8 @@ export async function startPhoneFixture({
         sse('tizen', tv)
         return { ok: true, target: 'samsung', title, kind: 'stream' }
       }
+      const { type, id, seriesId, sourceId } = body
+      pcPayload = { type, id, ...(seriesId ? { seriesId } : {}), sourceId: sourceId || 'a' }
       player = { ...player, state: 'playing', source: 'stream', title, durationSecs: 6720 }
       sse('player', player)
       return { ok: true, target: 'pc', title, kind: 'stream' }
@@ -846,25 +978,37 @@ export async function startPhoneFixture({
       title: titleOf(body),
       local: false
     }),
-    '/api/hls/start': (body) => ({
-      ok: true,
-      sessionId: 'essai',
-      client: 'safari',
-      title: titleOf(body),
-      local: false,
-      live: body.type === 'live',
-      startSecs: body.startSecs ?? 0,
-      durationSecs: body.type === 'live' ? null : 6720,
-      videoMode: 'copy-ts',
-      audioTracks: [
-        { audioOrder: 0, language: 'fre', title: 'Français', codec: 'aac', channels: 2 },
-        { audioOrder: 1, language: 'eng', title: 'Anglais', codec: 'aac', channels: 2 }
-      ],
-      selectedAudio: body.audioOrder ?? 0,
-      playlistPath: '/hls/essai/index.m3u8',
-      playlistUrl: `${url}/hls/essai/index.m3u8`
-    }),
-    '/api/hls/stop': () => ({ ok: true, stopped: true }),
+    '/api/hls/start': (body) => {
+      if (!hls) throw new HttpError(REFUSALS.noFfmpeg.status, REFUSALS.noFfmpeg.error)
+      const title = titleOf(body)
+      const sessionId = randomUUID()
+      conversion = { sessionId }
+      return {
+        ok: true,
+        sessionId,
+        client: 'safari',
+        title,
+        local: false,
+        live: body.type === 'live',
+        startSecs: body.startSecs ?? 0,
+        durationSecs: body.type === 'live' ? null : 6720,
+        videoMode: 'copy-ts',
+        audioTracks: [
+          { audioOrder: 0, language: 'fre', title: 'Français', codec: 'aac', channels: 2 },
+          { audioOrder: 1, language: 'eng', title: 'Anglais', codec: 'aac', channels: 2 }
+        ],
+        selectedAudio: body.audioOrder ?? 0,
+        playlistPath: `/hls/${sessionId}/index.m3u8`,
+        playlistUrl: `${url}/hls/${sessionId}/index.m3u8`
+      }
+    },
+    // Nommé, il n'arrête que cette session ; sans nom, même celle qui se prépare.
+    '/api/hls/stop': ({ sessionId }) => {
+      if (sessionId && conversion?.sessionId !== sessionId) return { ok: true, stopped: false }
+      conversion?.interrupt?.()
+      conversion = null
+      return { ok: true, stopped: true }
+    },
     '/api/progress': () => ({ ok: true }),
     // Comme le vrai serveur : l'action et la valeur sont contrôlées, sur la TV après
     // sa présence.
@@ -933,6 +1077,12 @@ export async function startPhoneFixture({
       return { ok: true, target: body.target === 'samsung' ? 'samsung' : 'pc' }
     },
     '/api/favorite': (body) => {
+      const all = { movie: movies, series, live: channels }[body.kind]
+      if (!all || !(body.id > 0)) throw new HttpError(400, 'Favori invalide.')
+      if (body.favorite) {
+        const what = { movie: 'Film', series: 'Série', live: 'Chaîne' }[body.kind]
+        find(all, body.id, body.sourceId, `${what} introuvable.`)
+      }
       const key = `${body.kind}:${body.sourceId || 'a'}:${body.id}`
       if (body.favorite) favorites.add(key)
       else favorites.delete(key)
@@ -946,7 +1096,7 @@ export async function startPhoneFixture({
         const added = all.filter((e) => !e.local && !e.queued)
         if (seasonStops) {
           added.slice(0, 2).forEach((e) => queuedEpisodes.add(e.id))
-          throw new HttpError(400, 'Le disque est plein.')
+          throw new HttpError(REFUSALS.noAccount.status, REFUSALS.noAccount.error)
         }
         added.forEach((e) => queuedEpisodes.add(e.id))
         return { ok: true, added: added.length, skipped: all.length - added.length }
@@ -956,6 +1106,9 @@ export async function startPhoneFixture({
     '/api/refresh': (body) => {
       if (!['all', 'movie', 'series', 'live', 'guide'].includes(body.target)) {
         throw new HttpError(400, 'Cible de mise à jour invalide (all, movie, series, live, guide).')
+      }
+      if (body.target === 'guide' && !guide) {
+        throw new HttpError(503, 'Mise à jour du guide TV indisponible.')
       }
       if (refresh.running) {
         throw new HttpError(409, 'Une mise à jour des catalogues est déjà en cours.')
@@ -1050,11 +1203,15 @@ export async function startPhoneFixture({
     if (pathname === '/apple-touch-icon.png' || pathname === '/favicon.ico')
       return send(res, 200, 'image/png', '')
     if (pathname === '/events') {
+      if (refuseEvents) {
+        const error = 'Trop de télécommandes connectées simultanément.'
+        return send(res, 503, 'application/json; charset=utf-8', JSON.stringify({ error }))
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-store'
       })
-      res.write('retry: 300\n\n')
+      res.write(`retry: ${retryMs}\n\n`)
       streams.add(res)
       res.on('close', () => streams.delete(res))
       for (const [event, data] of [
@@ -1062,13 +1219,13 @@ export async function startPhoneFixture({
         ['refresh', refresh],
         ['tizen', tv]
       ]) {
-        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+        res.write(eventText(event, data))
       }
       return
     }
 
     const json = (status, body) =>
-      send(res, status, 'application/json; charset=utf-8', JSON.stringify(body), {
+      send(res, status, 'application/json; charset=utf-8', toWire(body), {
         'Cache-Control': 'no-store'
       })
     const chunks = []
@@ -1083,9 +1240,26 @@ export async function startPhoneFixture({
         body
       })
     }
+    if (body.sourceId) body.sourceId = fromWire(body.sourceId)
+    for (const [key, value] of [...searchParams]) {
+      if (/source$/i.test(key) || key === 'sourceId') searchParams.set(key, fromWire(value))
+    }
+    const refs = searchParams.getAll('ch').map((ref) => ref.split(':'))
+    searchParams.delete('ch')
+    refs.forEach(([source, id]) => searchParams.append('ch', `${fromWire(source)}:${id}`))
     const route = (req.method === 'POST' ? POST : GET)[pathname]
     if (!route) return json(404, { error: 'Route inconnue.' })
     if (fails(pathname)) return json(500, { error: 'Erreur interne.' })
+    const plan = planned.get(pathname)?.shift()
+    if (plan) {
+      // Une conversion qui se prépare s'arrête avant sa réponse.
+      const starting = pathname === '/api/hls/start' ? {} : null
+      const interrupted = new Promise((resolve) => starting && (starting.interrupt = resolve))
+      if (starting) conversion = starting
+      const stopped = await Promise.race([plan.until, interrupted.then(() => true)])
+      if (stopped === true) return json(502, { error: 'Session interrompue.' })
+      if (plan.status) return json(plan.status, { error: plan.error })
+    }
     try {
       return json(
         pathname === '/api/refresh' ? 202 : 200,
@@ -1125,6 +1299,11 @@ export async function startPhoneFixture({
         ...Array.from({ length: count }, (_, i) => movie(900 + i, 'a', `Nouveauté ${i + 1}`, 1))
       )
     },
+    /** Le fournisseur retire une chaîne de la source principale. */
+    dropChannel(id) {
+      const at = channels.findIndex((c) => c.id === id && c.sourceId === 'a')
+      gone.push(...channels.splice(at, 1))
+    },
     /** La mise à jour du guide finit : il a des programmes. */
     endGuideRefresh() {
       guideEmpty = false
@@ -1136,8 +1315,22 @@ export async function startPhoneFixture({
       refresh = { ...refresh, ...patch }
       sse('refresh', refresh)
     },
-    /** Envoie un événement du direct : `player`, `tizen` ou `refresh`. */
+    /** Envoie un événement du direct : `player`, `tizen`, `refresh` ou `ping`. */
     sse,
+    /**
+     * La prochaine demande sur `path` : attend `until`, puis refuse avec `status` et
+     * `error` (voir `REFUSALS`), ou sans eux répond comme d'habitude.
+     */
+    answer(path, plan) {
+      planned.set(path, [...(planned.get(path) ?? []), plan])
+    },
+    /** `/events` : 503 comme avec trop de téléphones, et coupe ceux qui sont là. */
+    refuseEvents(refused) {
+      refuseEvents = refused
+      if (refused) streams.forEach((res) => res.end())
+    },
+    /** Les pages branchées sur le direct. */
+    listeners: () => streams.size,
     /** Le PC disparaît, puis revient à la même adresse. */
     pause: stop,
     resume: listen,
