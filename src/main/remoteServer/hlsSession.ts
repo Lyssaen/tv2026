@@ -399,7 +399,7 @@ export class HlsTranscodeManager {
     if (!ffmpegBin) {
       input.onReleaseLock?.()
       throw new Error(
-        'ffmpeg introuvable sur ce PC. Installez ffmpeg ou utilisez « Ouvrir dans VLC ».'
+        'ffmpeg introuvable sur ce PC. Installe ffmpeg ou utilise « Ouvrir dans VLC ».'
       )
     }
 

@@ -957,7 +957,7 @@ export async function startPhoneFixture({
     },
     '/api/feedback': (body) => {
       if ((body.message ?? '').trim().length < 5)
-        throw new HttpError(400, 'Veuillez décrire votre retour (5 caractères minimum).')
+        throw new HttpError(400, 'Décris ton retour (5 caractères minimum).')
       const fallbackUrl = 'https://github.com/exemple/tv2026/issues/new?title=Retour'
       return noRelay
         ? {

@@ -112,12 +112,20 @@ import {
 } from './auth'
 import { HlsTranscodeManager, needsTizenAudioTranscode, probeLocalMedia } from './hlsSession'
 import { loadTvOtaBundle, signTizenOtaBundle } from './tizenBundle'
-import { APPLE_TOUCH_ICON_180_PNG, PWA_ICON_512_PNG } from './iconPng'
+import {
+  APPLE_TOUCH_ICON_180_PNG,
+  APPLE_TOUCH_ICON_URL,
+  PWA_ICON_512_PNG,
+  PWA_ICON_512_URL,
+  PWA_ICON_MASKABLE_512_PNG,
+  PWA_ICON_MASKABLE_URL
+} from './iconPng'
 import { PHONE_CSP, type PhoneBundle } from './phoneBundle'
 import { createLiveNow, type ChannelRef } from './liveNow'
 import { proxyUpstreamMedia, safeUrlMediaFilename, serveLocalMediaFile } from './mediaStream'
 import { VodBufferManager } from './vodBuffer'
-import { renderMobileAppHtml, renderUnpairedHtml } from './mobileAppHtml'
+import { renderMobileAppHtml } from './mobileAppHtml'
+import { renderUnpairedHtml } from './unpairedHtml'
 import { pickLanUrls } from './network'
 import { renderQrSvg } from './qrSvg'
 import { cleanRating, sanitizeRemoteImage } from './sanitize'
@@ -537,6 +545,13 @@ function buildHtmlCsp(nonce: string): string {
     "form-action 'self'"
   ].join('; ')
 }
+
+/** Les icônes publiques du téléphone, par chemin (la version `?v=` n'y compte pas). */
+const PHONE_ICONS = new Map([
+  ['/apple-touch-icon.png', APPLE_TOUCH_ICON_180_PNG],
+  ['/icon-512.png', PWA_ICON_512_PNG],
+  ['/icon-maskable-512.png', PWA_ICON_MASKABLE_512_PNG]
+])
 
 function sendHtml(
   res: ServerResponse,
@@ -1495,24 +1510,15 @@ export class RemoteServer {
     const token = this.tokenStore.getToken()
 
     // 1. Public PWA icons (opaque PNGs for iOS Home Screen & Web App Manifest)
-    if (method === 'GET' && path === '/apple-touch-icon.png') {
+    const icon = method === 'GET' ? PHONE_ICONS.get(path) : undefined
+    if (icon) {
       res.writeHead(200, {
         'Content-Type': 'image/png',
-        'Content-Length': String(APPLE_TOUCH_ICON_180_PNG.length),
+        'Content-Length': String(icon.length),
         'Cache-Control': 'public, max-age=86400',
         'X-Content-Type-Options': 'nosniff'
       })
-      res.end(APPLE_TOUCH_ICON_180_PNG)
-      return
-    }
-    if (method === 'GET' && path === '/icon-512.png') {
-      res.writeHead(200, {
-        'Content-Type': 'image/png',
-        'Content-Length': String(PWA_ICON_512_PNG.length),
-        'Cache-Control': 'public, max-age=86400',
-        'X-Content-Type-Options': 'nosniff'
-      })
-      res.end(PWA_ICON_512_PNG)
+      res.end(icon)
       return
     }
 
@@ -1542,7 +1548,7 @@ export class RemoteServer {
         sendHtml(
           res,
           403,
-          renderUnpairedHtml('QR code expiré ou invalide. Scannez le nouveau QR code dans TV2026.', nonce),
+          renderUnpairedHtml('QR code expiré ou invalide. Scanne le nouveau QR code dans TV2026.', nonce),
           undefined,
           nonce
         )
@@ -1565,7 +1571,7 @@ export class RemoteServer {
       const rate = this.pinLimiter.check(clientKey)
       if (!rate.allowed) {
         sendJson(res, 429, {
-          error: `Trop de tentatives. Réessayez dans ${rate.retryAfterSecs} s.`
+          error: `Trop de tentatives. Réessaie dans ${rate.retryAfterSecs} s.`
         })
         return
       }
@@ -1581,7 +1587,7 @@ export class RemoteServer {
       if (!isValidPairingPin(pin, token)) {
         this.pinLimiter.recordFailure(clientKey)
         deps.log('warn', `Télécommande /pair-pin : code PIN incorrect (${clientKey})`)
-        sendJson(res, 403, { error: 'Code PIN incorrect. Vérifiez le code à 6 chiffres dans TV2026.' })
+        sendJson(res, 403, { error: 'Code PIN incorrect. Vérifie le code à 6 chiffres dans TV2026.' })
         return
       }
       this.pinLimiter.reset(clientKey)
@@ -1612,17 +1618,18 @@ export class RemoteServer {
     //     pairingToken) ONLY for cookie-authenticated Safari sessions (never Bearer clients).
     if (method === 'GET' && path === '/manifest.webmanifest') {
       const manifest = {
-        name: 'TV2026',
-        short_name: 'TV2026',
-        description: 'Télécommande & lecteur LAN TV2026',
+        name: 'Zapp',
+        short_name: 'Zapp',
+        description: 'Zapp sur téléphone : télécommande et lecteur sur le réseau local',
         start_url: cookieAuthed ? `/?pair=${encodeURIComponent(derivePwaLaunchToken(token))}` : '/',
         scope: '/',
         display: 'standalone',
         background_color: '#100d18',
         theme_color: '#100d18',
         icons: [
-          { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
-          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+          { src: APPLE_TOUCH_ICON_URL, sizes: '180x180', type: 'image/png', purpose: 'any' },
+          { src: PWA_ICON_512_URL, sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: PWA_ICON_MASKABLE_URL, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ]
       }
       res.writeHead(200, {
@@ -1695,7 +1702,7 @@ export class RemoteServer {
 
     // 3. Everything else requires a valid paired session cookie
     if (!authed) {
-      sendJson(res, 401, { error: 'Appareil non appairé. Scannez le QR code dans TV2026.' })
+      sendJson(res, 401, { error: 'Appareil non appairé. Scanne le QR code dans TV2026.' })
       return
     }
 
@@ -1738,7 +1745,7 @@ export class RemoteServer {
     const reason =
       pairParam === null
         ? undefined
-        : 'Le QR code a changé dans TV2026. Saisissez le nouveau code à 6 chiffres affiché dans Réglages → Application.'
+        : 'Le QR code a changé dans TV2026. Saisis le nouveau code à 6 chiffres affiché dans Réglages → Application.'
     sendHtml(res, 200, renderUnpairedHtml(reason, nonce), undefined, nonce)
   }
 
@@ -3016,7 +3023,7 @@ export class RemoteServer {
         throw {
           status: 503,
           message:
-            'ffmpeg introuvable sur ce PC. Installez ffmpeg ou utilisez « Ouvrir dans VLC ».'
+            'ffmpeg introuvable sur ce PC. Installe ffmpeg ou utilise « Ouvrir dans VLC ».'
         } satisfies HttpError
       }
       const body = await readJsonBody(req)
@@ -3507,7 +3514,7 @@ export class RemoteServer {
       const body = await readJsonBody(req)
       const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : ''
       if (message.length < 5) {
-        throw { status: 400, message: 'Veuillez décrire votre retour (5 caractères minimum).' } satisfies HttpError
+        throw { status: 400, message: 'Décris ton retour (5 caractères minimum).' } satisfies HttpError
       }
       const rawCat = typeof body.category === 'string' ? body.category : 'other'
       const category =

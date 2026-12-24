@@ -12,112 +12,8 @@
  *  - Resilient SSE reconnection on visibilitychange/pageshow/online + 40s ping watchdog.
  */
 
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
-  )
-}
-
-/** Shown when a browser opens `/` without a valid paired session cookie. */
-export function renderUnpairedHtml(message?: string, cspNonce?: string): string {
-  const nonceAttr = cspNonce ? ` nonce="${escapeHtml(cspNonce)}"` : ''
-  const msg = escapeHtml(
-    message ??
-      'Scannez le QR code dans TV2026 (Réglages → Application) ou saisissez le code PIN à 6 chiffres affiché sur le PC.'
-  )
-  return `<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#0b0d12" />
-<meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="TV2026" />
-<link rel="manifest" href="/manifest.webmanifest" />
-<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-<title>TV2026 — Appairage</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0; min-height: 100dvh; background: #0b0d12; color: #f1f5f9;
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    display: grid; place-items: center;
-    padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px);
-    background-image:
-      radial-gradient(600px 400px at 85% 0%, rgba(99,102,241,0.16), transparent 60%),
-      radial-gradient(500px 400px at 0% 100%, rgba(56,189,248,0.1), transparent 60%);
-  }
-  .card {
-    max-width: 360px; width: 100%; background: #141720;
-    border: 1px solid rgba(255,255,255,0.1); border-radius: 20px;
-    padding: 26px 20px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-  }
-  .icon { font-size: 38px; margin-bottom: 10px; }
-  h1 { margin: 0 0 8px; font-size: 20px; font-weight: 700; }
-  p { margin: 0 0 18px; font-size: 14.5px; line-height: 1.5; color: #94a3b8; }
-  .pin-form { display: flex; flex-direction: column; gap: 10px; }
-  .pin-input {
-    width: 100%; height: 52px; border-radius: 12px; text-align: center;
-    font-size: 24px; font-weight: 700; letter-spacing: 0.3em; padding: 0 12px;
-    background: #0b0d12; color: #f1f5f9; border: 1px solid rgba(255,255,255,0.16); outline: none;
-  }
-  .pin-input:focus { border-color: #6366f1; box-shadow: 0 0 0 2px rgba(99,102,241,0.3); }
-  .pin-btn {
-    width: 100%; min-height: 48px; border-radius: 12px; border: none;
-    background: #6366f1; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
-  }
-  .pin-btn:disabled { opacity: 0.55; }
-  .pin-err { margin: 8px 0 0; font-size: 13px; color: #fca5a5; min-height: 18px; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="icon">📱</div>
-    <h1>Appairage TV2026</h1>
-    <p>${msg}</p>
-    <form class="pin-form" id="pinForm" autocomplete="off">
-      <input class="pin-input" id="pinInput" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" aria-label="Code PIN à 6 chiffres" required />
-      <button class="pin-btn" id="pinBtn" type="submit">Connecter cet appareil</button>
-    </form>
-    <div class="pin-err" id="pinErr" role="alert"></div>
-  </div>
-<script${nonceAttr}>
-const f = document.getElementById('pinForm');
-const inp = document.getElementById('pinInput');
-const btn = document.getElementById('pinBtn');
-const err = document.getElementById('pinErr');
-inp.oninput = () => { inp.value = inp.value.replace(/[^0-9]/g, '').slice(0, 6); };
-f.onsubmit = async (e) => {
-  e.preventDefault();
-  const pin = inp.value.trim();
-  if (pin.length !== 6) { err.textContent = 'Saisissez les 6 chiffres affichés dans TV2026.'; return; }
-  btn.disabled = true;
-  err.textContent = '';
-  try {
-    const r = await fetch('/pair-pin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin })
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      err.textContent = data.error || 'Code PIN incorrect.';
-      btn.disabled = false;
-      return;
-    }
-    location.replace('/');
-  } catch {
-    err.textContent = 'PC injoignable — vérifiez le Wi-Fi et que TV2026 est ouvert.';
-    btn.disabled = false;
-  }
-};
-</script>
-</body>
-</html>`
-}
+import { APPLE_TOUCH_ICON_URL } from './iconPng'
+import { escapeHtml } from './unpairedHtml'
 
 /** Full interactive mobile remote + catalogue + iPhone player PWA. */
 export function renderMobileAppHtml(cspNonce?: string): string {
@@ -127,14 +23,14 @@ export function renderMobileAppHtml(cspNonce?: string): string {
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#0b0d12" />
+<meta name="theme-color" content="#100d18" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="TV2026" />
+<meta name="apple-mobile-web-app-title" content="Zapp" />
 <link rel="manifest" href="/manifest.webmanifest" />
-<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-<title>TV2026</title>
+<link rel="apple-touch-icon" href="${APPLE_TOUCH_ICON_URL}" />
+<title>Zapp</title>
 <style>
   :root {
     color-scheme: dark;
