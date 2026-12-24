@@ -136,11 +136,12 @@ function AllChannels({ favorites }: { favorites: FavoriteEntry[] | null }): Reac
               className="flex flex-col"
               onNearEnd={list.more}
             >
-              {({ id, sourceId, title, image, number }) => {
+              {({ id, sourceId, sourceName, title, image, number }) => {
                 const entry: FavoriteEntry = {
                   kind: 'live',
                   id,
                   sourceId,
+                  sourceName,
                   title,
                   image,
                   available: true

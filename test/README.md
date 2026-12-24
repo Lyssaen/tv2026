@@ -40,6 +40,13 @@ une panne simulée, le Journal, la taille sur la fiche et l'affiche, l'ouverture
 des fiches depuis les Téléchargements et les Nouveautés. Il faut un affichage
 (sous WSL : WSLg, `DISPLAY=:0`). Pas lancé par la CI.
 
+## La page du téléphone (`pnpm test:phone`)
+
+`test/e2e/phone.mjs` construit la page Zapp puis l'ouvre dans un navigateur masqué,
+contre un PC inventé (`test/e2e/phoneFixture.mjs`) : aucune fenêtre, aucun
+fournisseur. `PHONE_ONLY="recherche"` ne lance que les essais dont le nom contient
+ce texte. Pas lancé par la CI.
+
 ## Hors périmètre (tests d'intégration, à part)
 
 Ces modules sont fortement couplés à des dépendances natives / runtime et

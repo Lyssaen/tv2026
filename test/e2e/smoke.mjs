@@ -645,6 +645,17 @@ try {
     const pair = await fetch(localPair, { redirect: 'manual' })
     const cookie = (pair.headers.get('set-cookie') ?? '').split(';')[0]
     check('Télécommande téléphone : /pair délivre le cookie et redirige', pair.status === 302 && cookie.startsWith('tv2026_remote='))
+    const home = await fetch(`${localBase}/`, { headers: { Cookie: cookie } })
+    const script = /<script[^>]* src="(\/phone-assets\/[^"]+\.js)"/.exec(await home.text())?.[1]
+    check('Télécommande téléphone : / sert la page Zapp', home.status === 200 && Boolean(script), `HTTP ${home.status}`)
+    const asset = script ? await fetch(`${localBase}${script}`) : null
+    check(
+      'Télécommande téléphone : son script est servi par l’app construite',
+      asset?.status === 200 && /javascript/.test(asset.headers.get('content-type') ?? ''),
+      asset ? `HTTP ${asset.status}` : 'aucun script'
+    )
+    const former = await fetch(`${localBase}/zapp`, { redirect: 'manual' })
+    check('Télécommande téléphone : /zapp renvoie à /', former.status === 302 && former.headers.get('location') === '/')
     const srch = await (await fetch(`${localBase}/api/search?q=elephant`, { headers: { Cookie: cookie } })).json()
     check('Télécommande téléphone : recherche catalogue réelle', srch.movies?.some((m) => /Éléphant bleu/.test(m.title)))
     await fetch(`${localBase}/api/tv-search`, {

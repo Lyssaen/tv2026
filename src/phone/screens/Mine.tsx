@@ -117,11 +117,12 @@ function Resume(): ReactElement {
       {channels.length > 0 && (
         <div className="mt-[22px] first:mt-0">
           <Block title="Chaînes récentes">
-            {channels.map(({ id, sourceId, title, image }) => {
+            {channels.map(({ id, sourceId, sourceName, title, image }) => {
               const entry: FavoriteEntry = {
                 kind: 'live',
                 id,
                 sourceId,
+                sourceName,
                 title,
                 image,
                 available: true

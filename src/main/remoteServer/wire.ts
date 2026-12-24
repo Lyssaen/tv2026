@@ -37,11 +37,13 @@ import { loadPhoneBundle } from './phoneBundle'
 import { remoteServer } from './RemoteServer'
 
 export function wireRemoteServer(emit: EventEmitterFn): void {
+  const phoneBundle = loadPhoneBundle()
+  if (!phoneBundle) appLog.warn('remote', 'Page Zapp du téléphone absente (out/phone).')
   remoteServer.setUserDataDir(app.getPath('userData'))
   remoteServer.attach({
     platform: process.platform,
     emit,
-    phoneBundle: loadPhoneBundle(),
+    phoneBundle,
     getForbiddenUrlTokens: () => connectionsStore.getAllForbiddenTokens(),
     log: (level, message) => appLog[level]('remote', message),
 

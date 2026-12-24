@@ -120,11 +120,10 @@ import {
   PWA_ICON_MASKABLE_512_PNG,
   PWA_ICON_MASKABLE_URL
 } from './iconPng'
-import { PHONE_CSP, type PhoneBundle } from './phoneBundle'
+import { MISSING_PHONE_PAGE, PHONE_CSP, type PhoneBundle } from './phoneBundle'
 import { createLiveNow, type ChannelRef } from './liveNow'
 import { proxyUpstreamMedia, safeUrlMediaFilename, serveLocalMediaFile } from './mediaStream'
 import { VodBufferManager } from './vodBuffer'
-import { renderMobileAppHtml } from './mobileAppHtml'
 import { renderUnpairedHtml } from './unpairedHtml'
 import { pickLanUrls } from './network'
 import { renderQrSvg } from './qrSvg'
@@ -1641,25 +1640,21 @@ export class RemoteServer {
       return
     }
 
-    // 2. Phone pages: `/` and `/zapp` share pairing and sliding cookie.
+    // 2. The phone page.
     if (method === 'GET' && path === '/') {
       this.servePairedPage(res, url, token, authed, (headers) => {
-        const nonce = randomBytes(16).toString('base64url')
-        sendHtml(res, 200, renderMobileAppHtml(nonce), headers, nonce)
+        const bundle = deps.phoneBundle
+        sendHtml(res, bundle ? 200 : 503, bundle?.indexHtml ?? MISSING_PHONE_PAGE, {
+          ...headers,
+          'Content-Security-Policy': PHONE_CSP
+        })
       })
       return
     }
+    // Its address while it was being built. `?pair=` is kept: it may be the only proof of pairing.
     if (method === 'GET' && path === '/zapp') {
-      this.servePairedPage(res, url, token, authed, (headers) => {
-        const bundle = deps.phoneBundle
-        sendHtml(
-          res,
-          bundle ? 200 : 503,
-          bundle?.indexHtml ??
-            'La page Zapp n’est pas construite. Lance « npm run build:phone », puis relance TV2026.',
-          { ...headers, 'Content-Security-Policy': PHONE_CSP }
-        )
-      })
+      res.writeHead(302, { Location: `/${url.search}`, 'Cache-Control': 'no-store' })
+      res.end()
       return
     }
 

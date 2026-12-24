@@ -26,7 +26,7 @@ export function LiveRow({
   favorite?: boolean
 }): ReactElement {
   useSending()
-  const { title, image, available } = entry
+  const { title, image, available, sourceName } = entry
   return (
     // `data-ch` : voir `useVisibleChannels`.
     <div data-ch={available ? channelKey(entry) : undefined}>
@@ -34,6 +34,7 @@ export function LiveRow({
         channel={{ title, image, number }}
         now={now}
         even={even}
+        source={sourceName}
         note={available ? undefined : 'Indisponible'}
         favorite={favorite}
         onPlay={() => {

@@ -14,8 +14,8 @@ export function homeLive(
 ): FavoriteEntry[] | null {
   const recent = (resume ?? [])
     .filter((item) => item.kind === 'live')
-    .map(({ id, sourceId, title, image }): FavoriteEntry => {
-      return { kind: 'live', id, sourceId, title, image, available: true }
+    .map(({ id, sourceId, sourceName, title, image }): FavoriteEntry => {
+      return { kind: 'live', id, sourceId, sourceName, title, image, available: true }
     })
   if (recent.length > 0) return recent.slice(0, LIVE_COUNT)
   return favorites && favorites.filter((f) => f.available).slice(0, LIVE_COUNT)

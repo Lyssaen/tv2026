@@ -4,6 +4,8 @@ import { Badge } from '@renderer/components/ui/Badge'
 import { cn } from '@renderer/components/ui/cn'
 import { ProgressBar } from '@renderer/components/ui/ProgressBar'
 
+const ON_POSTER = 'bg-black/75! px-1.5! whitespace-nowrap text-gray-100!'
+
 /** Une affiche et son titre. Prend la largeur de sa case (`TitleGrid`, `Rail`). */
 export function TitleCard({
   title,
@@ -11,6 +13,8 @@ export function TitleCard({
   caption,
   progress,
   badge,
+  lang,
+  rating,
   even = false,
   onOpen
 }: {
@@ -22,10 +26,14 @@ export function TitleCard({
   progress?: number
   /** Posée sur l'affiche, sur une ligne. */
   badge?: string
+  /** Au bas de l'affiche : « VF », « VOSTFR »… et la note sur 10. */
+  lang?: string | null
+  rating?: number | null
   /** Toujours deux lignes de titre : toutes les cartes ont la même hauteur. */
   even?: boolean
   onOpen: () => void
 }): ReactElement {
+  const score = rating && rating > 0 ? `★ ${rating.toFixed(1).replace('.', ',')}` : null
   return (
     <button
       type="button"
@@ -53,9 +61,15 @@ export function TitleCard({
           {caption}
         </span>
       )}
+      {(lang || score) && (
+        <span className="absolute inset-x-0 top-0 flex aspect-[2/3] flex-wrap content-end justify-between gap-1 p-1">
+          {lang ? <Badge className={ON_POSTER}>{lang}</Badge> : <span />}
+          {score && <Badge className={ON_POSTER}>{score}</Badge>}
+        </span>
+      )}
       {badge && (
         <span className="absolute inset-x-1.5 top-1.5 flex">
-          <Badge className="max-w-full bg-black/75! text-gray-100!">
+          <Badge className={cn('max-w-full', ON_POSTER)}>
             <span className="truncate">{badge}</span>
           </Badge>
         </span>

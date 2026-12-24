@@ -83,14 +83,14 @@ const scenarios = []
 /**
  * Un essai a son PC inventé, sa page ouverte et son contexte neuf.
  * - `fixture` : options de `startPhoneFixture`
- * - `size` : une de `SIZES` ; `path` : `/zapp` ou une page de la galerie
+ * - `size` : une de `SIZES` ; `path` : `/` ou une page de la galerie
  * - `clock` : l'heure du navigateur obéit à `page.clock`
  * - `video` : la page croit lire le HLS, voir `fakeVideo` ; `'blocked'` : pas sans geste ;
  *   `'none'` : elle ne le lit pas
  * - `allowErrors` : les erreurs de console attendues, en expression régulière
  */
 function scenario(name, options, run) {
-  scenarios.push({ name, run, size: PHONE, path: '/zapp', fixture: {}, ...options })
+  scenarios.push({ name, run, size: PHONE, path: '/', fixture: {}, ...options })
 }
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -197,7 +197,7 @@ for (const longTitles of [false, true]) {
 }
 
 scenario('navigation', {}, async ({ page, fixture }) => {
-  const address = `${fixture.url}/zapp`
+  const address = `${fixture.url}/`
   const length = await page.evaluate(() => history.length)
   for (const name of ['Films', 'Séries', 'Direct']) await button(page, name).click()
   check(
@@ -982,6 +982,7 @@ const openMine = async (page, tab) => {
   if (tab) await button(page, tab).click()
 }
 const card = (page, name) => page.locator('main').getByRole('button', { name }).first()
+const seasonChip = (page, n) => page.getByRole('button', { name: new RegExp(`^Saison ${n}`) })
 const heading = (page, name) => page.getByRole('heading', { level: 1, name, exact: true })
 const scrollTop = (page) => page.evaluate(() => document.querySelector('main').scrollTop)
 const scrollDown = (page, to) =>
@@ -1032,7 +1033,7 @@ for (const longTitles of [false, true]) {
       await card(page, /Reste 23 min/).click()
       await page.getByText('Saison 2').first().waitFor()
       await shots(page, `serie-${kind}`)
-      await button(page, 'Saison 1').click()
+      await seasonChip(page, 1).click()
       await page.getByRole('button', { name: /Télécharger la saison 1/ }).click()
       await page.getByText('Télécharger 6 épisodes ?').waitFor()
       await shots(page, `serie-confirmation-${kind}`)
@@ -1141,8 +1142,10 @@ scenario('fiche d’une série', { fixture: { tvPlaying: false } }, async ({ pag
   check(
     'ouverte sur la saison et l’épisode à reprendre',
     (await appears(button(page, 'Reprendre l’épisode 4 sur la TV'))) &&
-      (await button(page, 'Saison 2').getAttribute('aria-pressed')) === 'true'
+      (await seasonChip(page, 2).getAttribute('aria-pressed')) === 'true'
   )
+  check('une saison toute vue le dit', await appears(button(page, 'Saison 1, vue')))
+  check('pas une saison entamée', (await button(page, 'Saison 2').count()) === 1)
   check(
     'l’épisode sur le PC le dit',
     (await page.getByText('Sur le PC : l’épisode 5').count()) === 1
@@ -1174,7 +1177,7 @@ scenario('fiche d’une série', { fixture: { tvPlaying: false } }, async ({ pag
     })
   )
 
-  await button(page, 'Saison 1').click()
+  await seasonChip(page, 1).click()
   await page.getByRole('button', { name: /Télécharger la saison 1 \(6 épisodes\)/ }).click()
   check('au-delà de trois, on confirme', await appears(page.getByText('Télécharger 6 épisodes ?')))
   check('rien n’est parti', sentTo(fixture, '/api/download').length === 1)
@@ -1195,7 +1198,7 @@ scenario('fiche d’une série', { fixture: { tvPlaying: false } }, async ({ pag
   await card(page, /^Les Hauts Plateaux/).click()
   check(
     'en revenant, la saison choisie est gardée',
-    (await button(page, 'Saison 1').getAttribute('aria-pressed')) === 'true'
+    (await seasonChip(page, 1).getAttribute('aria-pressed')) === 'true'
   )
 })
 
@@ -1205,7 +1208,7 @@ scenario(
   async ({ page, fixture }) => {
     await openMine(page)
     await card(page, /^Les Hauts Plateaux/).click()
-    await button(page, 'Saison 1').click()
+    await seasonChip(page, 1).click()
     const asked = gets(fixture, '/api/series').length
     await page.getByRole('button', { name: /Télécharger la saison 1 \(6 épisodes\)/ }).click()
     await button(page, 'Télécharger').click()
@@ -1260,10 +1263,10 @@ scenario(
     await openMine(page)
     await card(page, /^Les Hauts Plateaux/).click()
     await heading(page, 'Les Hauts Plateaux').waitFor()
-    const season = (n) => button(page, `Saison ${n}`).getAttribute('aria-pressed')
+    const season = (n) => seasonChip(page, n).getAttribute('aria-pressed')
     check('d’abord la saison 2', (await season(2)) === 'true')
     // Un appui d’avant ne doit pas cacher ce qui a été regardé ensuite.
-    await button(page, 'Saison 2').click()
+    await seasonChip(page, 2).click()
     await button(page, 'Retour').click()
     // Depuis, la saison 1 a été reprise sur la TV.
     await page.route('**/api/series?**', async (route) => {
@@ -1541,7 +1544,7 @@ scenario('films, chargement continu', idle, async ({ page, fixture }) => {
   )
   const rendered = await titles(page).count()
   check('seuls les titres proches sont rendus', rendered < 60, `${rendered} sur 129`)
-  const last = card(page, /^Contre-marée 126$/)
+  const last = card(page, /^Contre-marée 126(?!\d)/)
   check('le dernier titre est là', await appears(last))
   const top = await button(page, 'Remonter en haut').boundingBox()
   const bottom = await last.boundingBox()
@@ -1579,7 +1582,7 @@ scenario(
     await titles(page).first().waitFor()
     await scrollDown(page)
     check('il propose de réessayer', await appears(button(page, 'Réessayer')))
-    check('ce qui est chargé reste', await appears(card(page, /^Contre-marée 26$/)))
+    check('ce qui est chargé reste', await appears(card(page, /^Contre-marée 26(?!\d)/)))
     await button(page, 'Réessayer').click()
     check('la suite arrive', await received(() => browsed(fixture).includes('2')))
     check('sans message', await vanishes(button(page, 'Réessayer')))
@@ -1808,7 +1811,7 @@ scenario(
     await page.goto('about:blank')
     const from = fixture.calls.length
     const since = (path) => fixture.calls.slice(from).filter((c) => c.path === path)
-    await page.goto(`${fixture.url}/zapp`)
+    await page.goto(`${fixture.url}/`)
     await button(page, 'Réessayer').waitFor()
     check('« Pour toi » le dit', await page.getByText('Erreur interne.').first().isVisible())
     check('… sans demander avec une source supposée', since('/api/for-you').length === 0)
@@ -1871,6 +1874,58 @@ scenario('direct', idle, async ({ page, fixture }) => {
 })
 
 scenario(
+  'deux sources, la même chaîne',
+  { fixture: { tvPlaying: false, mix: true } },
+  async ({ page, fixture }) => {
+    await button(page, 'Direct').click()
+    await button(page, 'Toutes').click()
+    const other = page.getByRole('button', { name: /^1 ?Chaîne Une ?Secondaire/ })
+    check('celle de l’autre source la nomme', await appears(other))
+    check(
+      'pas celle de la principale',
+      (await page.getByRole('button', { name: /^1 ?Chaîne Une/ }).count()) === 2 &&
+        (await page.getByText('Secondaire', { exact: true }).count()) === 1
+    )
+    await page
+      .getByText(/jusqu’à/)
+      .last()
+      .waitFor()
+    await expectSoundLayout(page, 'direct-deux-sources')
+    await other.click()
+    check(
+      'c’est bien elle qui part',
+      await received(() => sentTo(fixture, '/api/play')[0]?.sourceId === 'b')
+    )
+    await openSearch(page)
+    await field(page).fill('Chaîne Une')
+    check(
+      'la recherche aussi la nomme',
+      await appears(page.getByRole('button', { name: /^Chaîne Une ?Secondaire/ }))
+    )
+  }
+)
+
+scenario('films, langue et note sur l’affiche', { ...idle, size: SIZES[0] }, async ({ page }) => {
+  await button(page, 'Films').click()
+  const shown = card(page, /^La Marée haute/)
+  await shown.waitFor()
+  check(
+    'langue et note',
+    /VF.*★ 7,8/.test(await shown.innerText().then((t) => t.replace(/\s+/g, ' ')))
+  )
+  const unknown = await card(page, /^Minuit rue Basse/).innerText()
+  check('sans langue connue, la note seule', !/V[FO]/.test(unknown) && unknown.includes('★ 7,8'))
+  await openSearch(page)
+  await field(page).fill('Contre-marée 6')
+  check('la recherche aussi', await appears(card(page, /^Contre-marée 6 ?.*VOSTFR/)))
+  const note = await card(page, /^Contre-marée 6(?!\d)/)
+    .getByText(/★/)
+    .boundingBox()
+  check('la note tient sur une ligne', note.height < 20, `${note.height} px`)
+  await expectSoundLayout(page, 'affiche-vostfr')
+})
+
+scenario(
   'direct, favorites en échec',
   { fixture: { tvPlaying: false, failing: ['/api/favorites'] }, allowErrors: /500/ },
   async ({ page }) => {
@@ -1923,9 +1978,20 @@ scenario('guide', idle, async ({ page, fixture }) => {
   await button(page, 'Ce soir').click()
   check('en cours', await appears(page.getByRole('heading', { name: 'En cours' })))
   check('… et à venir', await page.getByRole('heading', { name: 'À venir' }).isVisible())
+  check('la taille du guide', await appears(page.getByText(/^1\s200 programmes dans le guide\.$/)))
   check('le raccourci part au PC', gets(fixture, '/api/guide/search')[0]?.q === 'Ce soir')
   await page.getByRole('button', { name: /^Sport Douze/ }).click()
   check('sa chaîne se lance', await received(() => sentTo(fixture, '/api/play')[0]?.id === 212))
+  await page.route('**/api/guide/search?*', async (route) => {
+    const reply = await route.fetch()
+    await route.fulfill({ response: reply, json: { ...(await reply.json()), hits: [] } })
+  })
+  await page.getByRole('searchbox', { name: 'Chercher un programme' }).fill('Curling')
+  check('rien trouvé', await appears(page.getByText('Aucun programme pour « Curling ».')))
+  check(
+    '… dans un guide qui n’est pas vide',
+    await appears(page.getByText(/programmes dans le guide/))
+  )
 })
 
 scenario('guide vide', { fixture: { empty: true } }, async ({ page, fixture }) => {

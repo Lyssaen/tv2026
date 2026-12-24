@@ -134,7 +134,7 @@ export function buildGithubIssueFallbackUrl(opts: {
   const labels = cat.label === 'feedback' ? 'feedback' : `feedback,${cat.label}`
   const body =
     opts.markdown.length > 3200
-      ? `${opts.markdown.slice(0, 3150)}\n\n_(extrait tronqué — copiez le rapport complet si besoin)_`
+      ? `${opts.markdown.slice(0, 3150)}\n\n_(extrait tronqué — copie le rapport complet si besoin)_`
       : opts.markdown
   const params = new URLSearchParams({
     title: issueTitle,

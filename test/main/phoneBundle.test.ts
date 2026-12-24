@@ -12,7 +12,9 @@ let dir: string
 let base: string
 let cookie: string
 let pairUrl: string
+let pin: string
 let srv: RemoteServer
+const log = vi.fn()
 
 /** Les routes de la page ne lisent ni les dépôts ni le lecteur. */
 function makeDeps(phoneBundle: RemoteServerDeps['phoneBundle']): RemoteServerDeps {
@@ -20,9 +22,15 @@ function makeDeps(phoneBundle: RemoteServerDeps['phoneBundle']): RemoteServerDep
     platform: 'win32',
     emit: vi.fn(),
     getForbiddenUrlTokens: () => [],
-    log: vi.fn(),
+    log,
     phoneBundle
   } as unknown as RemoteServerDeps
+}
+
+/** L'adresse qu'une page posée sur l'écran d'accueil garde. */
+async function launchPath(): Promise<string> {
+  const res = await fetch(`${base}/manifest.webmanifest`, { headers: { cookie } })
+  return ((await res.json()) as { start_url: string }).start_url
 }
 
 beforeAll(async () => {
@@ -39,6 +47,7 @@ beforeAll(async () => {
   const st = await srv.configure({ enabled: true, port: 0 })
   base = st.baseUrl!
   pairUrl = st.pairUrl!
+  pin = st.pairingPin!
   const paired = await fetch(pairUrl, { redirect: 'manual' })
   cookie = paired.headers.get('set-cookie')!.split(';')[0]!
 })
@@ -65,32 +74,68 @@ describe('page Zapp du téléphone', () => {
     )
   })
 
-  it('sert /zapp aux téléphones appairés seulement', async () => {
-    const anon = await fetch(`${base}/zapp`)
+  it('sert / aux téléphones appairés seulement', async () => {
+    const anon = await fetch(`${base}/`)
     expect(await anon.text()).toContain('id="pinForm"')
     expect(anon.headers.get('set-cookie')).toBeNull()
+    // La page d'appairage garde sa propre CSP, à jeton unique.
+    expect(anon.headers.get('content-security-policy')).toMatch(/script-src 'nonce-[^']+'/)
 
-    const ok = await fetch(`${base}/zapp`, { headers: { cookie } })
+    const ok = await fetch(`${base}/`, { headers: { cookie } })
     expect(ok.status).toBe(200)
     expect(await ok.text()).toBe(INDEX)
+    expect(ok.headers.get('content-type')).toBe('text/html; charset=utf-8')
     expect(ok.headers.get('content-security-policy')).toBe(PHONE_CSP)
     expect(ok.headers.get('cache-control')).toBe('no-store')
     expect(ok.headers.get('set-cookie')).toContain(`Max-Age=${COOKIE_MAX_AGE_SECS}`)
   })
 
-  it('appaire par jeton de lancement comme /', async () => {
-    const man = (await (
-      await fetch(`${base}/manifest.webmanifest`, { headers: { cookie } })
-    ).json()) as { start_url: string }
-    const launch = new URL(man.start_url, base).search
-
-    const ok = await fetch(`${base}/zapp${launch}`)
+  it('appaire par jeton de lancement', async () => {
+    const ok = await fetch(`${base}${await launchPath()}`)
     expect(await ok.text()).toBe(INDEX)
+    expect(ok.headers.get('content-security-policy')).toBe(PHONE_CSP)
     expect(ok.headers.get('set-cookie')).toContain(`Max-Age=${COOKIE_MAX_AGE_SECS}`)
 
-    const stale = await fetch(`${base}/zapp?pair=perime`)
+    const stale = await fetch(`${base}/?pair=perime`)
     expect(await stale.text()).toContain('Le QR code a changé')
     expect(stale.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('garde les téléphones appairés avant la bascule', async () => {
+    // Jeton, cookie et jeton de lancement tels que la version d'avant les produisait.
+    const token = 'jeton-d-essai-0123456789abcdefgh'
+    const data = mkdtempSync(join(tmpdir(), 'zapp-ancien-'))
+    writeFileSync(join(data, 'remote-token.json'), JSON.stringify({ token }))
+    const old = new RemoteServer(data, '127.0.0.1')
+    try {
+      old.attach(makeDeps(loadPhoneBundle(dir)))
+      const { baseUrl } = await old.configure({ enabled: true, port: 0 })
+      const before = 'tv2026_remote=m3uL1tFq7Wm3qm9adSrdKzI1zXuZ3RUUsvyyXlbzk2w'
+      const page = await fetch(`${baseUrl}/`, { headers: { cookie: before } })
+      expect(await page.text()).toBe(INDEX)
+      expect(page.headers.get('set-cookie')).toContain(before)
+      const icon = await fetch(`${baseUrl}/?pair=r1xYo_nv9eu7bGalZfSaHpOp7JAvHJnFJoT3d3XPYb0`)
+      expect(await icon.text()).toBe(INDEX)
+      const qr = await fetch(`${baseUrl}/pair?t=${token}`, { redirect: 'manual' })
+      expect([qr.status, qr.headers.get('location')]).toEqual([302, '/'])
+    } finally {
+      await old.stop()
+      rmSync(data, { recursive: true, force: true })
+    }
+  })
+
+  it('renvoie /zapp vers /, sans perdre le jeton ni l’écrire au journal', async () => {
+    const go = (path: string, headers = {}) =>
+      fetch(`${base}${path}`, { headers, redirect: 'manual' })
+    const plain = await go('/zapp', { cookie })
+    expect([plain.status, plain.headers.get('location')]).toEqual([302, '/'])
+    expect(plain.headers.get('cache-control')).toBe('no-store')
+    const launch = await launchPath()
+    const withToken = await go(launch.replace('/?', '/zapp?'))
+    expect([withToken.status, withToken.headers.get('location')]).toEqual([302, launch])
+    // Suivie, l'adresse gardée d'un essai ouvre la page.
+    expect(await (await fetch(`${base}${launch.replace('/?', '/zapp?')}`)).text()).toBe(INDEX)
+    expect(log).not.toHaveBeenCalled()
   })
 
   it('sert les fichiers avec un cache long, et rien d’autre', async () => {
@@ -104,11 +149,30 @@ describe('page Zapp du téléphone', () => {
       expect((await fetch(`${base}/phone-assets/${p}`)).status).toBe(404)
   })
 
-  it('explique quoi faire si la page n’est pas construite', async () => {
+  it('sans la page construite, l’explique et laisse appairer', async () => {
     srv.attach(makeDeps(null))
-    const res = await fetch(`${base}/zapp`, { headers: { cookie } })
+    const res = await fetch(`${base}/`, { headers: { cookie } })
     expect(res.status).toBe(503)
-    expect(await res.text()).toContain('npm run build:phone')
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(res.headers.get('content-security-policy')).toBe(PHONE_CSP)
+    const html = await res.text()
+    expect(html).toContain('<h1>Zapp ne peut pas s’ouvrir</h1>')
+    expect(html).toContain('Réinstalle TV2026')
+    expect(html).toContain('npm run build:phone')
+    expect(html).toContain('<a href="/">')
+    // Rien que la CSP bloquerait.
+    expect(html).not.toMatch(/<style|<script|style=/)
     expect((await fetch(`${base}/phone-assets/app-abc.js`)).status).toBe(404)
+
+    // Un nouvel appareil voit la page d'appairage, et s'appaire ; la TV aussi.
+    expect(await (await fetch(`${base}/`)).text()).toContain('id="pinForm"')
+    expect((await fetch(pairUrl, { redirect: 'manual' })).status).toBe(302)
+    const tv = await fetch(`${base}/pair-pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin, bearer: true })
+    })
+    expect(tv.status).toBe(200)
+    expect(await tv.json()).toMatchObject({ ok: true, sessionToken: expect.any(String) })
   })
 })

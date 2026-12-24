@@ -299,9 +299,17 @@ function Mine({
       {found.started.length > 0 && (
         <Block title="En cours">
           {found.started.map((item) => {
-            const { kind, id, sourceId, title, image } = item
+            const { kind, id, sourceId, sourceName, title, image } = item
             if (kind === 'live') {
-              const entry: FavoriteEntry = { kind, id, sourceId, title, image, available: true }
+              const entry: FavoriteEntry = {
+                kind,
+                id,
+                sourceId,
+                sourceName,
+                title,
+                image,
+                available: true
+              }
               return (
                 <LiveRow
                   key={titleKey(item)}
@@ -481,12 +489,14 @@ function Posters({
   const Layout = grid ? TitleGrid : Rail
   return (
     <Layout>
-      {items.map(({ id, sourceId, sourceName, title, image, local }) => (
+      {items.map(({ id, sourceId, sourceName, title, image, local, lang, rating }) => (
         <TitleCard
           key={titleKey({ kind, sourceId, id })}
           title={title}
           image={image}
           badge={local ? 'Sur le PC' : sourceName}
+          lang={lang}
+          rating={rating}
           onOpen={() => {
             remember()
             push({ page: kind, id, sourceId })

@@ -4,7 +4,6 @@ import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import vm from 'vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PlayerStatus } from '@shared/index'
 import { ConnectionLock } from '@main/lock/ConnectionLock'
@@ -18,7 +17,6 @@ import {
   sanitizeFfmpegStderr,
   sanitizeHttpHeaderValue
 } from '@main/remoteServer/hlsSession'
-import { renderMobileAppHtml } from '@main/remoteServer/mobileAppHtml'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
 
 const IDLE_PLAYER: PlayerStatus = {
@@ -359,21 +357,6 @@ describe('RemoteServer Safari HLS integration', () => {
       body: JSON.stringify({ type: 'library', id: 10 })
     })
     expect(startRes.status).toBe(503)
-  })
-
-  it('renders syntactically valid mobile app JS including Safari HLS controls', () => {
-    const html = renderMobileAppHtml()
-    const startTag = html.indexOf('<script')
-    const bodyStart = html.indexOf('>', startTag) + 1
-    const bodyEnd = html.indexOf('</script>', bodyStart)
-    expect(startTag).toBeGreaterThan(-1)
-    expect(bodyEnd).toBeGreaterThan(bodyStart)
-    expect(() => new vm.Script(html.slice(bodyStart, bodyEnd))).not.toThrow()
-    expect(html).toContain('id="hlsSheet"')
-    expect(html).toContain('/api/hls/start')
-    expect(html).toContain('watchInSafari')
-    expect(html).toContain('id="targetPhone"')
-    expect(html).toContain('/api/progress')
   })
 
   it('persists phone watch progress via POST /api/progress', async () => {

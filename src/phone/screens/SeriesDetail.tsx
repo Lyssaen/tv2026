@@ -192,7 +192,8 @@ function SeasonChips({
         label="Saison"
         options={seasons.map((s) => ({
           value: String(s.seasonNumber),
-          label: `Saison ${s.seasonNumber}`
+          label: `Saison ${s.seasonNumber}`,
+          done: s.episodes.length > 0 && s.episodes.every((e) => e.watched) && 'vue'
         }))}
         value={String(value)}
         onChange={(n) => onChange(Number(n))}

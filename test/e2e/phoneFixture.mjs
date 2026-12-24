@@ -31,6 +31,10 @@ import { loadPhoneBundle, PHONE_CSP } from '../../src/main/remoteServer/phoneBun
 const PHONE_OUT = fileURLToPath(new URL('../../out/phone', import.meta.url))
 export { PHONE_CSP }
 
+/** L'étiquette de langue du serveur (`languageBadgeLabel`) ; le catalogue inventé garde le filtre. */
+const langBadge = ({ lang, subFr }) =>
+  ({ fr: 'VF', multi: 'MULTI', vo: subFr ? 'VOSTFR' : 'VO' })[lang] ?? null
+
 /** Les actions que `RemoteServer` accepte. */
 const NAV_ACTIONS = new Set(['up', 'down', 'left', 'right', 'ok', 'back', 'home'])
 const TV_ACTIONS = new Set([
@@ -227,7 +231,11 @@ export async function startPhoneFixture({
     channel(207, 7, 'Ciné Sept'),
     channel(212, 12, 'Sport Douze'),
     channel(204, 4, 'Quatre Docs'),
-    ...Array.from({ length: extraChannels }, (_, i) => channel(300 + i, 20 + i, `Chaîne ${20 + i}`))
+    ...Array.from({ length: extraChannels }, (_, i) =>
+      channel(300 + i, 20 + i, `Chaîne ${20 + i}`)
+    ),
+    // La même chaîne chez l'autre source : seul le nom de la source les distingue.
+    { ...channel(201, 1, 'Chaîne Une'), sourceId: 'b', ...sourceName('b') }
   ])
   let guideEmpty = noGuide
   const programmes = [
@@ -261,7 +269,7 @@ export async function startPhoneFixture({
     'movie:a:7',
     'movie:a:999',
     'series:a:3',
-    ...channels.map((c) => `live:a:${c.id}`)
+    ...channels.filter((c) => c.sourceId === 'a').map((c) => `live:a:${c.id}`)
   ])
   /** Un favori que le fournisseur a retiré du catalogue. */
   const gone = list([{ id: 999, sourceId: 'a', title: t('La Dernière Île'), image: null }])
@@ -595,7 +603,9 @@ export async function startPhoneFixture({
         total: items.length,
         page,
         pageSize,
-        items: items.slice((page - 1) * pageSize, page * pageSize)
+        items: items
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map((i) => (kind === 'live' ? i : { ...i, lang: langBadge(i) }))
       }
     },
     // Comme le vrai serveur : les totaux des quatre types quelle que soit la portée,
@@ -652,7 +662,7 @@ export async function startPhoneFixture({
         rating: i.rating,
         year: i.year,
         local: i.local,
-        lang: i.lang
+        lang: langBadge(i)
       })
       return {
         movies: slice('movie').map(titleFields),
@@ -677,7 +687,13 @@ export async function startPhoneFixture({
     '/api/guide/search': (query) => {
       // Sous 2 caractères, le vrai serveur ne cherche pas.
       const none = guideEmpty || empty || (query.get('q') || '').trim().length < 2
-      const air = (c) => ({ id: c.id, sourceId: c.sourceId, title: c.title, image: c.image })
+      const air = (c) => ({
+        id: c.id,
+        sourceId: c.sourceId,
+        ...sourceName(c.sourceId),
+        title: c.title,
+        image: c.image
+      })
       return {
         hits: none
           ? []
@@ -1007,7 +1023,7 @@ export async function startPhoneFixture({
 
   async function handle(req, res) {
     const { pathname, searchParams } = new URL(req.url, 'http://localhost')
-    if (pathname === '/' || pathname === '/zapp') return html(res, bundle.indexHtml)
+    if (pathname === '/') return html(res, bundle.indexHtml)
     if (pathname.startsWith('/phone-assets/')) {
       const asset = bundle.assets.get(pathname.slice('/phone-assets/'.length))
       if (asset) return send(res, 200, asset.type, asset.body)

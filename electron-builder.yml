@@ -26,6 +26,8 @@ directories:
 # (native better-sqlite3) — asarUnpack keeps the .node loadable.
 files:
   - out/**/*
+  # Captures et pages d'essai (test:phone), quand on construit un paquet sur sa machine.
+  - '!out/{phone-shots,phone-gallery}/**'
   - package.json
 
 asar: true

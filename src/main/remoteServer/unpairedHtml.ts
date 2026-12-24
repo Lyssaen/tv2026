@@ -5,7 +5,7 @@
  */
 import { APPLE_TOUCH_ICON_URL } from './iconPng'
 
-export function escapeHtml(text: string): string {
+function escapeHtml(text: string): string {
   return text.replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
@@ -113,15 +113,16 @@ export function renderUnpairedHtml(message?: string, cspNonce?: string): string 
   var error = document.getElementById('pinErr');
   var sending = false;
 
-  function show(text) {
+  /* « Non valide » ne se dit que d'un code incomplet ou refusé, pas d'une panne. */
+  function show(text, badCode) {
     error.textContent = text;
-    if (text) input.setAttribute('aria-invalid', 'true');
+    if (badCode) input.setAttribute('aria-invalid', 'true');
     else input.removeAttribute('aria-invalid');
   }
-  function fail(text) {
+  function fail(text, badCode) {
     sending = false;
     button.disabled = false;
-    show(text);
+    show(text, badCode);
   }
   function unreachable() {
     fail('PC injoignable. Vérifie le Wi-Fi et que TV2026 est ouvert, puis réessaie.');
@@ -137,7 +138,7 @@ export function renderUnpairedHtml(message?: string, cspNonce?: string): string 
     if (sending) return;
     var pin = input.value;
     if (pin.length !== 6) {
-      show('Saisis les 6 chiffres affichés dans TV2026.');
+      show('Saisis les 6 chiffres affichés dans TV2026.', true);
       input.focus();
       return;
     }
@@ -155,7 +156,7 @@ export function renderUnpairedHtml(message?: string, cspNonce?: string): string 
       }
       var data = null;
       try { data = JSON.parse(request.responseText); } catch (ignored) {}
-      fail((data && data.error) || 'Code PIN incorrect.');
+      fail((data && data.error) || 'Code PIN incorrect.', request.status === 403);
     };
     request.onerror = unreachable;
     request.ontimeout = unreachable;

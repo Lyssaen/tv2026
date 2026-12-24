@@ -15,6 +15,7 @@ export function ChannelRow({
   channel,
   now,
   note,
+  source,
   favorite,
   even = false,
   onPlay,
@@ -24,6 +25,8 @@ export function ChannelRow({
   now?: ProgrammeNow
   /** Ce qui ne va pas avec cette chaîne. */
   note?: string
+  /** Sa source, si ce n'est pas la principale : deux sources ont souvent la même chaîne. */
+  source?: string
   /** Absent : pas encore connu, l'étoile n'est pas montrée. */
   favorite?: boolean
   /** Toujours la même hauteur : le programme qui arrive ne déplace pas les lignes. */
@@ -42,7 +45,12 @@ export function ChannelRow({
       >
         <ChannelMark channel={channel} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-semibold">{channel.title}</span>
+          <span className="flex items-baseline gap-2">
+            <span className="truncate text-[15px] font-semibold">{channel.title}</span>
+            {source && (
+              <span className="max-w-[45%] flex-none truncate text-xs text-gray-400">{source}</span>
+            )}
+          </span>
           {note && <span className="block text-[13px] text-amber-300">{note}</span>}
           {now && <Programme programme={now} />}
         </span>

@@ -115,7 +115,19 @@ function Results({ query }: { query: string }): ReactElement {
   if (data.guideProgrammes === 0) return <NoGuide />
   const now = Date.now() / 1000
   const hits = data.hits.filter((hit) => hit.endSecs > now)
-  if (hits.length === 0) return <Empty>Aucun programme pour « {query} ».</Empty>
+  const size = (
+    <p className="px-4 py-3 text-center text-[13px] text-gray-400">
+      {data.guideProgrammes.toLocaleString('fr-FR')} programmes dans le guide.
+    </p>
+  )
+  if (hits.length === 0) {
+    return (
+      <>
+        <Empty>Aucun programme pour « {query} ».</Empty>
+        {size}
+      </>
+    )
+  }
   const liked = favorites.data?.live ?? null
   const groups = [
     { title: 'En cours', hits: hits.filter((hit) => hit.startSecs <= now) },
@@ -143,6 +155,7 @@ function Results({ query }: { query: string }): ReactElement {
           D’autres programmes existent : précise ta recherche.
         </p>
       )}
+      {size}
     </div>
   )
 }
@@ -170,11 +183,12 @@ function Programme({
         )}
         {progress !== null && <ProgressBar value={progress} className="mt-2 h-1! bg-gray-800!" />}
       </div>
-      {hit.channels.map(({ id, sourceId, title, image }) => {
+      {hit.channels.map(({ id, sourceId, sourceName, title, image }) => {
         const entry: FavoriteEntry = {
           kind: 'live',
           id,
           sourceId,
+          sourceName,
           title,
           image,
           available: true

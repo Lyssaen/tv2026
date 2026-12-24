@@ -4,7 +4,7 @@ import { inflateSync } from 'zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PlayerStatus } from '@shared/index'
 import { COOKIE_MAX_AGE_SECS } from '@main/remoteServer/auth'
-import { renderMobileAppHtml } from '@main/remoteServer/mobileAppHtml'
+import { PHONE_CSP } from '@main/remoteServer/phoneBundle'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
 import { renderUnpairedHtml } from '@main/remoteServer/unpairedHtml'
 
@@ -22,9 +22,13 @@ const IDLE_PLAYER: PlayerStatus = {
 
 const servers: RemoteServer[] = []
 
+/** La page Zapp construite, réduite à ce que ces essais reconnaissent. */
+const ZAPP = '<!doctype html><title>Zapp</title><div id="root"></div>'
+
 function makeMinimalDeps(): RemoteServerDeps {
   return {
     platform: 'win32',
+    phoneBundle: { indexHtml: Buffer.from(ZAPP), assets: new Map() },
     emit: vi.fn() as unknown as RemoteServerDeps['emit'],
     getForbiddenUrlTokens: () => [],
     log: vi.fn(),
@@ -141,13 +145,13 @@ describe('RemoteServer permanent iOS PWA & PIN pairing', () => {
     expect(authMan.start_url).toMatch(/^\/\?pair=.+/)
     expect(authMan.start_url).not.toContain(rawMasterToken)
 
-    // 4. Opening start_url directly (as an isolated iOS WebClip without cookies) returns 200 OK + 365d cookie + CSP nonce
+    // 4. Opening start_url directly (as an isolated iOS WebClip without cookies) returns 200 OK + 365d cookie + page CSP
     const webclipRes = await fetch(`${st.baseUrl}${authMan.start_url}`, { redirect: 'manual' })
     expect(webclipRes.status).toBe(200)
-    expect(webclipRes.headers.get('content-security-policy')).toMatch(/script-src 'nonce-[^']+'/)
+    expect(webclipRes.headers.get('content-security-policy')).toBe(PHONE_CSP)
     const webclipCookie = webclipRes.headers.get('set-cookie') ?? ''
     expect(webclipCookie).toContain(`Max-Age=${COOKIE_MAX_AGE_SECS}`)
-    expect(await webclipRes.text()).toContain('id="tabBrowse"')
+    expect(await webclipRes.text()).toBe(ZAPP)
 
     // 5. Authenticated GET / refreshes the sliding 365-day cookie
     const visitRes = await fetch(`${st.baseUrl}/`, { headers: { Cookie: cookie } })
@@ -169,7 +173,7 @@ describe('RemoteServer permanent iOS PWA & PIN pairing', () => {
     expect(staleStartUrlWithValidCookie.headers.get('set-cookie')).toContain(
       `Max-Age=${COOKIE_MAX_AGE_SECS}`
     )
-    expect(await staleStartUrlWithValidCookie.text()).toContain('id="tabBrowse"')
+    expect(await staleStartUrlWithValidCookie.text()).toBe(ZAPP)
   })
 
   it('pairs via 6-digit PIN with Bearer option, rate-limits brute force, and omits VLC x-success in standalone mode', async () => {
@@ -237,27 +241,16 @@ describe('RemoteServer permanent iOS PWA & PIN pairing', () => {
     expect(vlcBody.vlcIosUrl).not.toContain('x-success=')
   })
 
-  it('renders valid inline JS for both unpaired PIN page and mobile PWA', () => {
-    for (const html of [renderUnpairedHtml(), renderMobileAppHtml()]) {
-      const startTag = html.indexOf('<script')
-      const bodyStart = html.indexOf('>', startTag) + 1
-      const bodyEnd = html.indexOf('</script>', bodyStart)
-      expect(startTag).toBeGreaterThan(-1)
-      expect(bodyEnd).toBeGreaterThan(bodyStart)
-      const js = html.slice(bodyStart, bodyEnd)
-      expect(() => new vm.Script(js)).not.toThrow()
-      expect(html).toContain('/manifest.webmanifest')
-      expect(html).toContain('/apple-touch-icon.png')
-    }
-    const mobileHtml = renderMobileAppHtml()
-    expect(mobileHtml).toContain('openLibraryMovie(Number(b.dataset.libPrimary)')
-    expect(mobileHtml).not.toContain("playByTarget({ type: 'library', id: Number(b.dataset.libPrimary)")
-    expect(mobileHtml).toContain('@media (min-width: 412px)')
-    expect(mobileHtml).toContain('@media (min-width: 640px)')
-    expect(mobileHtml).toContain('id="catPickerSheet"')
-    expect(mobileHtml).toContain('id="scrollTopBtn"')
-    expect(mobileHtml).toContain('IntersectionObserver')
-    expect(mobileHtml).toContain("qs.set('subFr', '1')")
+  it('renders valid inline JS for the unpaired PIN page', () => {
+    const html = renderUnpairedHtml()
+    const startTag = html.indexOf('<script')
+    const bodyStart = html.indexOf('>', startTag) + 1
+    const bodyEnd = html.indexOf('</script>', bodyStart)
+    expect(startTag).toBeGreaterThan(-1)
+    expect(bodyEnd).toBeGreaterThan(bodyStart)
+    expect(() => new vm.Script(html.slice(bodyStart, bodyEnd))).not.toThrow()
+    expect(html).toContain('/manifest.webmanifest')
+    expect(html).toContain('/apple-touch-icon.png')
   })
 })
 
@@ -353,20 +346,25 @@ describe('identité Zapp sur le téléphone', () => {
     }
   })
 
-  it('met le même nom, la même couleur et la même icône dans les trois têtes de page', async () => {
+  it('met le même nom, la même couleur et la même icône dans les deux têtes de page', async () => {
     const st = await startServer()
     const manifest = (await (await fetch(`${st.baseUrl}/manifest.webmanifest`)).json()) as {
       icons: { src: string }[]
     }
     const touchIcon = `<link rel="apple-touch-icon" href="${manifest.icons[0]!.src}" />`
-    const zapp = readFileSync('src/phone/index.html', 'utf8')
-    for (const html of [renderUnpairedHtml(), renderMobileAppHtml(), zapp]) {
+    for (const html of [renderUnpairedHtml(), readFileSync('src/phone/index.html', 'utf8')]) {
       expect(html).toContain('<meta name="theme-color" content="#100d18" />')
       expect(html).toContain(touchIcon)
+      expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />')
       expect(html).toMatch(/<title>Zapp[^<]*<\/title>/)
-    }
-    for (const html of [renderUnpairedHtml(), renderMobileAppHtml()])
+      // Posée sur l'écran d'accueil, la page s'ouvre sans la barre du navigateur.
       expect(html).toContain('<meta name="apple-mobile-web-app-title" content="Zapp" />')
+      expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />')
+      expect(html).toContain('<meta name="mobile-web-app-capable" content="yes" />')
+      expect(html).toContain(
+        '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />'
+      )
+    }
   })
 
   it('montre une page d’appairage Zapp autonome, qui échappe son message', () => {
@@ -523,9 +521,21 @@ describe('saisie du code sur la page d’appairage', () => {
     page.submit()
     page.answer(403, '{"error":"Refus du PC."}')
     expect(page.pinErr.textContent).toBe('Refus du PC.')
+    expect(page.pinInput.attributes['aria-invalid']).toBe('true')
     expect(page.pinInput.value).toBe('000000')
     expect(page.pinBtn.disabled).toBe(false)
     expect(page.replace).not.toHaveBeenCalled()
+  })
+
+  // Le code n'y est pour rien : le champ n'est pas annoncé « non valide ».
+  it.each([429, 500, 503])('ne met pas en cause le code quand le PC répond %i', (status) => {
+    const page = runPairingScript()
+    page.type('000000')
+    page.submit()
+    page.answer(status, '{"error":"Réessaie plus tard."}')
+    expect(page.pinErr.textContent).toBe('Réessaie plus tard.')
+    expect(page.pinInput.attributes['aria-invalid']).toBeUndefined()
+    expect(page.pinBtn.disabled).toBe(false)
   })
 
   it.each(['onerror', 'ontimeout'] as const)('garde la saisie après un échec réseau (%s)', (on) => {
@@ -535,6 +545,7 @@ describe('saisie du code sur la page d’appairage', () => {
     expect(page.sent[0]!.timeout).toBeGreaterThan(0)
     page.sent[0]![on]()
     expect(page.pinErr.textContent).toContain('PC injoignable')
+    expect(page.pinInput.attributes['aria-invalid']).toBeUndefined()
     expect(page.pinInput.value).toBe('000000')
     expect(page.pinBtn.disabled).toBe(false)
     page.submit()

@@ -24,6 +24,25 @@ export const PHONE_CSP = [
   "form-action 'self'"
 ].join('; ')
 
+/** Ce que `/` répond (503) sans la page construite. Aucun style : la CSP n'en admet pas en ligne. */
+export const MISSING_PHONE_PAGE = `<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Zapp</title>
+  </head>
+  <body>
+    <h1>Zapp ne peut pas s’ouvrir</h1>
+    <p>Il manque des fichiers à TV2026 sur le PC. Ton téléphone reste appairé.</p>
+    <p>Réinstalle TV2026 sur le PC, puis relance-le.</p>
+    <p>Depuis le code source : <code>npm run build:phone</code>, puis relance TV2026.</p>
+    <p><a href="/">Réessayer</a></p>
+  </body>
+</html>
+`
+
 const ASSET_TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',

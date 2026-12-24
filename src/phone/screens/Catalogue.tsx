@@ -74,12 +74,14 @@ export function Catalogue({ kind }: { kind: 'movie' | 'series' }): ReactElement 
             className={TITLE_GRID}
             onNearEnd={list.more}
           >
-            {({ id, sourceId, sourceName, title, image, local, localEpisodes }) => (
+            {({ id, sourceId, sourceName, title, image, local, localEpisodes, lang, rating }) => (
               <TitleCard
                 even
                 title={title}
                 image={image}
                 badge={local || localEpisodes ? 'Sur le PC' : sourceName}
+                lang={lang}
+                rating={rating}
                 onOpen={() => push({ page: kind, id, sourceId })}
               />
             )}
