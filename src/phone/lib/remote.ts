@@ -299,12 +299,24 @@ export function reachable(state: PhoneStoreState, screen: RemoteScreen): boolean
 const say = (error: unknown): void => phoneStore.set({ toast: (error as Error).message })
 
 /** Commande la lecture. Rend `false`, message affiché, si elle est refusée. */
-export async function sendPlayer(
-  screen: RemoteScreen,
-  action: string,
-  value?: number
-): Promise<boolean> {
+export function sendPlayer(screen: RemoteScreen, action: string, value?: number): Promise<boolean> {
   holdScreen(screen)
+  return postPlayer(screen, action, value)
+}
+
+/**
+ * Les envois du curseur de volume. L'écran est tenu au geste : une valeur partie
+ * après son tour ne ramène pas au PC quand on est passé à la TV.
+ */
+export function createVolume(): (value: number) => void {
+  const send = createLatest((value: number) => postPlayer('pc', 'volume', value))
+  return (value) => {
+    holdScreen('pc')
+    send(value)
+  }
+}
+
+async function postPlayer(screen: RemoteScreen, action: string, value?: number): Promise<boolean> {
   try {
     const { player } = await api.post<{ player?: PlayerStatus }>('/api/player', {
       action,

@@ -166,6 +166,25 @@ describe('reprises', () => {
     expect(isPlayableResume(item({ kind: 'movie', id: 9, seriesId: null }))).toBe(true)
     expect(isPlayableResume(item({ kind: 'live', id: 9, seriesId: null }))).toBe(true)
   })
+
+  it('propose par son fichier un épisode sans série qui en a un', () => {
+    const orphan = item({
+      kind: 'series',
+      id: 9,
+      seriesId: null,
+      libraryId: 31,
+      sourceId: 'a',
+      positionSecs: 605
+    })
+    expect(isPlayableResume(orphan)).toBe(true)
+    expect(resumeRoute(orphan)).toBeNull()
+    expect(resumeRequest(orphan)).toEqual({
+      title: orphan.title,
+      startSecs: 605,
+      atSecs: 605,
+      payload: { type: 'library', id: 31 }
+    })
+  })
 })
 
 describe('nom d’épisode', () => {

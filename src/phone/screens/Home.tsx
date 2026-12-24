@@ -115,8 +115,8 @@ export function Home(): ReactElement {
 function Resume({ item }: { item: ResumeItem }): ReactElement {
   const { push } = useNav()
   const { title, episode } = splitEpisode(item.title)
-  /** Jamais `null` : ni direct, ni épisode sans série. */
-  const route = resumeRoute(item)!
+  /** `null` : un épisode sans série, qui n'a pas de fiche. */
+  const route = resumeRoute(item)
   const play = (): void => void launch({ ...resumeRequest(item), startSecs: item.positionSecs })
   const progress = item.durationSecs ? item.positionSecs / item.durationSecs : 0
 
@@ -125,8 +125,8 @@ function Resume({ item }: { item: ResumeItem }): ReactElement {
       <h2 className="sr-only">Reprendre</h2>
       <button
         type="button"
-        aria-label={`Ouvrir la fiche : ${title}`}
-        onClick={() => push(route)}
+        aria-label={route ? `Ouvrir la fiche : ${title}` : `Lire : ${title}`}
+        onClick={() => (route ? push(route) : play())}
         className="w-[104px] flex-none self-start rounded-[10px]"
       >
         <Poster src={item.image} alt="" className="aspect-[2/3] w-full rounded-[10px]" />

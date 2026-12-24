@@ -89,6 +89,8 @@ export interface ResumeItem {
   local: boolean
   /** Épisode « À suivre », pas encore commencé. */
   nextUp?: boolean
+  /** Son fichier de la Bibliothèque, pour un épisode dont la série est inconnue. */
+  libraryId?: number
 }
 
 export interface ResumeResponse {

@@ -268,6 +268,73 @@ describe('/api/resume : source des reprises', () => {
   })
 })
 
+describe('/api/resume : épisode dont la série est inconnue', () => {
+  const orphan = (over: Partial<WatchProgress> = {}) =>
+    progress({ kind: 'series', itemId: 901, seriesId: null, ...over })
+  const file = (id: number, filePath: string) =>
+    ({ id, kind: 'episode', streamId: 901, filePath }) as never
+
+  it('donne le fichier de la Bibliothèque, sans rien changer au reste', async () => {
+    const api = await start({
+      listProgress: () => [orphan()],
+      findLibraryByStream: () => file(31, '/nas/e.mkv'),
+      resolveLibraryFile: async (path) => path
+    })
+    expect(await api.resume()).toEqual([
+      {
+        kind: 'series',
+        id: 901,
+        seriesId: null,
+        sourceId: 'a',
+        title: 'Titre',
+        image: null,
+        positionSecs: 120,
+        durationSecs: 3600,
+        local: true,
+        libraryId: 31
+      }
+    ])
+  })
+
+  it('n’en donne pas quand le fichier manque', async () => {
+    const api = await start({
+      listProgress: () => [orphan()],
+      findLibraryByStream: () => file(31, '/nas/e.mkv')
+    })
+    expect((await api.resume())[0]).not.toHaveProperty('libraryId')
+  })
+
+  it('prend le fichier téléchargé depuis la source de la reprise', async () => {
+    const api = await start({
+      listProgress: () => [orphan({ sourceId: 'b' })],
+      getCompletedDownloadPath: (_id, _kind, sourceId) => (sourceId === 'b' ? '/dl/b.mkv' : null),
+      listLibrary: () => [file(31, '/dl/a.mkv'), file(32, '/dl/b.mkv')],
+      resolveLibraryFile: async (path) => path
+    })
+    expect((await api.resume())[0]).toMatchObject({ sourceId: 'b', libraryId: 32 })
+  })
+
+  it('ne donne pas le fichier d’une autre source', async () => {
+    const api = await start({
+      listProgress: () => [orphan({ sourceId: 'a' }), orphan({ sourceId: 'b' })],
+      getCompletedDownloadPath: (_id, _kind, sourceId) => (sourceId === 'b' ? '/dl/b.mkv' : null),
+      findLibraryByStream: () => file(32, '/dl/b.mkv'),
+      resolveLibraryFile: async (path) => path
+    })
+    const [main] = await api.resume()
+    expect(main).not.toHaveProperty('libraryId')
+  })
+
+  it('une source secondaire ne prend pas un fichier dont la source est inconnue', async () => {
+    const api = await start({
+      listProgress: () => [orphan({ sourceId: 'b' })],
+      findLibraryByStream: () => file(31, '/nas/e.mkv'),
+      resolveLibraryFile: async (path) => path
+    })
+    expect((await api.resume())[0]).not.toHaveProperty('libraryId')
+  })
+})
+
 describe('/api/play : position demandée', () => {
   const FILM = { type: 'movie', id: 7, sourceId: 'b' }
   const EPISODE = { type: 'episode', id: 301, seriesId: 3, sourceId: 'b' }

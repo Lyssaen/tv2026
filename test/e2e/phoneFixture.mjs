@@ -106,11 +106,12 @@ const CATEGORIES = [
 ]
 
 /**
- * @param {{ tvOnline?: boolean, tvPlaying?: boolean, pcPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, pcPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number, orphanEpisode?: boolean }} [options]
  *   `mix` : la page s'ouvre sur les deux sources.
  *   `noGuide` : le guide est vide jusqu'à `endGuideRefresh()`.
  *   `extraChannels` : des chaînes en plus, pour faire défiler « Toutes ».
  *   `pcPlaying` : le PC lit un film.
+ *   `orphanEpisode` : la dernière reprise est un épisode sans série, avec son fichier.
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
 export async function startPhoneFixture({
@@ -124,7 +125,8 @@ export async function startPhoneFixture({
   pcPlaying = false,
   mix = false,
   noGuide = false,
-  extraChannels = 0
+  extraChannels = 0,
+  orphanEpisode = false
 } = {}) {
   const bundle = loadPhoneBundle(PHONE_OUT)
   if (!bundle) throw new Error('out/phone est absent : lance « npm run build:phone ».')
@@ -379,6 +381,22 @@ export async function startPhoneFixture({
     }),
     '/api/resume': () => ({
       items: list([
+        ...(orphanEpisode
+          ? [
+              {
+                kind: /** @type {const} */ ('series'),
+                id: 901,
+                seriesId: null,
+                sourceId: 'a',
+                title: t('Les Veilleurs S01E03'),
+                image: poster(2),
+                positionSecs: 605,
+                durationSecs: 2700,
+                local: true,
+                libraryId: 31
+              }
+            ]
+          : []),
         {
           kind: 'series',
           id: 204,

@@ -1763,6 +1763,30 @@ scenario('accueil, reprise d’un épisode sans série', idle, async ({ page, fi
 })
 
 scenario(
+  'accueil, épisode sans série mais avec son fichier',
+  { fixture: { tvPlaying: false, orphanEpisode: true } },
+  async ({ page, fixture }) => {
+    const card = button(page, 'Lire : Les Veilleurs')
+    check('proposé dans Reprendre', await appears(card))
+    await button(page, 'Mes titres').click()
+    const row = page.getByRole('button', { name: /^Les Veilleurs S01E03/ })
+    check('… et dans Mes titres', await appears(row))
+    await row.click()
+    check(
+      'lancé par son fichier, à sa position',
+      await received(() => sentTo(fixture, '/api/play').length === 1),
+      JSON.stringify(sentTo(fixture, '/api/play'))
+    )
+    const [sent] = sentTo(fixture, '/api/play')
+    check(
+      '… comme un fichier de la Bibliothèque',
+      sent?.type === 'library' && sent.id === 31 && sent.startSecs === 605 && !sent.seriesId,
+      JSON.stringify(sent)
+    )
+  }
+)
+
+scenario(
   'état illisible à l’ouverture',
   { ...idle, allowErrors: /500/ },
   async ({ page, fixture }) => {
@@ -2593,6 +2617,20 @@ scenario('télécommande, l’écran tenu', {}, async ({ page, fixture }) => {
     await appears(page.getByRole('heading', { name: 'Trois Sommets' }))
   )
   await expectSoundLayout(page, 'telecommande-bascule')
+})
+
+scenario('télécommande, l’écran montré ne lit rien', {}, async ({ page }) => {
+  await openRemote(page)
+  await button(page, 'Pilotage : TV. Choisir l’écran').tap()
+  await sheet(page).getByRole('button', { name: /^PC/ }).tap()
+  await page.getByRole('heading', { name: 'Rien ne joue sur le PC' }).waitFor()
+  const swap = button(page, 'Pilotage : PC. Passer à la TV')
+  check('l’autre lit : le signe dit où aller', await appears(swap.locator('[data-swap]')))
+  await swap.tap()
+  check(
+    '… et un appui y va',
+    await appears(page.getByRole('button', { name: 'Pilotage : TV. Choisir l’écran' }))
+  )
 })
 
 scenario('télécommande, arrêter', {}, async ({ page, fixture }) => {

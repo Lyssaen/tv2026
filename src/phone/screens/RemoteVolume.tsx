@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react'
 import { IconVolume, IconVolumeMute } from '@renderer/components/ui/icons'
-import { createLatest, sendPlayer } from '../lib/remote'
+import { createVolume, sendPlayer } from '../lib/remote'
 import { usePhone } from '../lib/store'
 import { IconButton } from '../ui/Button'
 import { Slider } from '../ui/Slider'
@@ -16,7 +16,7 @@ export function RemoteVolume({ disabled }: { disabled: boolean }): ReactElement 
   const muted = usePhone((s) => s.player?.muted === true)
   const [shownVolume, ask] = useAsked(volume, keepVolume, VOLUME_HELD_MS)
   /** Pendant le glissement et au lâcher, dans l'ordre. */
-  const [push] = useState(() => createLatest((value: number) => sendPlayer('pc', 'volume', value)))
+  const [push] = useState(createVolume)
   const step = (label: string, sign: string, by: number): ReactElement => (
     <IconButton
       label={label}

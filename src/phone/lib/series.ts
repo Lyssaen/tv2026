@@ -101,9 +101,9 @@ export function openLibraryOther({ libraryId, title }: LibraryOther): PlayReques
   return { title, payload: { type: 'library', id: libraryId } }
 }
 
-/** Le PC ne résout un épisode que par sa série : sans elle, rien à proposer. */
+/** Le PC ne résout un épisode que par sa série, sinon par son fichier. */
 export const isPlayableResume = (item: ResumeItem): boolean =>
-  item.kind !== 'series' || item.seriesId != null
+  item.kind !== 'series' || item.seriesId != null || item.libraryId != null
 
 /** La page d'une reprise ; `null` pour ce qui se lance directement, voir `resumeRequest`. */
 export function resumeRoute({ kind, id, seriesId, sourceId }: ResumeItem): Route | null {
@@ -112,18 +112,23 @@ export function resumeRoute({ kind, id, seriesId, sourceId }: ResumeItem): Route
   return null
 }
 
-/** Lancer une reprise sans page : une chaîne. */
+/** Lancer une reprise sans page : une chaîne, ou un épisode connu par son seul fichier. */
 export function resumeRequest(item: ResumeItem): PlayRequest {
-  const { kind, id, seriesId, sourceId, title, positionSecs } = item
+  const { kind, id, seriesId, sourceId, title, positionSecs, libraryId } = item
+  const byFile = kind === 'series' && seriesId == null && libraryId != null
   return {
     title,
     ...(kind !== 'live' && positionSecs > 0 ? { startSecs: positionSecs } : {}),
-    payload: {
-      type: kind === 'series' ? 'episode' : kind,
-      id,
-      ...(seriesId == null ? {} : { seriesId }),
-      ...(sourceId ? { sourceId } : {})
-    }
+    // Rangée sous la source de la reprise, la position n'est pas retrouvée par le fichier.
+    ...(byFile && positionSecs > 0 ? { atSecs: positionSecs } : {}),
+    payload: byFile
+      ? { type: 'library', id: libraryId }
+      : {
+          type: kind === 'series' ? 'episode' : kind,
+          id,
+          ...(seriesId == null ? {} : { seriesId }),
+          ...(sourceId ? { sourceId } : {})
+        }
   }
 }
 

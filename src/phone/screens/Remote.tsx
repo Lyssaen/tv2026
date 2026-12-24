@@ -136,12 +136,12 @@ export function Remote(): ReactElement {
   )
 }
 
-/** Le bouton de l'écran passe de l'un à l'autre quand les deux lisent. */
+/** Le bouton de l'écran passe à l'autre dès que celui-ci lit. */
 function RemoteHeader({ screen }: { screen: RemoteScreen }): ReactElement {
   const { back, openSheet } = useNav()
-  const both = usePhone((s) => activeScreens(s).length === 2)
   const enabled = usePhone((s) => reachable(s, screen))
   const other = screen === 'samsung' ? 'pc' : 'samsung'
+  const swap = usePhone((s) => activeScreens(s).includes(other))
   return (
     <header className="flex h-14 items-center gap-2 pr-1.5 pl-4">
       <h1 className="min-w-0 flex-1 truncate text-[21px] font-extrabold max-[359px]:text-lg">
@@ -149,8 +149,8 @@ function RemoteHeader({ screen }: { screen: RemoteScreen }): ReactElement {
       </h1>
       <button
         type="button"
-        aria-label={`Pilotage : ${screenLabel(screen)}. ${both ? `Passer ${other === 'pc' ? 'au PC' : 'à la TV'}` : 'Choisir l’écran'}`}
-        onClick={() => (both ? choosePilot(other) : openSheet('target'))}
+        aria-label={`Pilotage : ${screenLabel(screen)}. ${swap ? `Passer ${other === 'pc' ? 'au PC' : 'à la TV'}` : 'Choisir l’écran'}`}
+        onClick={() => (swap ? choosePilot(other) : openSheet('target'))}
         className="flex h-11 flex-none items-center gap-1.5 rounded-full bg-surface-overlay px-3 text-sm font-semibold active:bg-gray-700"
       >
         <ScreenIcon
@@ -159,7 +159,7 @@ function RemoteHeader({ screen }: { screen: RemoteScreen }): ReactElement {
           className={enabled ? 'text-emerald-400' : 'text-gray-400'}
         />
         {screenLabel(screen)}
-        {both && (
+        {swap && (
           <span data-swap aria-hidden>
             <IconSwap size={16} />
           </span>

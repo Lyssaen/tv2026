@@ -5,6 +5,7 @@ import {
   choosePilot,
   createLatest,
   createRepeat,
+  createVolume,
   drivenScreen,
   holdScreen,
   nextPilot,
@@ -373,6 +374,22 @@ describe('le choix et l’écran tenu', () => {
     pcStarts()
     nav.push({ page: 'search' })
     expect(shown()).toBe('pc')
+  })
+
+  it('un volume qui attendait son tour ne ramène pas au PC', async () => {
+    let answer: () => void = () => {}
+    const post = vi
+      .spyOn(api, 'post')
+      .mockImplementation(() => new Promise((done) => (answer = () => done({}))))
+    const volume = createVolume()
+    volume(10)
+    volume(20)
+    expect(shown()).toBe('pc')
+    choosePilot('samsung')
+    answer()
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(shown()).toBe('samsung')
+    answer()
   })
 
   it('ce qu’un écran lit, ou rien', () => {

@@ -23,6 +23,8 @@ export interface PlayRequest {
   title: string
   /** Pour le téléphone ; la TV et le PC relisent la position enregistrée. */
   startSecs?: number
+  /** À imposer aussi à la TV ou au PC, qui ne la retrouveraient pas. */
+  atSecs?: number
   fromStart?: boolean
   /** L'épisode suivant, et le sien, et ainsi de suite. */
   next?: PlayRequest
@@ -100,7 +102,11 @@ export function launch(
 }
 
 /** La TV enchaîne seule : elle reçoit l'épisode suivant. Le PC le trouve lui-même. */
-function playBody(req: PlayRequest, screen: 'samsung' | 'pc', atSecs?: number): object {
+function playBody(
+  req: PlayRequest,
+  screen: 'samsung' | 'pc',
+  atSecs: number | undefined = req.atSecs
+): object {
   const { next } = req
   return {
     ...req.payload,

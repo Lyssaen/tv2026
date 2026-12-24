@@ -2057,6 +2057,27 @@ export class RemoteServer {
       const watchedSeries = new Set<string>()
       const activeSeries = new Set<string>()
       const items: ResumeItem[] = []
+      // Sans sa série, un épisode ne se relance que par son fichier. La Bibliothèque ne
+      // dit pas la source d'un fichier : un téléchargement la donne, sinon il n'est
+      // proposé qu'à la principale.
+      const libraryFileOf = async (episodeId: number, sid?: string): Promise<number | null> => {
+        const downloaded = deps.getCompletedDownloadPath(episodeId, 'series', sid)
+        let entry = downloaded
+          ? deps.listLibrary().find((e) => e.kind === 'episode' && e.filePath === downloaded)
+          : undefined
+        if (!entry && (!sid || sid === deps.getMasterConnectionId?.())) {
+          const found = deps.findLibraryByStream(episodeId, 'episode')
+          const elsewhere = deps
+            .listConnections?.()
+            .some(
+              (c) =>
+                c.id !== sid &&
+                deps.getCompletedDownloadPath(episodeId, 'series', c.id) === found?.filePath
+            )
+          if (found && !elsewhere) entry = found
+        }
+        return entry && (await deps.resolveLibraryFile(entry.filePath)) ? entry.id : null
+      }
 
       for (const p of allProgress) {
         if (p.kind === 'live' || (!p.watched && p.positionSecs > 0)) {
@@ -2069,6 +2090,8 @@ export class RemoteServer {
                 ? deps.getCompletedDownloadPath(p.itemId, 'series', sid) !== null ||
                   deps.findLibraryByStream(p.itemId, 'episode') !== null
                 : false
+          const libraryId =
+            p.kind === 'series' && p.seriesId == null ? await libraryFileOf(p.itemId, sid) : null
           items.push({
             kind: p.kind,
             id: p.itemId,
@@ -2079,7 +2102,8 @@ export class RemoteServer {
             image: img(p.image),
             positionSecs: p.positionSecs,
             durationSecs: p.durationSecs,
-            local: isLocal
+            local: isLocal,
+            ...(libraryId === null ? {} : { libraryId })
           })
           if (items.length >= 40) break
         }
