@@ -22,8 +22,9 @@ const MAX_CACHED = 500
 
 /**
  * `maxParallel` vaut pour toutes les demandes réunies ; `timeoutMs` borne
- * l'attente de l'appelant. Une demande abandonnée continue, garde sa place
- * jusqu'à sa réponse, et celle-ci sert au prochain appel.
+ * l'attente de l'appelant. Une demande déjà partie continue, garde sa place
+ * jusqu'à sa réponse, et celle-ci sert au prochain appel. Une demande encore
+ * en file que plus personne n'attend ne part pas.
  */
 export function createLiveNow(
   fetchEpg: (streamId: number, limit: number, sourceId?: string) => Promise<EpgEntry[]>,
@@ -32,6 +33,8 @@ export function createLiveNow(
   const { maxParallel = 3, timeoutMs = 4000, now = Date.now } = opts
   const cache = new Map<string, { until: number; programme: Programme | null }>()
   const pending = new Map<string, Promise<Programme | null>>()
+  /** Par demande en cours : jusqu'à quand un appelant l'attend. */
+  const wantedUntil = new Map<string, number>()
   const queue: (() => void)[] = []
   let running = 0
 
@@ -43,10 +46,16 @@ export function createLiveNow(
   }
 
   async function ask(ref: ChannelRef, key: string): Promise<Programme | null> {
-    // La place d'une demande finie passe directement à la suivante.
-    if (running < maxParallel) running++
-    else await new Promise<void>((resolve) => queue.push(resolve))
+    // La place d'une demande finie passe directement à la suivante. On rend
+    // toujours la main ici : `pending` est rempli avant le `finally`, même si
+    // `fetchEpg` lève tout de suite.
+    await new Promise<void>((resolve) => {
+      if (running >= maxParallel) return void queue.push(resolve)
+      running++
+      resolve()
+    })
     try {
+      if (now() >= wantedUntil.get(key)!) return null
       const entries = await fetchEpg(ref.id, EPG_LIMIT, ref.sourceId)
       const nowSecs = now() / 1000
       for (const { title, startSecs, endSecs } of entries) {
@@ -60,6 +69,7 @@ export function createLiveNow(
       return remember(key, now() + FAILURE_TTL_MS, null)
     } finally {
       pending.delete(key)
+      wantedUntil.delete(key)
       const next = queue.shift()
       if (next) next()
       else running--
@@ -70,6 +80,7 @@ export function createLiveNow(
     const key = `${ref.sourceId}:${ref.id}`
     const hit = cache.get(key)
     if (hit && now() < hit.until) return Promise.resolve(hit.programme)
+    wantedUntil.set(key, now() + timeoutMs)
     let job = pending.get(key)
     if (!job) {
       job = ask(ref, key)

@@ -137,6 +137,51 @@ describe('createLiveNow', () => {
     expect(provider.started).toEqual([1, 2])
   })
 
+  it('ne demande jamais une chaîne que plus personne n’attend', async () => {
+    const provider = manualProvider()
+    const liveNow = createLiveNow(provider.fetchEpg, { now, maxParallel: 1 })
+    const first = liveNow([ref(1), ref(2), ref(3)])
+    await vi.advanceTimersByTimeAsync(0)
+    clock = T0 + 4000
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await first).toEqual([])
+    await provider.release()
+    expect(provider.started).toEqual([1])
+    // Rien n'est gardé pour une chaîne abandonnée : elle est demandée au besoin.
+    const later = liveNow([ref(2)])
+    await vi.advanceTimersByTimeAsync(0)
+    await provider.release()
+    expect((await later).map((i) => i.id)).toEqual([2])
+    expect(provider.started).toEqual([1, 2])
+  })
+
+  it('garde dans la file une chaîne redemandée avant l’échéance', async () => {
+    const provider = manualProvider()
+    const liveNow = createLiveNow(provider.fetchEpg, { now, maxParallel: 1 })
+    const first = liveNow([ref(1), ref(2), ref(3)])
+    await vi.advanceTimersByTimeAsync(0)
+    clock = T0 + 3000
+    await vi.advanceTimersByTimeAsync(3000)
+    const second = liveNow([ref(3)])
+    clock = T0 + 5000
+    await vi.advanceTimersByTimeAsync(2000)
+    await provider.release()
+    expect(provider.started).toEqual([1, 3])
+    expect((await second).map((i) => i.id)).toEqual([3])
+    await first
+  })
+
+  it('redemande après 60 s quand le fournisseur lève tout de suite', async () => {
+    const fetchEpg = vi.fn((): Promise<EpgEntry[]> => {
+      throw new Error('aucun accès')
+    })
+    const liveNow = createLiveNow(fetchEpg, { now })
+    expect(await liveNow([ref(1)])).toEqual([])
+    clock = T0 + 60_000
+    await liveNow([ref(1)])
+    expect(fetchEpg).toHaveBeenCalledTimes(2)
+  })
+
   it('garde la réponse jusqu’à la fin du programme', async () => {
     const fetchEpg = vi.fn(async () => onAir())
     const liveNow = createLiveNow(fetchEpg, { now })

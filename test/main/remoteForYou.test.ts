@@ -194,6 +194,20 @@ describe('GET /api/live/now', () => {
     expect(getShortEpg).toHaveBeenCalledTimes(1)
   })
 
+  it('coupe la référence au dernier « : »', async () => {
+    const getShortEpg = vi.fn(async () => onAir())
+    const api = await start({
+      getShortEpg,
+      listConnections: () => [
+        { id: 'x:y', name: 'Deux-points', isMaster: true, includeInMix: true, maxConnections: 1 }
+      ]
+    })
+    const { status, body } = await api.get('/api/live/now?ch=x:y:5')
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ items: [{ id: 5, sourceId: 'x:y' }] })
+    expect(getShortEpg).toHaveBeenCalledWith(5, expect.any(Number), 'x:y')
+  })
+
   it('refuse plus de 20 chaînes ou une référence mal formée', async () => {
     const getShortEpg = vi.fn(async () => onAir())
     const api = await start({ getShortEpg })
@@ -201,7 +215,17 @@ describe('GET /api/live/now', () => {
       Array.from({ length: n }, (_, i) => `ch=a:${i + 1}`).join('&')
     expect((await api.get(`/api/live/now?${many(21)}`)).status).toBe(400)
     expect(getShortEpg).not.toHaveBeenCalled()
-    for (const bad of ['5', ':5', 'a:', 'a:0', 'a:-1', 'a:1.5', 'a:1e3', 'inconnue:5']) {
+    for (const bad of [
+      '5',
+      ':5',
+      'a:',
+      'a:0',
+      'a:-1',
+      'a:1.5',
+      'a:1e3',
+      'a:99999999999999999999',
+      'inconnue:5'
+    ]) {
       expect((await api.get(`/api/live/now?ch=a:1&ch=${bad}`)).status, bad).toBe(400)
     }
     expect(getShortEpg).not.toHaveBeenCalled()
