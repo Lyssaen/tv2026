@@ -122,7 +122,7 @@ const PROXY_LOCK_ACQUIRE_TIMEOUT_MS = 8_000
 const MEDIA_ACTIVITY_VOD_GRACE_MS = 15_000
 const MEDIA_ACTIVITY_LIVE_GRACE_MS = 2_000
 const TV_BUSY_MSG =
-  'La TV utilise déjà la connexion IPTV. Arrêtez la lecture sur la TV ou téléchargez le contenu (⬇) pour regarder à deux en même temps.'
+  'La TV utilise déjà la connexion IPTV. Arrête la lecture sur la TV, ou télécharge la vidéo pour regarder à deux en même temps.'
 const TIZEN_BUSY_MSG =
   'La TV utilise déjà cette connexion IPTV. Arrête la lecture sur la TV, télécharge la vidéo ou utilise ta deuxième source.'
 const TIZEN_HLS_BUSY_MSG =
@@ -3119,7 +3119,7 @@ export class RemoteServer {
           throw { status: 409, message: TV_OFFLINE_MSG } satisfies HttpError
         }
         if (!VALID_TIZEN_PLAYER_ACTIONS.has(action as TizenPlayerAction)) {
-          throw { status: 400, message: 'Action lecteur TV Samsung non prise en charge.' } satisfies HttpError
+          throw { status: 400, message: 'Cette action n’est pas disponible sur la TV.' } satisfies HttpError
         }
         let numVal: number | undefined
         if (action === 'seek' || action === 'seekDelta') {

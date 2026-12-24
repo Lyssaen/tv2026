@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PlayerStatus, ResumeItem, SeriesInfo, WatchProgress } from '@shared/index'
+import { deriveSessionValue } from '@main/remoteServer/auth'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
 
 const IDLE_PLAYER: PlayerStatus = {
@@ -132,6 +133,7 @@ function makeDeps(overrides: Partial<RemoteServerDeps> = {}): RemoteServerDeps {
 async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   resume: () => Promise<ResumeItem[]>
   post: (path: string, body: unknown) => Promise<Response>
+  tvOnline: () => Promise<void>
 }> {
   const srv = new RemoteServer(null, '127.0.0.1')
   servers.push(srv)
@@ -139,7 +141,19 @@ async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   const st = await srv.configure({ enabled: true, port: 0 })
   const paired = await fetch(st.pairUrl!, { redirect: 'manual' })
   const Cookie = paired.headers.get('set-cookie')!.split(';')[0]!
+  const token = new URL(st.pairUrl!).searchParams.get('t')!
   return {
+    tvOnline: async () => {
+      const r = await fetch(`${st.baseUrl}/api/tizen/poll`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${deriveSessionValue(token)}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ waitMs: 0 })
+      })
+      expect(r.status).toBe(200)
+    },
     resume: async () => {
       const r = await fetch(`${st.baseUrl}/api/resume`, { headers: { Cookie } })
       expect(r.status).toBe(200)
@@ -264,6 +278,40 @@ describe('messages au téléphone', () => {
     expect(r.status).toBe(409)
     expect(((await r.json()) as { error: string }).error).toBe(
       'La TV est hors ligne. Ouvre Zapp sur la TV, puis réessaie.'
+    )
+  })
+
+  it('refuse une action que la TV ne sait pas faire', async () => {
+    const api = await start()
+    await api.tvOnline()
+    const r = await api.post('/api/player', { target: 'samsung', action: 'volume' })
+    expect(r.status).toBe(400)
+    expect(((await r.json()) as { error: string }).error).toBe(
+      'Cette action n’est pas disponible sur la TV.'
+    )
+  })
+
+  it('tutoie quand la connexion IPTV est déjà prise', async () => {
+    const api = await start({
+      getLiveChannel: () => ({
+        streamId: 1,
+        name: 'Chaîne',
+        icon: null,
+        number: 1,
+        epgChannelId: null,
+        categoryId: '1',
+        hasArchive: false
+      }),
+      resolveMediaStream: () => ({ url: 'http://iptv.test/1.ts' }),
+      player: {
+        ...makeDeps().player,
+        getStatus: () => ({ ...IDLE_PLAYER, state: 'playing', source: 'stream' })
+      }
+    })
+    const r = await api.post('/api/media-link', { type: 'live', id: 1 })
+    expect(r.status).toBe(409)
+    expect(((await r.json()) as { error: string }).error).toBe(
+      'La TV utilise déjà la connexion IPTV. Arrête la lecture sur la TV, ou télécharge la vidéo pour regarder à deux en même temps.'
     )
   })
 })
