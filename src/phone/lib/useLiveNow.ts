@@ -167,14 +167,19 @@ export function createProgrammes({ load, isHidden }: { load: Load; isHidden: () 
 
 async function loadFromPc(keys: string[], signal: AbortSignal) {
   // Une chaîne sans source est de la source principale.
-  const master = phoneStore.get().server?.connections.find((c) => c.isMaster)?.id
+  const connections = phoneStore.get().server?.connections
+  const master = connections?.find((c) => c.isMaster)?.id
   const asked = new Map<string, string>()
   for (const key of keys) {
     const ref = key.startsWith(':') ? master && master + key : key
     // L'état n'est pas encore lu : à redemander, et non « sans programme ».
     if (!ref) throw new Error('Source principale inconnue.')
+    // Une seule chaîne d'une source supprimée ferait refuser toute la demande.
+    const source = ref.slice(0, ref.lastIndexOf(':'))
+    if (connections && !connections.some((c) => c.id === source)) continue
     asked.set(ref, key)
   }
+  if (asked.size === 0) return new Map<string, LiveNowItem>()
   const { items } = await api.get<LiveNowResponse>(
     '/api/live/now',
     { ch: [...asked.keys()] },
