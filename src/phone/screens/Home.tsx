@@ -1,0 +1,135 @@
+/** L'accueil : reprendre, « Pour toi » et le direct. Chaque bloc charge et échoue seul. */
+import type { ReactElement } from 'react'
+import type {
+  FavoritesResponse,
+  ForYouResponse,
+  ResumeItem,
+  ResumeResponse
+} from '@shared/types/phoneApi'
+import { IconPlay } from '@renderer/components/ui/icons'
+import { Poster } from '@renderer/components/ui/Poster'
+import { ProgressBar } from '@renderer/components/ui/ProgressBar'
+import { titleKey } from '../lib/format'
+import { homeLive, splitEpisode } from '../lib/home'
+import { launch } from '../lib/launch'
+import { resumeCaption } from '../lib/mine'
+import { useNav } from '../lib/nav'
+import { usePageData } from '../lib/pageData'
+import { resumeRequest, resumeRoute } from '../lib/series'
+import { usePhone } from '../lib/store'
+import { Button } from '../ui/Button'
+import { LiveRow } from '../ui/LiveRow'
+import { PageState } from '../ui/PageState'
+import { Block, Rail } from '../ui/Rail'
+import { Empty, ErrorState } from '../ui/States'
+import { TitleCard } from '../ui/TitleCard'
+
+export function Home(): ReactElement {
+  const source = usePhone((s) => s.sourceScope)
+  const resume = usePageData<ResumeResponse>('resume', '/api/resume')
+  const forYou = usePageData<ForYouResponse>(`for-you:${source}`, '/api/for-you', { source })
+  const favorites = usePageData<FavoritesResponse>('favorites', '/api/favorites')
+  const { push } = useNav()
+
+  const current = resume.data?.items.find((item) => item.kind !== 'live')
+  const suggestions = forYou.data?.items ?? []
+  const liked = favorites.data?.live ?? null
+  const resumeSettled = Boolean(resume.data || resume.error)
+  const live = resumeSettled ? homeLive(resume.data?.items ?? null, liked) : null
+  const liveError = resumeSettled && !live ? favorites.error : undefined
+
+  const pending = !resumeSettled || !(forYou.data || forYou.error) || !(live || liveError)
+  const nothing =
+    resume.data && forYou.data && !current && !suggestions.length && live?.length === 0
+
+  if (nothing) {
+    return <Empty>Rien à reprendre pour l’instant. Choisis un film ou une série.</Empty>
+  }
+  return (
+    <div>
+      {current && <Resume item={current} />}
+      {!resume.data && resume.error && (
+        <Block title="Reprendre">
+          <ErrorState message={resume.error} onRetry={resume.retry} />
+        </Block>
+      )}
+      {suggestions.length > 0 && (
+        <Block title="Pour toi">
+          <Rail>
+            {suggestions.map(({ kind, id, sourceId, title, image, reason }) => (
+              <TitleCard
+                key={titleKey({ kind, sourceId, id })}
+                title={title}
+                image={image}
+                caption={reason}
+                onOpen={() => push({ page: kind, id, sourceId })}
+              />
+            ))}
+          </Rail>
+        </Block>
+      )}
+      {!forYou.data && forYou.error && (
+        <Block title="Pour toi">
+          <ErrorState message={forYou.error} onRetry={forYou.retry} />
+        </Block>
+      )}
+      {live && live.length > 0 && (
+        <Block title="En direct">
+          {live.map((entry) => (
+            <LiveRow
+              key={titleKey(entry)}
+              entry={entry}
+              favorite={liked?.some((f) => titleKey(f) === titleKey(entry)) ?? false}
+            />
+          ))}
+        </Block>
+      )}
+      {liveError && (
+        <Block title="En direct">
+          <ErrorState message={liveError} onRetry={favorites.retry} />
+        </Block>
+      )}
+      {pending && <PageState onRetry={resume.retry} />}
+    </div>
+  )
+}
+
+/** Le dernier titre commencé : le bouton le lance, l'affiche ouvre sa fiche. */
+function Resume({ item }: { item: ResumeItem }): ReactElement {
+  const { push } = useNav()
+  const { title, episode } = splitEpisode(item.title)
+  const route = resumeRoute(item)
+  const play = (): void => void launch({ ...resumeRequest(item), startSecs: item.positionSecs })
+  const progress = item.durationSecs ? item.positionSecs / item.durationSecs : 0
+
+  return (
+    <section className="mx-4 flex gap-3.5 rounded-[18px] bg-surface-raised p-3.5 min-[640px]:max-w-[560px]">
+      <h2 className="sr-only">Reprendre</h2>
+      <button
+        type="button"
+        aria-label={`Ouvrir la fiche : ${title}`}
+        onClick={route ? () => push(route) : play}
+        className="w-[104px] flex-none self-start rounded-[10px]"
+      >
+        <Poster src={item.image} alt="" className="aspect-[2/3] w-full rounded-[10px]" />
+      </button>
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
+        <div>
+          <h3 className="mb-1 line-clamp-3 text-[22px] leading-[1.1] font-extrabold hyphens-auto wrap-anywhere">
+            {title}
+          </h3>
+          <p className="text-[13px] text-gray-400">
+            {episode && <span className="block">{episode}</span>}
+            <span className="block">{resumeCaption(item).replace(/^Reste/, 'Il reste')}</span>
+            {item.sourceName && <span className="block truncate">{item.sourceName}</span>}
+          </p>
+          {progress > 0 && <ProgressBar value={progress} className="mt-2.5 h-1! bg-gray-800!" />}
+        </div>
+        <Button onClick={play}>
+          <IconPlay size={18} className="flex-none" />
+          {item.nextUp ? 'Regarder' : 'Reprendre'}
+        </Button>
+      </div>
+    </section>
+  )
+}

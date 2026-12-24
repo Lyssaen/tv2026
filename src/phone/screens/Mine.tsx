@@ -23,8 +23,8 @@ import { usePageData } from '../lib/pageData'
 import { isBusy, useSending } from '../lib/resource'
 import { openLibraryOther, resumeRequest, resumeRoute } from '../lib/series'
 import { phoneStore } from '../lib/store'
-import { ChannelRow } from '../ui/ChannelRow'
 import { Chips } from '../ui/Chips'
+import { LiveRow } from '../ui/LiveRow'
 import { PageState } from '../ui/PageState'
 import { Block } from '../ui/Rail'
 import { Empty } from '../ui/States'
@@ -80,29 +80,6 @@ export function Mine(): ReactElement {
 
 const say = (toast: string): void => phoneStore.set({ toast })
 const useFavorites = () => usePageData<FavoritesResponse>('favorites', '/api/favorites')
-
-function LiveRow({ entry, favorite }: { entry: FavoriteEntry; favorite: boolean }): ReactElement {
-  useSending()
-  const { title, image, available } = entry
-  return (
-    <ChannelRow
-      channel={{ title, image }}
-      note={available ? undefined : 'Indisponible'}
-      favorite={favorite}
-      onPlay={() => {
-        if (!available) return say('Cette chaîne n’est plus dans le catalogue.')
-        const { id, sourceId } = entry
-        void launch({
-          title,
-          payload: { type: 'live', id, ...(sourceId ? { sourceId } : {}) }
-        })
-      }}
-      onFavorite={() => {
-        if (!isBusy(favoriteKey(entry))) void setListedFavorite(entry, !favorite)
-      }}
-    />
-  )
-}
 
 function Resume(): ReactElement {
   const { data, error, retry } = usePageData<ResumeResponse>('resume', '/api/resume')

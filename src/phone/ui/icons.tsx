@@ -66,3 +66,15 @@ export const IconStarOutline = (p: IconProps): ReactElement => (
     <path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" />
   </svg>
 )
+
+export const IconChevronDown = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+)
+
+export const IconArrowUp = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+)

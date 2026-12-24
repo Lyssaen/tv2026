@@ -53,6 +53,23 @@ export const LONG_TITLE =
 const LONG_DETAIL =
   'Une raison bien trop longue pour tenir, même sur deux lignes, sous une petite affiche'
 
+const CATEGORIES = [
+  'Aventure',
+  'Drame',
+  'Comédie',
+  'Policier',
+  'Science-fiction',
+  'Horreur',
+  'Animation',
+  'Documentaire',
+  'Thriller',
+  'Famille',
+  'Western',
+  'Histoire',
+  'Musique',
+  'Romance'
+]
+
 /**
  * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[] }} [options]
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
@@ -111,9 +128,17 @@ export async function startPhoneFixture({
     movie(7, 'b', 'Marée noire', 4),
     movie(8, 'a', 'Trois Sommets', 4, { rating: 8.1, categoryId: '2', categoryName: 'Drame' }),
     movie(9, 'a', 'Minuit rue Basse', 2, { lang: null }),
-    ...Array.from({ length: 56 }, (_, i) =>
-      movie(100 + i, 'a', `Contre-marée ${i + 1}`, (i % 4) + 1)
-    )
+    // De quoi charger plusieurs pages : des catégories à chercher, des affiches
+    // qui manquent et des titres de 90 caractères.
+    ...Array.from({ length: 126 }, (_, i) => {
+      const category = i % CATEGORIES.length
+      const title = i % 10 === 4 ? LONG_TITLE : `Contre-marée ${i + 1}`
+      return movie(100 + i, 'a', title, (i % 4) + 1, {
+        categoryId: String(category < 2 ? category + 1 : category + 20),
+        categoryName: CATEGORIES[category],
+        ...(i % 7 === 3 ? { image: null } : {})
+      })
+    })
   ])
   const serie = (id, sourceId, title, art, extra = {}) => ({
     id,

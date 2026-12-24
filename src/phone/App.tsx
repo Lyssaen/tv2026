@@ -1,5 +1,8 @@
 import type { ComponentType, ReactElement } from 'react'
 import { useNav, type Route, type Section, type SheetName } from './lib/nav'
+import { Catalogue } from './screens/Catalogue'
+import { CategorySheet } from './screens/CategorySheet'
+import { Home } from './screens/Home'
 import { LibraryMovie } from './screens/LibraryMovie'
 import { LibrarySeries } from './screens/LibrarySeries'
 import { Mine } from './screens/Mine'
@@ -18,9 +21,9 @@ import { VlcSheet } from './ui/VlcSheet'
 
 /** Le contenu des rubriques, posé dans le cadre commun. */
 const SECTIONS: Record<Section, ComponentType> = {
-  home: NotReady,
-  movies: NotReady,
-  series: NotReady,
+  home: Home,
+  movies: () => <Catalogue kind="movie" />,
+  series: () => <Catalogue kind="series" />,
   live: NotReady,
   mine: Mine
 }
@@ -40,6 +43,7 @@ const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { pag
 /** Les feuilles. Chacune pose son propre `Sheet` ; `data` vient de `openSheet`. */
 const SHEETS: Partial<Record<SheetName, ComponentType<{ data?: unknown }>>> = {
   target: TargetSheet,
+  category: CategorySheet,
   vlc: VlcSheet
 }
 

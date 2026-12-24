@@ -129,7 +129,7 @@ async function expectCaught(page, label, name, find) {
 const findHiddenSections = (page) => findHidden(page, SECTIONS)
 
 scenario('les contrôles savent échouer', {}, async ({ page, fixture }) => {
-  await button(page, 'Direct').waitFor()
+  await page.getByText('Pour toi').waitFor()
   await expectCaught(page, 'page trop large', 'overflow', findOverflow)
   await expectCaught(page, 'contenu trop large', 'wideContent', findOverflow)
   await expectCaught(page, 'en-tête trop large', 'wideHeader', findOverflow)
@@ -162,6 +162,7 @@ for (const longTitles of [false, true]) {
   for (const size of SIZES) {
     scenario(`cadre, titres ${kind}`, { size, fixture: { longTitles } }, async ({ page }) => {
       await page.getByText('En lecture sur la TV').waitFor()
+      await page.getByRole('heading', { name: 'En direct' }).waitFor()
       await expectVisible(page, SECTIONS)
       await expectSoundLayout(page, `accueil-${kind}`)
       await button(page, 'Écran de lecture : TV').click()
@@ -887,11 +888,14 @@ scenario('lecture en cours', {}, async ({ page, fixture }) => {
     player: { active: false, state: 'idle' }
   })
   check('puis le PC', await appears(page.getByText('En lecture sur le PC')))
-  await page.getByText('Trois Sommets').click()
+  await page.getByRole('button', { name: /^Trois Sommets.*sur le PC/ }).click()
   check('toucher le titre ouvre la télécommande', await appears(button(page, 'Retour')))
   await phoneBack(page)
   fixture.sse('player', { ...pc, state: 'idle', title: null })
-  check('sans lecture, la ligne disparaît', await vanishes(page.getByText('Trois Sommets')))
+  check(
+    'sans lecture, la ligne disparaît',
+    await vanishes(page.getByRole('button', { name: /^Trois Sommets.*sur le PC/ }))
+  )
   await capture(page, 'accueil-sans-lecture')
 })
 
@@ -1378,6 +1382,208 @@ scenario('rien à montrer', { fixture: { empty: true } }, async ({ page }) => {
   await button(page, 'Bibliothèque').click()
   check('bibliothèque', await appears(page.getByText(/Aucun fichier/)))
   await expectSoundLayout(page, 'mes-titres-vide')
+})
+
+// --- Accueil, Films et Séries. ---
+const idle = { fixture: { tvPlaying: false } }
+
+scenario('accueil', { ...idle, video: 'ok' }, async ({ page, fixture }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  check(
+    'le titre à reprendre, sa saison et son reste',
+    (await page.getByText('Saison 2, épisode 4').isVisible()) &&
+      (await page.getByText('Il reste 23 min').isVisible())
+  )
+  check('« Pour toi » dit pourquoi', await page.getByText('Comme Quai 9').isVisible())
+  await button(page, 'Reprendre').click()
+  check(
+    'le bouton lance l’épisode, dans sa source',
+    await received(() => {
+      const body = sentTo(fixture, '/api/play')[0]
+      return body?.id === 204 && body.seriesId === 3 && body.sourceId === 'a'
+    })
+  )
+  await button(page, 'Écran de lecture : TV').click()
+  await sheet(page)
+    .getByRole('button', { name: /^Ce téléphone/ })
+    .click()
+  await button(page, 'Reprendre').click()
+  check(
+    'sur le téléphone, à la bonne position',
+    await received(() => sentTo(fixture, '/api/hls/start')[0]?.startSecs === 1752)
+  )
+  await button(page, 'Fermer').click()
+  await button(page, 'Écran de lecture : Téléphone').click()
+  await sheet(page).getByRole('button', { name: /^TV/ }).click()
+  await button(page, 'Ouvrir la fiche : Les Hauts Plateaux').click()
+  check('l’affiche ouvre la fiche', await appears(heading(page, 'Les Hauts Plateaux')))
+  await button(page, 'Retour').click()
+  await card(page, /^Marée noire/).click()
+  check('une suggestion ouvre sa fiche', await appears(heading(page, 'Marée noire')))
+  check(
+    '… dans sa source',
+    gets(fixture, '/api/movie').some((q) => q.id === '7' && q.sourceId === 'b')
+  )
+  await button(page, 'Retour').click()
+  await page.getByRole('button', { name: /^Ciné Sept/ }).click()
+  check(
+    'la dernière chaîne se lance',
+    await received(() => sentTo(fixture, '/api/play')[1]?.type === 'live')
+  )
+})
+
+scenario(
+  'accueil, un bloc en échec',
+  { fixture: { tvPlaying: false, failing: ['/api/for-you'] }, allowErrors: /500/ },
+  async ({ page }) => {
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    check('il propose de réessayer', await appears(button(page, 'Réessayer')))
+    check('les autres sont là', await button(page, 'Reprendre').isVisible())
+    await expectSoundLayout(page, 'accueil-echec')
+  }
+)
+
+scenario('accueil vide', { fixture: { empty: true } }, async ({ page }) => {
+  check('il dit quoi faire', await appears(page.getByText(/Rien à reprendre/)))
+  check('sans bloc vide', (await page.locator('main h2').count()) === 0)
+  await button(page, 'Films').click()
+  check('catalogue vide', await appears(page.getByText(/Le catalogue est vide/)))
+  await expectSoundLayout(page, 'films-vide')
+})
+
+const columns = (page) =>
+  page.evaluate(() => {
+    const grid = document.querySelector('main .grid')
+    return window.getComputedStyle(grid).gridTemplateColumns.split(' ').length
+  })
+
+for (const longTitles of [false, true]) {
+  const kind = longTitles ? 'longs' : 'courts'
+  for (const size of SIZES) {
+    const options = { size, fixture: { longTitles, tvPlaying: false } }
+    scenario(`films, titres ${kind}`, options, async ({ page }) => {
+      await button(page, 'Films').click()
+      await page.locator('main .grid button').first().waitFor()
+      const expected = { 320: 3, 390: 3, 430: 4, 844: 5 }[size.width]
+      check(`${expected} colonnes`, (await columns(page)) === expected)
+      await expectSoundLayout(page, `films-${kind}`)
+      await scrollDown(page, 1500)
+      await button(page, 'Remonter en haut').waitFor()
+      await expectSoundLayout(page, `films-defile-${kind}`)
+    })
+  }
+}
+
+/** Fait défiler jusqu'à ce que la dernière page soit là, ou abandonne. */
+async function scrollToEnd(page, done) {
+  for (let step = 0; step < 40 && !done(); step++) {
+    await scrollDown(page)
+    await page.waitForTimeout(80)
+  }
+  await page.waitForTimeout(200)
+  await scrollDown(page)
+  await page.waitForTimeout(100)
+}
+const browsed = (fixture) => gets(fixture, '/api/browse').map((q) => q.page)
+const titles = (page) => page.locator('main .grid button')
+
+scenario('films, chargement continu', idle, async ({ page, fixture }) => {
+  await button(page, 'Films').click()
+  await titles(page).first().waitFor()
+  await scrollToEnd(page, () => browsed(fixture).includes('5'))
+  check(
+    'chaque page une fois, puis plus rien',
+    browsed(fixture).join() === '1,2,3,4,5',
+    browsed(fixture).join()
+  )
+  const rendered = await titles(page).count()
+  check('seuls les titres proches sont rendus', rendered < 60, `${rendered} sur 129`)
+  const last = card(page, /^Contre-marée 126$/)
+  check('le dernier titre est là', await appears(last))
+  const top = await button(page, 'Remonter en haut').boundingBox()
+  const bottom = await last.boundingBox()
+  check('le bouton ne le couvre pas', top.y >= bottom.y + bottom.height)
+  await capture(page, 'films-fin')
+
+  const height = await scrollDown(page, 3200)
+  await page.waitForTimeout(150)
+  const seen = await titles(page).allTextContents()
+  await titles(page)
+    .nth(Math.floor(seen.length / 2))
+    .click()
+  await button(page, 'Autre écran').waitFor()
+  await button(page, 'Retour').click()
+  await titles(page).first().waitFor()
+  await until(page, (y) => Math.abs(document.querySelector('main').scrollTop - y) < 2, height)
+  check(
+    'au retour, la même hauteur',
+    Math.abs((await scrollTop(page)) - height) <= 1,
+    `${height} puis ${await scrollTop(page)}`
+  )
+  await page.waitForTimeout(150)
+  check('… les mêmes titres', (await titles(page).allTextContents()).join() === seen.join())
+  check('… sans rien redemander', browsed(fixture).length === 5, browsed(fixture).join())
+  await button(page, 'Remonter en haut').click()
+  check('remonter', (await scrollTop(page)) === 0 && (await appears(card(page, /^La Marée haute/))))
+})
+
+scenario(
+  'films, page en échec',
+  { ...idle, allowErrors: /ERR_|Failed to load/ },
+  async ({ page, fixture }) => {
+    await page.route(/api\/browse.*[?&]page=2&/, (route) => route.abort(), { times: 1 })
+    await button(page, 'Films').click()
+    await titles(page).first().waitFor()
+    await scrollDown(page)
+    check('il propose de réessayer', await appears(button(page, 'Réessayer')))
+    check('ce qui est chargé reste', await appears(card(page, /^Contre-marée 26$/)))
+    await button(page, 'Réessayer').click()
+    check('la suite arrive', await received(() => browsed(fixture).includes('2')))
+    check('sans message', await vanishes(button(page, 'Réessayer')))
+  }
+)
+
+scenario('films, filtres et catégorie', idle, async ({ page, fixture }) => {
+  const last = () => gets(fixture, '/api/browse').at(-1)
+  await button(page, 'Films').click()
+  await titles(page).first().waitFor()
+  await button(page, 'Catégorie : Toutes les catégories').click()
+  await sheet(page).getByRole('searchbox').fill('comed')
+  check(
+    'la recherche ignore les accents',
+    (await sheet(page)
+      .getByRole('button', { name: /^Drame/ })
+      .count()) === 0
+  )
+  await expectSoundLayout(page, 'films-categories')
+  await sheet(page)
+    .getByRole('button', { name: /^Comédie/ })
+    .click()
+  check('la feuille se ferme', await vanishes(sheet(page)))
+  await button(page, 'VF').click()
+  await button(page, 'ST FR').click()
+  await page.getByRole('combobox', { name: 'Trier' }).selectOption('name:asc')
+  check(
+    'les filtres partent au PC',
+    await received(() => {
+      const q = last()
+      return q?.categoryId === '22' && q.audio === 'fr' && q.subFr === '1' && q.sortBy === 'name'
+    })
+  )
+  await button(page, 'Séries').click()
+  check(
+    'les séries ont les leurs',
+    await appears(button(page, 'Catégorie : Toutes les catégories'))
+  )
+  check(
+    '… triées à leur façon',
+    await received(() => last()?.kind === 'series' && last().sortBy === 'lastModified')
+  )
+  await titles(page).first().waitFor()
+  await expectSoundLayout(page, 'series')
+  await button(page, 'Films').click()
+  check('les films les retrouvent', await appears(button(page, 'Catégorie : Comédie')))
+  check('… VF comprise', (await button(page, 'VF').getAttribute('aria-pressed')) === 'true')
 })
 
 const BROKEN = {

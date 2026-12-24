@@ -45,3 +45,17 @@ export function fmtClock(epochSecs: number): string {
   const date = new Date(epochSecs * 1000)
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
+
+const plain = (text: string): string =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+
+/** Tous les mots de `query` sont dans `text`, sans égard aux accents ni à la casse. */
+export function matches(text: string, query: string): boolean {
+  const hay = plain(text)
+  return plain(query)
+    .split(/\s+/)
+    .every((word) => hay.includes(word))
+}
