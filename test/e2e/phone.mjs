@@ -534,7 +534,7 @@ for (const longTitles of [false, true]) {
         await button(page, 'Fermer').click()
         await vanishes(button(page, 'Continuer sur la TV'))
       }
-      const title = longTitles ? LONG_TITLE : EPISODE.next.title
+      const title = longTitles ? `${LONG_TITLE} S01E02` : EPISODE.next.title
       const next = { ...EPISODE.next, title }
       await zapp(page, 'launch', { ...EPISODE, next }, 'phone')
       await playing(page)
@@ -548,7 +548,10 @@ for (const longTitles of [false, true]) {
     })
 
     scenario(`feuille VLC, titres ${kind}`, { ...options, video: 'none' }, async ({ page }) => {
-      const next = { ...EPISODE.next, title: longTitles ? LONG_TITLE : EPISODE.next.title }
+      const next = {
+        ...EPISODE.next,
+        title: longTitles ? `${LONG_TITLE} S01E02` : EPISODE.next.title
+      }
       await zapp(page, 'launch', { ...EPISODE, next }, 'phone')
       check(
         'sans HLS, VLC est proposé',
@@ -631,12 +634,12 @@ scenario('lecture sur le téléphone', PLAYER, async ({ page, fixture }) => {
   await videoDoes(page, 'fire', 'ended')
   check('la fin le dit', await appears(page.getByText('C’est la fin.')))
   await capture(page, 'lecteur-fin')
-  await button(page, 'Suivant : Les Hauts Plateaux S01E02').click()
+  await button(page, 'Suivant : S01E02 · Les Hauts Plateaux').click()
   await playing(page)
   check('l’épisode suivant part', starts().at(-1).id === 102)
   check(
     '… et n’a pas de suite',
-    await vanishes(button(page, 'Suivant : Les Hauts Plateaux S01E02'))
+    await vanishes(button(page, 'Suivant : S01E02 · Les Hauts Plateaux'))
   )
   await phoneBack(page)
   check('Retour quitte le lecteur', await appears(button(page, 'Menu')))
@@ -699,6 +702,7 @@ scenario('du téléphone à la TV', PLAYER, async ({ page, fixture }) => {
     posts(fixture).slice(from).join()
   )
   check('la position enregistrée', sentTo(fixture, '/api/progress').at(-1).positionSecs === 2305)
+  check('… et demandée à la TV', sentTo(fixture, '/api/play').at(-1).startSecs === 2305)
   await capture(page, 'telephone-vers-tv')
 })
 
@@ -735,9 +739,10 @@ scenario('de la TV au téléphone', { ...PLAYER, fixture: {} }, async ({ page, f
   check('… au même endroit', sentTo(fixture, '/api/hls/start')[0].startSecs === 1752)
 })
 
+const refused = ['/api/hls/start', '/api/play']
 scenario(
   'de la TV au téléphone, en échec',
-  { ...PLAYER, fixture: { failing: ['/api/hls/start'] }, allowErrors: /500/ },
+  { ...PLAYER, fixture: { failing: refused }, allowErrors: /500/ },
   async ({ page, fixture }) => {
     await page.getByText('En lecture sur la TV').waitFor()
     await zapp(page, 'continueOnPhone')
@@ -745,11 +750,14 @@ scenario(
     check('la page propose de rendre la lecture à la TV', await appears(back))
     await expectSoundLayout(page, 'lecteur-rendre-tv')
     await back.click()
+    check('la TV refuse aussi : la page le dit', await appears(page.locator('[data-toast]')))
+    check('… et le propose encore', await appears(back))
+    await noToast(page)
+    await expectSoundLayout(page, 'lecteur-rendre-tv-encore')
+    refused.pop()
+    await back.click()
     check('la TV reprend', await appears(page.getByText('En lecture sur la TV')))
-    check(
-      '… à la position qu’elle avait',
-      sentTo(fixture, '/api/progress').at(-1).positionSecs === 1752
-    )
+    check('… à la position qu’elle avait', sentTo(fixture, '/api/play').at(-1).startSecs === 1752)
   }
 )
 
@@ -771,7 +779,7 @@ scenario('VLC depuis le lecteur', PLAYER, async ({ page, fixture }) => {
   await button(page, 'Copier l’adresse de la vidéo').click()
   check('copier répond', await appears(page.locator('[data-toast]')))
   await capture(page, 'vlc-copie')
-  await button(sheet(page), 'Suivant : Les Hauts Plateaux S01E02').click()
+  await button(sheet(page), 'Suivant : S01E02 · Les Hauts Plateaux').click()
   await until(
     page,
     () => !document.querySelector('[role="dialog"]').textContent.includes('Suivant')
@@ -780,6 +788,25 @@ scenario('VLC depuis le lecteur', PLAYER, async ({ page, fixture }) => {
   await phoneBack(page)
   check('dessous, le lecteur propose de reprendre', await appears(button(page, 'Reprendre ici')))
   await expectSoundLayout(page, 'lecteur-arrete')
+})
+
+scenario('feuille VLC rechargée', { ...PLAYER, video: 'none' }, async ({ page, fixture }) => {
+  await zapp(page, 'launch', EPISODE, 'phone')
+  await sheet(page).getByRole('link', { name: 'Ouvrir dans VLC' }).waitFor()
+  check(
+    'l’adresse n’est pas dans l’historique',
+    !(await page.evaluate(() => JSON.stringify(history.state))).includes('/media/')
+  )
+  await page.reload()
+  check('rechargée, la page revient sans la feuille', await appears(button(page, 'Menu')))
+  await vanishes(sheet(page))
+  check('… et reste utilisable', await button(page, 'Menu').isEnabled())
+  await page.goForward()
+  check('Suivant ne rouvre pas une feuille vide', await vanishes(sheet(page)))
+  await zapp(page, 'openInVlc', EPISODE.next)
+  const link = sheet(page).getByRole('link', { name: 'Ouvrir dans VLC' })
+  check('elle se rouvre avec un lien neuf', await appears(link))
+  check('… demandé au PC', sentTo(fixture, '/api/media-link').length === 2)
 })
 
 scenario('lecteur rechargé', PLAYER, async ({ page }) => {

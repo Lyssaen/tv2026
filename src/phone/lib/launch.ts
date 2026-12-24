@@ -4,10 +4,11 @@ import type { PlayerStatus } from '@shared/types/player'
 import { api, ApiError } from './api'
 import { fmtTime } from './format'
 import { nav } from './nav'
-import { canPlayHls, createPhonePlayer, MIN_SAVED_SECS } from './phonePlayer'
+import { canPlayHls, createPhonePlayer } from './phonePlayer'
 import {
   applyPlayer,
   loadState,
+  payloadKey,
   phoneStore,
   playingTitle,
   rememberPlayed,
@@ -20,7 +21,7 @@ import { currentDevice, isStandalone, pickVlcLink } from './vlc'
 export interface PlayRequest {
   payload: MediaPayload
   title: string
-  /** Pour le téléphone et VLC ; la TV et le PC relisent la position enregistrée. */
+  /** Pour le téléphone ; la TV et le PC relisent la position enregistrée. */
   startSecs?: number
   fromStart?: boolean
   /** L'épisode suivant, et le sien, et ainsi de suite. */
@@ -71,10 +72,14 @@ let recent: { key: string; at: number; running: boolean; done: Promise<void> } |
 
 const say = (toast: string): void => phoneStore.set({ toast })
 
-/** Lance un titre, sur l'écran choisi par défaut. Les échecs se disent dans la page. */
+/**
+ * Lance un titre, sur l'écran choisi par défaut. Les échecs se disent dans la page.
+ * `atSecs` : position exacte sur la TV ou le PC, pour y poursuivre une lecture.
+ */
 export function launch(
   req: PlayRequest,
-  screen: Screen = phoneStore.get().target.screen
+  screen: Screen = phoneStore.get().target.screen,
+  atSecs?: number
 ): Promise<void> {
   const { type, id, seriesId, sourceId } = req.payload
   const key = JSON.stringify([screen, type, id, seriesId, sourceId, req.fromStart === true])
@@ -83,7 +88,7 @@ export function launch(
   }
   const mine = { key, at: Date.now(), running: true, done: Promise.resolve() }
   recent = mine
-  const run = screen === 'phone' ? launchHere(req) : launchOn(screen, req)
+  const run = screen === 'phone' ? launchHere(req) : launchOn(screen, req, atSecs)
   mine.done = run.then((ok) => {
     mine.running = false
     // Un échec se retente aussitôt.
@@ -93,12 +98,13 @@ export function launch(
 }
 
 /** La TV enchaîne seule : elle reçoit l'épisode suivant. Le PC le trouve lui-même. */
-function playBody(req: PlayRequest, screen: 'samsung' | 'pc'): object {
+function playBody(req: PlayRequest, screen: 'samsung' | 'pc', atSecs?: number): object {
   const { next } = req
   return {
     ...req.payload,
     target: screen,
     ...(req.fromStart ? { fromStart: true } : {}),
+    ...(atSecs === undefined ? {} : { startSecs: atSecs }),
     ...(screen === 'samsung' && next
       ? {
           nextEp: {
@@ -111,7 +117,11 @@ function playBody(req: PlayRequest, screen: 'samsung' | 'pc'): object {
   }
 }
 
-async function launchOn(screen: 'samsung' | 'pc', req: PlayRequest): Promise<boolean> {
+async function launchOn(
+  screen: 'samsung' | 'pc',
+  req: PlayRequest,
+  atSecs?: number
+): Promise<boolean> {
   const mine = ++turn
   const pending: PendingLaunch = {
     screen,
@@ -127,9 +137,16 @@ async function launchOn(screen: 'samsung' | 'pc', req: PlayRequest): Promise<boo
       if (phoneStore.get().pending === pending) phoneStore.set({ pending: null })
       return true
     }
-    const reply = await api.post<{ title?: string | null }>('/api/play', playBody(req, screen))
+    const reply = await api.post<{ title?: string | null }>(
+      '/api/play',
+      playBody(req, screen, atSecs)
+    )
     const title = reply.title || req.title
-    rememberPlayed(screen, { payload: req.payload, title })
+    rememberPlayed(screen, {
+      payload: req.payload,
+      title,
+      ...(req.next ? { next: req.next } : {})
+    })
     // L'écran a pu aller plus vite que la réponse.
     if (phoneStore.get().pending === pending) {
       phoneStore.set({ pending: { ...pending, title, until: Date.now() + LAUNCH_WAIT_MS } })
@@ -178,7 +195,8 @@ async function openVlc(req: PlayRequest): Promise<boolean> {
       local: link.local,
       ...(req.next ? { next: req.next } : {})
     }
-    nav.openSheet('vlc', data)
+    phoneStore.set({ vlc: data })
+    nav.openSheet('vlc')
     // La feuille reste derrière, pour réessayer ou copier l'adresse.
     if (device !== 'other') location.href = url
     return true
@@ -217,15 +235,12 @@ export function continueOnTv(): Promise<void> {
     // Fermée ou remplacée pendant la lecture de l'état.
     if (here?.request !== before.request) return
     const { payload, next } = here.request
+    // Finie ici, la vidéo reprend du début plutôt que sur sa dernière image.
+    const ended = here.phase === 'ended' && !here.live
     await launch(
-      {
-        payload,
-        title: here.title,
-        next,
-        // Trop tôt pour être enregistrée : la TV reprendrait une position d'avant.
-        fromStart: !here.live && here.positionSecs < MIN_SAVED_SECS
-      },
-      'samsung'
+      { payload, title: here.title, next, fromStart: ended },
+      'samsung',
+      ended || here.live ? undefined : here.positionSecs
     )
   })
 }
@@ -277,6 +292,8 @@ export function continueOnPhone(
     const positionSecs = Math.floor(player.positionSecs)
     const durationSecs = player.durationSecs || null
     const title = player.title || 'Lecture en cours'
+    const last = state.lastPlayed[screen]
+    const next = last && payloadKey(last.payload) === payloadKey(payload) ? last.next : undefined
     const mine = ++turn
     const pending: PendingLaunch = {
       screen: 'phone',
@@ -304,9 +321,11 @@ export function continueOnPhone(
     settle()
     if (mine !== turn) return
     if (nav.current().route.page !== 'player') nav.push({ page: 'player' })
-    const startSecs = positionSecs < MIN_SAVED_SECS ? 0 : positionSecs
     return () =>
-      phonePlayer.start({ payload, title, startSecs }, { screen, positionSecs, durationSecs })
+      phonePlayer.start(
+        { payload, title, startSecs: positionSecs, next },
+        { screen, positionSecs, durationSecs }
+      )
   })
 }
 
@@ -314,14 +333,9 @@ export function continueOnPhone(
 export async function resumeOnOrigin(): Promise<void> {
   const here = phonePlayer.get()
   if (!here?.origin) return
-  const { screen, positionSecs, durationSecs } = here.origin
-  const { payload, title } = here.request
-  if (payload.type !== 'live' && positionSecs >= MIN_SAVED_SECS) {
-    await api
-      .post('/api/progress', { ...payload, title, positionSecs, durationSecs })
-      .catch(() => {})
-  }
-  await launch({ payload, title }, screen)
+  const { screen, positionSecs } = here.origin
+  const { payload, title, next } = here.request
+  await launch({ payload, title, next }, screen, here.live ? undefined : positionSecs)
 }
 
 /** Une source sert autant d'écrans qu'elle a de connexions, une seule le plus souvent. */
@@ -338,8 +352,10 @@ function sharesConnection(state: PhoneStoreState, other: MediaPayload | null | u
 const STREAMING: PlayerStatus['state'][] = ['loading', 'reconnecting', 'playing']
 const pcStreams = ({ player }: PhoneStoreState): boolean =>
   player?.source === 'stream' && STREAMING.includes(player.state)
-const tvStreams = ({ tv }: PhoneStoreState): boolean =>
-  Boolean(tv?.online && tv.player.active && !tv.player.local)
+/** La TV lit par la connexion dont la lecture d'ici a besoin. */
+const tvTakes = (state: PhoneStoreState): boolean =>
+  Boolean(state.tv?.online && state.tv.player.active && !state.tv.player.local) &&
+  sharesConnection(state, continuePayload(state, 'samsung'))
 
 /** Le PC a déjà coupé la vidéo d'ici, ou va le faire : le dire plutôt qu'une panne. */
 let seen = phoneStore.get()
@@ -351,8 +367,7 @@ phoneStore.subscribe(() => {
   if (!here || here.local || here.phase === 'stopped') return
   // Le PC ne dit jamais la sienne.
   const pc = pcStreams(state) && !pcStreams(before)
-  const tv =
-    tvStreams(state) && !tvStreams(before) && sharesConnection(state, state.tv?.player.payload)
+  const tv = tvTakes(state) && !tvTakes(before)
   if (pc || tv) void phonePlayer.halt(INTERRUPTED)
 })
 

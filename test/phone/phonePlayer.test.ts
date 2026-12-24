@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlayRequest } from '@phone/lib/launch'
+import { ApiError } from '@phone/lib/api'
 import { createPhonePlayer } from '@phone/lib/phonePlayer'
 import { fakeVideo, hlsReply } from './fakeVideo'
 
@@ -115,6 +116,81 @@ describe('lecteur du téléphone', () => {
     expect(player.get()).toBeNull()
   })
 
+  it('sans réponse du PC, arrête la conversion qu’il a peut-être commencée', async () => {
+    starts.push(async () => {
+      throw new ApiError('Délai dépassé.', 0)
+    })
+    await player.start(film)
+    await flush()
+    expect(player.get()).toMatchObject({ phase: 'error', message: 'Délai dépassé.' })
+    expect(sent('/api/hls/stop')).toEqual([{}])
+  })
+
+  it('refusée par le PC, n’arrête rien : la conversion en cours est celle de la TV', async () => {
+    for (const status of [409, 502]) {
+      starts.push(async () => {
+        throw new ApiError('Déjà utilisée par la TV.', status)
+      })
+      await player.start(film)
+      await flush()
+    }
+    expect(sent('/api/hls/stop')).toEqual([])
+  })
+
+  it('un arrêt sans nom part toujours avant la lecture suivante', async () => {
+    let saved!: () => void
+    const answer = post.getMockImplementation()!
+    post.mockImplementation((path: string, body: object) =>
+      path === '/api/progress' ? new Promise<void>((done) => (saved = done)) : answer(path, body)
+    )
+    await player.start(film)
+    await flush()
+    video.at(20)
+    starts.push(() => new Promise(() => {}))
+    void player.seek(3000)
+    const stopped = player.stop()
+    const started = player.start({ ...film, payload: { type: 'movie', id: 8, sourceId: 'b' } })
+    await flush()
+    expect(sent('/api/hls/start').map((b) => b.id)).toEqual([7, 7])
+    saved()
+    await Promise.all([stopped, started])
+    expect(post.mock.calls.slice(-3).map(([p, b]) => [p, b.id])).toEqual([
+      ['/api/progress', 7],
+      ['/api/hls/stop', undefined],
+      ['/api/hls/start', 8]
+    ])
+  })
+
+  it('« Réessayer » attend aussi la fin de l’arrêt', async () => {
+    await player.start(film)
+    await flush()
+    video.at(20)
+    let ended!: () => void
+    const answer = post.getMockImplementation()!
+    post.mockImplementation((path: string, body: object) =>
+      path === '/api/hls/stop' ? new Promise<void>((done) => (ended = done)) : answer(path, body)
+    )
+    void player.halt()
+    await flush()
+    post.mockClear()
+    const retried = player.retry()
+    // Un lancement ailleurs attend de même, déjà arrêtée ou non.
+    let halted = false
+    await flush()
+    expect(paths()).toEqual([])
+    ended()
+    await retried
+    expect(paths()).toEqual(['/api/hls/start'])
+    void player.halt()
+    await flush()
+    void player.stop().then(() => (halted = true))
+    await flush()
+    expect(halted).toBe(false)
+    ended()
+    await flush()
+    expect(halted).toBe(true)
+  })
+
   it('enregistre la position toutes les 15 s et à la fermeture, jamais avant 5 s ni en direct', async () => {
     await player.start({ ...film, startSecs: 0 })
     await flush()
@@ -218,6 +294,19 @@ describe('lecteur du téléphone', () => {
     expect(video.play).toHaveBeenCalledTimes(2)
     await flush()
     expect(player.get()?.phase).toBe('playing')
+  })
+
+  it('une pause pendant le chargement n’est pas un refus', async () => {
+    let refuse!: (e: Error) => void
+    video.play.mockImplementationOnce(() => {
+      video.paused = false
+      return new Promise((_, fail) => (refuse = fail))
+    })
+    await player.start(film)
+    player.toggle()
+    refuse(new DOMException('interrupted by pause()', 'AbortError'))
+    await flush()
+    expect(player.get()?.phase).toBe('paused')
   })
 
   it('un échec garde la position, et « Réessayer » y retourne', async () => {

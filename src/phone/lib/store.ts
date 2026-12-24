@@ -3,6 +3,7 @@ import { useState, useSyncExternalStore } from 'react'
 import type { PlayerStatus } from '@shared/types/player'
 import type { MediaPayload, PhoneState, RefreshState, TvStatus } from '@shared/types/phoneApi'
 import { api } from './api'
+import type { PlayRequest, VlcSheetData } from './launch'
 import { titleKey } from './format'
 import {
   activeScreens,
@@ -28,6 +29,8 @@ export interface PendingLaunch {
 export interface PlayedTitle {
   payload: MediaPayload
   title: string
+  /** L'épisode suivant, s'il a été lancé d'ici : le PC ne le dit pas. */
+  next?: PlayRequest
 }
 
 export interface PhoneStoreState {
@@ -45,6 +48,11 @@ export interface PhoneStoreState {
    * il faut son identité pour poursuivre la lecture ailleurs.
    */
   lastPlayed: { samsung: PlayedTitle | null; pc: PlayedTitle | null }
+  /**
+   * Ce que montre la feuille `vlc`. Ici et non dans l'historique : l'adresse
+   * contient un jeton, que le navigateur garderait.
+   */
+  vlc: VlcSheetData | null
   toast: string | null
 }
 
@@ -59,6 +67,7 @@ export function initialState(): PhoneStoreState {
     sourceScope: 'master',
     pending: null,
     lastPlayed: { samsung: null, pc: null },
+    vlc: null,
     toast: null
   }
 }
@@ -119,9 +128,20 @@ export function rememberPlayed(screen: 'samsung' | 'pc', played: PlayedTitle): v
 
 /** Retient ce que la TV annonce : elle nomme son titre à chaque changement. */
 function rememberTv({ player }: TvStatus): void {
-  if (player.active && player.payload) {
-    rememberPlayed('samsung', { payload: player.payload, title: player.title })
-  }
+  const { payload, title } = player
+  if (!player.active || !payload) return
+  const known = state.lastPlayed.samsung
+  // Passée seule à l'épisode suivant, elle le nomme : la suite est celle d'après.
+  const next = [known, known?.next].find((p) => p && sameTitle(p.payload, payload))?.next
+  rememberPlayed('samsung', { payload, title, ...(next ? { next } : {}) })
+}
+
+/** Le même titre, dans la même source ; sans source, c'est la principale. */
+function sameTitle(a: MediaPayload, b: MediaPayload): boolean {
+  const master = state.server?.connections.find((c) => c.isMaster)?.id
+  const key = (payload: MediaPayload): string =>
+    payloadKey({ ...payload, sourceId: payload.sourceId ?? master })
+  return key(a) === key(b)
 }
 
 /** Clé de ce qu'on lit : source et id, avec le genre. */

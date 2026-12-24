@@ -5,7 +5,7 @@
  * position est celle du départ de la session plus celle de l'élément.
  */
 import type { HlsStartResponse, PhoneAudioTrack } from '@shared/types/phoneApi'
-import type { RequestOptions } from './api'
+import { ApiError, type RequestOptions } from './api'
 import type { PlayRequest } from './launch'
 
 /** Ce qu'on emploie de `<video>`. */
@@ -66,7 +66,7 @@ interface PhonePlayerDeps {
 
 const SAVE_EVERY_MS = 15_000
 /** En dessous, la position ne vaut pas d'être retenue. */
-export const MIN_SAVED_SECS = 5
+const MIN_SAVED_SECS = 5
 /** Enregistrer et arrêter ne retiennent pas longtemps le lancement qui suit. */
 const LEAVE: RequestOptions = { keepalive: true, timeoutMs: 4_000 }
 
@@ -98,6 +98,11 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
   let savedAt = 0
   let savedSecs: number | null = null
   let saving: Promise<void> = Promise.resolve()
+  /**
+   * L'arrêt en cours. Un arrêt sans nom coupe tout ce que le PC convertit : rien
+   * ne démarre avant sa fin. Les délais de `LEAVE` bornent l'attente.
+   */
+  let closing: Promise<void> | null = null
 
   const emit = (): void => listeners.forEach((listener) => listener())
   const update = (patch: Partial<PhonePlayback>): void => {
@@ -155,7 +160,7 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
   }
 
   /** Enregistre, retire la vidéo et rend la connexion. */
-  function close(wait = true): Promise<void> {
+  function close(wait = true): void {
     save(true)
     const saved = saving
     unload()
@@ -167,12 +172,16 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
         : null
     opening = false
     sessionId = null
-    if (!end) return saved
-    return wait ? saved.then(end) : end()
+    const closed = Promise.all([closing, end && !wait ? end() : saved.then(() => end?.())]).then(
+      () => {
+        if (closing === closed) closing = null
+      }
+    )
+    closing = closed
   }
 
   function fail(message: string): void {
-    void close()
+    close()
     update({ phase: 'error', message, positionSecs: position() })
   }
 
@@ -181,10 +190,10 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
     const mine = turn
     try {
       await video.play()
-    } catch {
-      // Remplacée ou en échec entre-temps : ce refus n'est plus une réponse.
-      const waiting = state?.phase === 'loading' || state?.phase === 'paused'
-      if (mine === turn && playlist && waiting) update({ phase: 'blocked' })
+    } catch (e) {
+      // Une pause ou un autre chargement interrompt aussi `play()` : ce n'est pas un refus.
+      if ((e as Error).name !== 'NotAllowedError') return
+      if (mine === turn && playlist) update({ phase: 'blocked' })
     }
   }
 
@@ -208,7 +217,9 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
       })
     } catch (e) {
       if (mine !== turn) return
-      opening = false
+      // Sans réponse, le PC convertit peut-être : l'arrêter. S'il a refusé, il n'a
+      // rien commencé, et l'arrêt sans nom couperait la conversion de la TV.
+      opening = e instanceof ApiError && e.status === 0
       fail((e as Error).message)
       return
     }
@@ -243,11 +254,12 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
   /** La même vidéo, ailleurs ou avec une autre piste. Le PC remplace lui-même la session. */
   async function restart(secs: number, audioOrder: number | null): Promise<void> {
     if (!state) return
-    turn++
+    const mine = ++turn
     unload()
     base = secs
     update({ phase: 'preparing', message: null, positionSecs: secs })
-    await open(audioOrder)
+    if (closing) await closing
+    if (mine === turn) await open(audioOrder)
   }
 
   const on: Record<string, () => void> = {
@@ -302,7 +314,7 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
     /** Remplace la lecture en cours, enregistrée et arrêtée d'abord. N'échoue pas : voir `phase`. */
     async start(request: PlayRequest, origin: PlaybackOrigin | null = null): Promise<void> {
       const mine = ++turn
-      const closed = state ? close() : null
+      if (state) close()
       const secs = request.fromStart ? 0 : Math.max(0, Math.floor(request.startSecs ?? 0))
       const live = request.payload.type === 'live'
       base = live ? 0 : secs
@@ -322,7 +334,7 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
         origin
       }
       emit()
-      await closed
+      if (closing) await closing
       if (mine === turn) await open(null)
     },
 
@@ -354,28 +366,30 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
 
     /** Enregistre et arrête, mais garde de quoi reprendre. */
     async halt(message: string | null = null): Promise<void> {
-      if (!state) return
-      turn++
-      const closed = close()
-      update({ phase: 'stopped', message, positionSecs: position() })
-      await closed
+      if (state) {
+        turn++
+        close()
+        update({ phase: 'stopped', message, positionSecs: position() })
+      }
+      await closing
     },
 
     /** Enregistre, arrête et oublie. */
     async stop(): Promise<void> {
-      if (!state) return
-      turn++
-      const closed = close()
-      state = null
-      emit()
-      await closed
+      if (state) {
+        turn++
+        close()
+        state = null
+        emit()
+      }
+      await closing
     },
 
     /** La page se ferme : tout part maintenant, sans rien attendre. */
     leave(): void {
       if (!state) return
       turn++
-      void close(false)
+      close(false)
       update({ phase: 'stopped', message: null, positionSecs: position() })
     }
   }

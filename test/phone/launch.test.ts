@@ -131,21 +131,27 @@ beforeEach(async () => {
   get.mockReset().mockImplementation(async () => structuredClone(server))
   post
     .mockReset()
-    .mockImplementation(async (path: string, body: { target?: Screen; startSecs?: number }) => {
-      if (path === '/api/play') return { ok: true, target: body.target, title: 'Titre du PC' }
-      if (path === '/api/hls/start')
-        return hlsReply({ title: 'Titre du PC', startSecs: body.startSecs ?? 0 })
-      if (path === '/api/media-link')
-        return {
-          ok: true,
-          streamUrl: 'http://192.0.2.1:8765/media/jeton/film.mkv',
-          vlcIosUrl: 'vlc-x-callback://x-callback-url/stream?url=x',
-          vlcAndroidUrl: 'intent://x#Intent;end',
-          title: 'Titre du PC',
-          local: false
-        }
-      return { ok: true }
-    })
+    .mockImplementation(
+      async (path: string, body: { target?: Screen; startSecs?: number; type?: string }) => {
+        if (path === '/api/play') return { ok: true, target: body.target, title: 'Titre du PC' }
+        if (path === '/api/hls/start')
+          return hlsReply({
+            title: 'Titre du PC',
+            startSecs: body.startSecs ?? 0,
+            live: body.type === 'live'
+          })
+        if (path === '/api/media-link')
+          return {
+            ok: true,
+            streamUrl: 'http://192.0.2.1:8765/media/jeton/film.mkv',
+            vlcIosUrl: 'vlc-x-callback://x-callback-url/stream?url=x',
+            vlcAndroidUrl: 'intent://x#Intent;end',
+            title: 'Titre du PC',
+            local: false
+          }
+        return { ok: true }
+      }
+    )
   vi.spyOn(A.api, 'post').mockImplementation(post)
   vi.spyOn(A.api, 'get').mockImplementation(get)
   openSheet = vi.spyOn(N.nav, 'openSheet') as never
@@ -302,14 +308,18 @@ describe('lancer sur le téléphone', () => {
     expect(bodies('/api/media-link')).toEqual([{ ...episode.payload, standalone: false }])
     expect(bodies('/api/hls/start')).toEqual([])
     expect(page()).toBe('section')
-    expect(openSheet).toHaveBeenCalledWith(
-      'vlc',
-      expect.objectContaining({
-        title: 'Titre du PC',
-        url: 'http://192.0.2.1:8765/media/jeton/film.mkv',
-        next: episode.next
-      })
-    )
+    expect(N.nav.current().sheet?.name).toBe('vlc')
+    expect(state().vlc).toMatchObject({
+      title: 'Titre du PC',
+      url: 'http://192.0.2.1:8765/media/jeton/film.mkv',
+      next: episode.next
+    })
+  })
+
+  it('l’adresse signée de la vidéo n’entre pas dans l’historique', async () => {
+    await L.openInVlc(episode)
+    expect(openSheet).toHaveBeenCalledWith('vlc')
+    expect(JSON.stringify(N.nav.current())).not.toMatch(/jeton|http/)
   })
 
   it('sans ffmpeg sur le PC non plus', async () => {
@@ -350,6 +360,7 @@ describe('continuer sur la TV', () => {
       {
         ...episode.payload,
         target: 'samsung',
+        startSecs: 2305,
         nextEp: { payload: episode.next!.payload, title: 'Titre S01E02' }
       }
     ])
@@ -390,14 +401,35 @@ describe('continuer sur la TV', () => {
   it('une lecture « depuis le début » ne recommence pas sur la TV', async () => {
     await playHere({ ...film, fromStart: true }, 90)
     await L.continueOnTv()
-    expect(bodies('/api/play')).toEqual([{ ...film.payload, target: 'samsung' }])
+    expect(bodies('/api/play')).toEqual([{ ...film.payload, target: 'samsung', startSecs: 90 }])
   })
 
   it('à peine commencée, elle ne saute pas à une vieille position', async () => {
     await playHere({ ...film, fromStart: true }, 3)
     await L.continueOnTv()
     expect(paths()).toEqual(['/api/hls/stop', '/api/play'])
-    expect(bodies('/api/play')).toMatchObject([{ fromStart: true }])
+    expect(bodies('/api/play')).toEqual([{ ...film.payload, target: 'samsung', startSecs: 3 }])
+  })
+
+  it('un direct part sans position ; un film fini repart du début', async () => {
+    await playHere({ payload: { type: 'live', id: 201, sourceId: 'a' }, title: 'Une' }, 50)
+    await L.continueOnTv()
+    expect(bodies('/api/play')).toEqual([
+      { type: 'live', id: 201, sourceId: 'a', target: 'samsung' }
+    ])
+    await playHere()
+    video.emit('ended')
+    await L.continueOnTv()
+    expect(bodies('/api/play').at(-1)).toEqual({
+      ...film.payload,
+      target: 'samsung',
+      fromStart: true
+    })
+  })
+
+  it('un lancement ordinaire laisse la TV relire sa position', async () => {
+    await L.launch(episode, 'samsung')
+    expect(bodies('/api/play')[0]).not.toHaveProperty('startSecs')
   })
 })
 
@@ -490,20 +522,59 @@ describe('continuer sur le téléphone', () => {
     })
     post.mockClear()
     await L.resumeOnOrigin()
-    expect(paths()).toEqual(['/api/progress', '/api/play'])
-    expect(bodies('/api/progress')).toEqual([
-      {
-        type: 'episode',
-        id: 204,
-        seriesId: 3,
-        sourceId: 'a',
-        title: 'Les Hauts Plateaux',
-        positionSecs: 1752,
-        durationSecs: 3136
-      }
-    ])
-    expect(bodies('/api/play')).toMatchObject([{ id: 204, target: 'samsung' }])
+    expect(paths()).toEqual(['/api/play'])
+    expect(bodies('/api/play')).toMatchObject([{ id: 204, target: 'samsung', startSecs: 1752 }])
     expect(page()).toBe('section')
+  })
+
+  it('si la TV ne reprend pas non plus, la page le dit et le propose encore', async () => {
+    S.applyTv(tvPlays())
+    stopsAfter(0)
+    const before = post.getMockImplementation()!
+    post.mockImplementation(async (path: string, body: object) => {
+      if (path === '/api/hls/start') throw new ApiError('Flux indisponible.', 502)
+      if (path === '/api/play') throw new ApiError('PC injoignable.', 0)
+      return before(path, body)
+    })
+    const done = L.continueOnPhone()
+    await flush()
+    await done
+    await L.resumeOnOrigin()
+    expect(state().toast).toBe('PC injoignable.')
+    expect(page()).toBe('player')
+    expect(L.phonePlayer.get()).toMatchObject({
+      positionSecs: 1752,
+      origin: { screen: 'samsung', positionSecs: 1752 }
+    })
+    await L.resumeOnOrigin()
+    expect(bodies('/api/play')).toHaveLength(2)
+  })
+
+  it('garde l’épisode suivant lancé d’ici, même quand la TV y est passée seule', async () => {
+    await L.launch(episode, 'samsung')
+    stopsAfter(0)
+    const handOver = async (id: number) => {
+      S.applyTv(tvPlays({ title: `E${id}`, payload: { ...episode.payload, id } }))
+      const done = L.continueOnPhone()
+      await flush()
+      await done
+      const { next } = L.phonePlayer.get()!.request
+      N.nav.back()
+      return next
+    }
+    S.applyTv(tvPlays({ title: 'Titre du PC', payload: episode.payload }))
+    expect(await handOver(302)).toEqual(episode.next!.next)
+    await L.launch(episode, 'samsung')
+    expect(await handOver(301)).toEqual(episode.next)
+    // Un titre lancé d'ailleurs, ou le même numéro dans une autre source.
+    await L.launch(episode, 'samsung')
+    expect(await handOver(999)).toBeUndefined()
+    await L.launch(episode, 'pc')
+    S.applyPlayer(pcState({ state: 'playing', source: 'stream', title: 'Titre du PC' }))
+    const done = L.continueOnPhone('pc')
+    await vi.advanceTimersByTimeAsync(5_000)
+    await done
+    expect(L.phonePlayer.get()!.request.next).toEqual(episode.next)
   })
 
   it('ce navigateur ne lit pas la vidéo : l’écran continue', async () => {
@@ -584,6 +655,29 @@ describe('un autre écran prend la connexion', () => {
     S.applyTv(tvState())
     S.applyTv(tvPlays({ payload: { type: 'movie', id: 8, sourceId: 'b' } }))
     expect(L.phonePlayer.get()).toMatchObject({ phase: 'stopped', message: INTERRUPTED })
+  })
+
+  it('la TV passe d’une autre source à celle d’ici sans s’arrêter', async () => {
+    await playHere()
+    S.applyTv(tvPlays({ payload: { type: 'movie', id: 8, sourceId: 'a' } }))
+    expect(L.phonePlayer.get()?.phase).toBe('playing')
+    S.applyTv(tvPlays({ title: 'Autre', payload: { type: 'movie', id: 8, sourceId: 'b' } }))
+    expect(L.phonePlayer.get()).toMatchObject({ phase: 'stopped', message: INTERRUPTED })
+  })
+
+  it('… ou d’un fichier du PC à la connexion d’ici', async () => {
+    await playHere()
+    const payload = { type: 'movie', id: 8, sourceId: 'b' } as const
+    S.applyTv(tvPlays({ payload, local: true }))
+    S.applyTv(tvPlays({ payload, positionSecs: 1753 }))
+    expect(L.phonePlayer.get()?.phase).toBe('stopped')
+  })
+
+  it('la TV qui tait un instant son titre n’interrompt rien', async () => {
+    await playHere()
+    S.applyTv(tvPlays())
+    S.applyTv(tvPlays({ payload: null, positionSecs: 1753 }))
+    expect(L.phonePlayer.get()?.phase).toBe('playing')
   })
 
   it('une source à deux connexions sert les deux écrans', async () => {

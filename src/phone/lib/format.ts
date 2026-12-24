@@ -5,6 +5,16 @@ export function titleKey(title: { kind: string; sourceId?: string; id: number | 
   return `${title.kind}:${title.sourceId ?? ''}:${title.id}`
 }
 
+/**
+ * « Suivant : S01E02 · Les Hauts Plateaux » : le numéro d'abord, car un long nom
+ * de série est coupé.
+ */
+export function nextLabel(title: string): string {
+  const [, series, episode, name] = /^(.*?)\s*\b(S\d+E\d+)\b[\s\-–—:·]*(.*)$/i.exec(title) ?? []
+  const text = episode ? [episode, series, name].filter(Boolean).join(' · ') : title
+  return `Suivant : ${text}`
+}
+
 const pad = (n: number): string => String(n).padStart(2, '0')
 
 /** `38:05`, ou `01:02:03` à partir d'une heure. */

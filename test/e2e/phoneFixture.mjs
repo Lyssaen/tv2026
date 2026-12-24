@@ -616,7 +616,7 @@ export async function startPhoneFixture({
           state: 'playing',
           title,
           live: body.type === 'live',
-          positionSecs: 0
+          positionSecs: body.startSecs ?? 0
         })
         sse('tizen', tv)
         return { ok: true, target: 'samsung', title, kind: 'stream' }

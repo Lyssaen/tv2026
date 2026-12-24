@@ -1,13 +1,27 @@
-import { useRef, type ReactElement } from 'react'
+import { useEffect, useRef, type ReactElement } from 'react'
+import { nextLabel } from '../lib/format'
 import { openInVlc, type VlcSheetData } from '../lib/launch'
-import { phoneStore } from '../lib/store'
+import { nav } from '../lib/nav'
+import { phoneStore, usePhone } from '../lib/store'
 import { safeVlcUrl } from '../lib/vlc'
 import { Button, ButtonLink } from './Button'
 import { Sheet } from './Sheet'
 
+/** Après un rechargement, le lien n'est plus là : la feuille se referme. */
+export function VlcSheet(): ReactElement | null {
+  const data = usePhone((s) => s.vlc)
+  useEffect(() => {
+    if (!data) nav.back()
+  }, [data])
+  return data && <Ready data={data} />
+}
+
 /** La vidéo est prête pour VLC : l'ouvrir, passer à la suite, ou copier son adresse. */
-export function VlcSheet({ data }: { data?: unknown }): ReactElement {
-  const { title, url, streamUrl, local, next } = data as VlcSheetData
+function Ready({
+  data: { title, url, streamUrl, local, next }
+}: {
+  data: VlcSheetData
+}): ReactElement {
   const address = useRef<HTMLInputElement>(null)
   const link = safeVlcUrl(url)
 
@@ -34,7 +48,7 @@ export function VlcSheet({ data }: { data?: unknown }): ReactElement {
         )}
         {next && (
           <Button tone="secondary" onClick={() => void openInVlc(next)}>
-            <span className="line-clamp-2 wrap-anywhere">Suivant : {next.title}</span>
+            <span className="line-clamp-2 wrap-anywhere">{nextLabel(next.title)}</span>
           </Button>
         )}
         <Button tone="secondary" onClick={() => void copy()}>

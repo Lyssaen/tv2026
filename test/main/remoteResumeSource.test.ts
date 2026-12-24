@@ -134,6 +134,7 @@ async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   resume: () => Promise<ResumeItem[]>
   post: (path: string, body: unknown) => Promise<Response>
   tvOnline: () => Promise<void>
+  tvPost: (path: string, body: unknown) => Promise<unknown>
 }> {
   const srv = new RemoteServer(null, '127.0.0.1')
   servers.push(srv)
@@ -142,18 +143,21 @@ async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   const paired = await fetch(st.pairUrl!, { redirect: 'manual' })
   const Cookie = paired.headers.get('set-cookie')!.split(';')[0]!
   const token = new URL(st.pairUrl!).searchParams.get('t')!
+  const tvPost = async (path: string, body: unknown): Promise<unknown> => {
+    const r = await fetch(`${st.baseUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${deriveSessionValue(token)}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    })
+    expect(r.status).toBe(200)
+    return r.json()
+  }
   return {
-    tvOnline: async () => {
-      const r = await fetch(`${st.baseUrl}/api/tizen/poll`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${deriveSessionValue(token)}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ waitMs: 0 })
-      })
-      expect(r.status).toBe(200)
-    },
+    tvPost,
+    tvOnline: async () => void (await tvPost('/api/tizen/poll', { waitMs: 0 })),
     resume: async () => {
       const r = await fetch(`${st.baseUrl}/api/resume`, { headers: { Cookie } })
       expect(r.status).toBe(200)
@@ -261,6 +265,108 @@ describe('/api/resume : source des reprises', () => {
       [101, 'b', undefined],
       [102, 'a', true]
     ])
+  })
+})
+
+describe('/api/play : position demandée', () => {
+  const FILM = { type: 'movie', id: 7, sourceId: 'b' }
+  const EPISODE = { type: 'episode', id: 301, seriesId: 3, sourceId: 'b' }
+  /** Vu à 97 % : sans position demandée, la lecture repart du début. */
+  const WATCHED = { positionSecs: 3500, watched: true }
+
+  /** Lance par `/api/play` ; rend la position où chaque écran commence. */
+  async function setup(saved: Partial<WatchProgress> = {}) {
+    const emit = vi.fn()
+    const api = await start({
+      emit: emit as unknown as RemoteServerDeps['emit'],
+      getProgress: (kind, itemId) => progress({ kind, itemId, sourceId: 'b', ...saved }),
+      getVodStream: (streamId, sourceId) =>
+        ({
+          streamId,
+          sourceId,
+          name: 'Film',
+          containerExtension: 'mkv',
+          streamIcon: null
+        }) as never,
+      getLiveChannel: (streamId) => ({ streamId, name: 'Chaîne', icon: null }) as never,
+      resolveMediaStream: () => ({ url: 'http://iptv.test/7.mkv' })
+    })
+    await api.tvOnline()
+    const play = async (body: object): Promise<void> =>
+      expect((await api.post('/api/play', body)).status).toBe(200)
+    /** Ce que la TV demande en ouvrant un titre, avec toutes les versions de son app. */
+    const tvOpens = async (payload: object): Promise<unknown> =>
+      (
+        (await api.tvPost('/api/media-link', { ...payload, client: 'tizen' })) as object & {
+          resumeSecs: number
+        }
+      ).resumeSecs
+    return {
+      play,
+      tvOpens,
+      onTv: async (body: object, payload: object = FILM) => {
+        await play({ ...payload, ...body, target: 'samsung' })
+        return tvOpens(payload)
+      },
+      onPc: async (body: object, payload: object = FILM) => {
+        await play({ ...payload, ...body, target: 'pc' })
+        return (emit.mock.lastCall![1] as { startSecs?: number }).startSecs
+      }
+    }
+  }
+
+  it('sans position, reprend comme avant : 5 s avant la position enregistrée', async () => {
+    const at = await setup()
+    expect(await at.onTv({})).toBe(115)
+    expect(await at.onPc({})).toBe(115)
+    expect(await at.onTv({ fromStart: true })).toBe(115) // la TV l'ignore d'elle-même
+    expect(await at.onPc({ fromStart: true })).toBeUndefined()
+  })
+
+  it.each([
+    ['sous 60 s', 42.8, 42],
+    ['au-delà de 92 %', 3500, 3500]
+  ])('%s, commence à la position demandée', async (_, startSecs, expected) => {
+    const at = await setup(startSecs > 60 ? WATCHED : { positionSecs: 42 })
+    for (const payload of [FILM, EPISODE]) {
+      expect(await at.onTv({}, payload)).toBe(0)
+      expect(await at.onTv({ startSecs }, payload)).toBe(expected)
+      expect(await at.onPc({}, payload)).toBeUndefined()
+      expect(await at.onPc({ startSecs }, payload)).toBe(expected)
+    }
+  })
+
+  it('zéro est une position ; « depuis le début » l’emporte', async () => {
+    const at = await setup()
+    expect(await at.onTv({ startSecs: 0 })).toBe(0)
+    expect(await at.onPc({ startSecs: 0 })).toBe(0)
+    expect(await at.onPc({ startSecs: 900, fromStart: true })).toBeUndefined()
+    expect(await at.onTv({ startSecs: 900, fromStart: true })).toBe(115)
+  })
+
+  it.each([-1, '900', null])('ignore une position invalide : %j', async (startSecs) => {
+    const at = await setup()
+    expect(await at.onTv({ startSecs })).toBe(115)
+    expect(await at.onPc({ startSecs })).toBe(115)
+  })
+
+  it('le direct n’a pas de position', async () => {
+    const at = await setup()
+    const live = { type: 'live', id: 201 }
+    expect(await at.onTv({ startSecs: 900 }, live)).toBe(0)
+    expect(await at.onPc({ startSecs: 900 }, live)).toBeUndefined()
+  })
+
+  it('ne sert qu’une fois, et qu’au titre lancé, dans sa source', async () => {
+    const at = await setup()
+    await at.play({ ...FILM, startSecs: 900, target: 'samsung' })
+    expect(await at.tvOpens({ ...FILM, sourceId: 'a' })).toBe(115)
+    expect(await at.tvOpens({ ...FILM, id: 8 })).toBe(115)
+    expect(await at.tvOpens(FILM)).toBe(900)
+    expect(await at.tvOpens(FILM)).toBe(115)
+    // Un autre lancement l'oublie.
+    await at.play({ ...FILM, startSecs: 900, target: 'samsung' })
+    expect(await at.onTv({})).toBe(115)
   })
 })
 

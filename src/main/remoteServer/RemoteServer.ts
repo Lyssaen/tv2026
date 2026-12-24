@@ -149,6 +149,8 @@ const VALID_NAV_ACTIONS = new Set<RemoteNavAction>([
 const TIZEN_OFFLINE_TTL_MS = 22_000
 const TIZEN_MAX_WAIT_MS = 12_000
 const TIZEN_CMD_TTL_MS = 20_000
+/** Temps laissé à la TV pour recevoir l'ordre de lecture et demander sa vidéo. */
+const TV_START_TTL_MS = 2 * TIZEN_CMD_TTL_MS
 const TIZEN_MAX_COMMANDS = 16
 const VALID_TIZEN_PLAYER_ACTIONS = new Set([
   'toggle',
@@ -572,6 +574,18 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return parsed as Record<string, unknown>
 }
 
+/**
+ * Position demandée à `/api/play`, pour poursuivre une lecture au même endroit :
+ * elle remplace la position enregistrée. `undefined` si absente ou invalide, ou
+ * si « depuis le début » l'emporte.
+ */
+function requestedStartSecs({ startSecs, fromStart }: Record<string, unknown>): number | undefined {
+  if (fromStart === true) return undefined
+  return typeof startSecs === 'number' && Number.isFinite(startSecs) && startSecs >= 0
+    ? Math.floor(startSecs)
+    : undefined
+}
+
 export class RemoteServer {
   private server: Server | null = null
   private deps: RemoteServerDeps | null = null
@@ -641,6 +655,8 @@ export class RemoteServer {
   private lastTizenSnapshot = ''
   private lastTizenPayload: TizenMediaPayload | null = null
   private lastPcPayload: TizenMediaPayload | null = null
+  /** Position demandée par `/api/play`, rendue à la TV quand elle ouvre ce titre-là. */
+  private tvStart: { payload: TizenMediaPayload; secs: number; until: number } | null = null
 
   constructor(
     userDataDir: string | null = null,
@@ -2745,6 +2761,11 @@ export class RemoteServer {
         }
         this.tizenStopPendingUntil = 0
         this.lastTizenPayload = playPayload
+        const startSecs = type === 'live' ? undefined : requestedStartSecs(body)
+        this.tvStart =
+          startSecs === undefined
+            ? null
+            : { payload: playPayload, secs: startSecs, until: Date.now() + TV_START_TTL_MS }
         if (!desc.localPath) {
           // Immediately yield any active phone stream on the same 1-connection IPTV source
           // and reserve the lock before the TV even connects to /media/.
@@ -2873,6 +2894,7 @@ export class RemoteServer {
             if (pk) resumeSecs = resumeStart(deps.getProgress(pk, libEntry.streamId)) ?? 0
           }
         }
+        resumeSecs = this.takeTvStart(deps, { type, id, sourceId }) ?? resumeSecs
         const probe = local && desc.localPath ? await probeLocalMedia(desc.localPath) : null
         tizenMeta = {
           resumeSecs,
@@ -3523,6 +3545,23 @@ export class RemoteServer {
     return lib ? await deps.resolveLibraryFile(lib.filePath) : null
   }
 
+  /** La position demandée pour ce titre, une seule fois : la TV n'a pas à la connaître. */
+  private takeTvStart(
+    deps: RemoteServerDeps,
+    { type, id, sourceId }: TizenMediaPayload
+  ): number | undefined {
+    const start = this.tvStart
+    if (!start || start.payload.type !== type || start.payload.id !== id) return undefined
+    if (
+      this.normalizeLockSourceId(deps, start.payload.sourceId) !==
+      this.normalizeLockSourceId(deps, sourceId)
+    ) {
+      return undefined
+    }
+    this.tvStart = null
+    return Date.now() < start.until ? start.secs : undefined
+  }
+
   private async buildPlayRequest(
     deps: RemoteServerDeps,
     body: Record<string, unknown>,
@@ -3531,6 +3570,7 @@ export class RemoteServer {
     const type = body.type
     const id = Number(body.id)
     const fromStart = body.fromStart === true
+    const requested = requestedStartSecs(body)
     if (!Number.isInteger(id) || id <= 0) {
       throw { status: 400, message: 'Identifiant média invalide.' } satisfies HttpError
     }
@@ -3546,9 +3586,10 @@ export class RemoteServer {
         entry.kind === 'movie' ? 'movie' : entry.kind === 'episode' ? 'series' : null
       const streamId = progressKind && entry.streamId != null ? entry.streamId : undefined
       const startSecs =
-        !fromStart && progressKind && streamId !== undefined
+        requested ??
+        (!fromStart && progressKind && streamId !== undefined
           ? (resumeStart(deps.getProgress(progressKind, streamId)) ?? undefined)
-          : undefined
+          : undefined)
       return {
         kind: 'local',
         libraryId: entry.id,
@@ -3569,7 +3610,7 @@ export class RemoteServer {
       const localPath = await this.resolveLocalForStream(deps, id, 'movie', sid)
       const startSecs = fromStart
         ? undefined
-        : (resumeStart(deps.getProgress('movie', id, sid)) ?? undefined)
+        : (requested ?? resumeStart(deps.getProgress('movie', id, sid)) ?? undefined)
       return {
         sourceId: sid,
         kind: localPath ? 'local' : 'stream',
@@ -3602,7 +3643,7 @@ export class RemoteServer {
       const localPath = await this.resolveLocalForStream(deps, id, 'series', sid)
       const startSecs = fromStart
         ? undefined
-        : (resumeStart(deps.getProgress('series', id, sid)) ?? undefined)
+        : (requested ?? resumeStart(deps.getProgress('series', id, sid)) ?? undefined)
       const pad = (n: number): string => String(n).padStart(2, '0')
       return {
         sourceId: sid,

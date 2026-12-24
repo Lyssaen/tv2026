@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } 
 import type { PhoneAudioTrack } from '@shared/types/phoneApi'
 import { IconPause, IconPlay, IconX } from '@renderer/components/ui/icons'
 import { Spinner } from '@renderer/components/ui/Spinner'
-import { fmtTime } from '../lib/format'
+import { fmtTime, nextLabel } from '../lib/format'
 import { continueOnTv, launch, openInVlc, phonePlayer, resumeOnOrigin } from '../lib/launch'
 import { useNav } from '../lib/nav'
 import type { PhonePlayback } from '../lib/phonePlayer'
@@ -113,10 +113,10 @@ function Controls({
             tone={nextFirst ? 'primary' : 'secondary'}
             onClick={() => void launch(next, 'phone')}
           >
-            <span className="line-clamp-2 wrap-anywhere">Suivant : {next.title}</span>
+            <span className="line-clamp-2 wrap-anywhere">{nextLabel(next.title)}</span>
           </Button>
         )}
-        {origin && phase === 'error' ? (
+        {origin && idle ? (
           <Move
             screen={origin.screen}
             label={`Reprendre ${onScreen(origin.screen)}`}
