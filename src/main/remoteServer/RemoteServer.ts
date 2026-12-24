@@ -86,6 +86,7 @@ import {
 } from '@shared/index'
 import { isPowerAction, type PowerAction } from '../app/power'
 import { setSystemKeepAwake } from '../player/keepAwake'
+import { isReadOnlyLibraryPath } from '../library/libraryLogic'
 import {
   buildSessionSetCookie,
   constantTimeEqual,
@@ -227,6 +228,8 @@ export interface RemoteServerDeps {
 
   // --- Data access (SQLite repos + on-demand series info) ---
   listLibrary: () => LibraryItem[]
+  /** Pour dire quels fichiers viennent d'un dossier supplémentaire (NAS). */
+  getLibraryDirs?: () => { downloadDir: string | null; extraLibraryDirs: readonly string[] }
   getLibraryItem: (id: number) => LibraryItem | null
   findLibraryByStream: (streamId: number, kind: 'movie' | 'episode') => LibraryItem | null
   resolveLibraryFile: (filePath: string) => Promise<string | null>
@@ -1950,6 +1953,11 @@ export class RemoteServer {
     // GET /api/library
     if (method === 'GET' && path === '/api/library') {
       const items = deps.listLibrary()
+      // Seul ce booléen sort du PC, jamais le chemin.
+      const dirs = deps.getLibraryDirs?.()
+      const onNas = (i: LibraryItem): boolean =>
+        dirs !== undefined &&
+        isReadOnlyLibraryPath(i.filePath, dirs.downloadDir, dirs.extraLibraryDirs, deps.platform)
       const progressMap = new Map<string, WatchProgress>()
       for (const p of deps.listProgress()) progressMap.set(`${p.kind}:${p.itemId}`, p)
 
@@ -1961,6 +1969,7 @@ export class RemoteServer {
             libraryId: i.id,
             streamId: i.streamId,
             source: i.source,
+            nas: onNas(i),
             addedAt: i.addedAt,
             title: displayName(i.title),
             image: img(i.image),
@@ -1997,6 +2006,7 @@ export class RemoteServer {
         const episode: LibraryEpisode = {
           libraryId: i.id,
           streamId: i.streamId,
+          nas: onNas(i),
           season: i.season,
           episode: i.episode,
           title: displayName(i.title),
@@ -2021,6 +2031,7 @@ export class RemoteServer {
           libraryId: i.id,
           kind: i.kind,
           source: i.source,
+          nas: onNas(i),
           addedAt: i.addedAt,
           seriesName: i.seriesName,
           image: img(i.image),

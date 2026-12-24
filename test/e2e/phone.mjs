@@ -1159,6 +1159,112 @@ scenario('fiche d’une série', { fixture: { tvPlaying: false } }, async ({ pag
   )
 })
 
+scenario(
+  'saison refusée en cours de route',
+  { fixture: { tvPlaying: false, seasonStops: true }, allowErrors: /400/ },
+  async ({ page, fixture }) => {
+    await openMine(page)
+    await card(page, /^Les Hauts Plateaux/).click()
+    await button(page, 'Saison 1').click()
+    const asked = gets(fixture, '/api/series').length
+    await page.getByRole('button', { name: /Télécharger la saison 1 \(6 épisodes\)/ }).click()
+    await button(page, 'Télécharger').click()
+    check('le refus est dit', await appears(page.getByText('Le disque est plein.')))
+    check('la fiche est relue', await received(() => gets(fixture, '/api/series').length > asked))
+    check(
+      'ce qui est parti le dit',
+      (await appears(page.getByText('En file : l’épisode 1'))) &&
+        (await appears(
+          page.getByRole('button', { name: /Télécharger la saison 1 \(4 épisodes\)/ })
+        ))
+    )
+  }
+)
+
+scenario(
+  'envoi gardé en quittant la fiche',
+  { fixture: { tvPlaying: false } },
+  async ({ page }) => {
+    await openMine(page)
+    await card(page, /^Les Hauts Plateaux/).click()
+    await heading(page, 'Les Hauts Plateaux').waitFor()
+    const release = await hold(page, '**/api/download')
+    await button(page, 'Télécharger l’épisode 2, Neige de juin').click()
+    await button(page, 'Retour').click()
+    await card(page, /^Les Hauts Plateaux/).click()
+    check(
+      'toujours en cours au retour',
+      await appears(button(page, 'Envoi de l’épisode 2, Neige de juin'))
+    )
+    release()
+    check('puis en file', await appears(page.getByText('En file : l’épisode 2')))
+  }
+)
+
+scenario(
+  'bibliothèque sans NAS',
+  { fixture: { tvPlaying: false, pcOnly: true } },
+  async ({ page }) => {
+    await openMine(page, 'Bibliothèque')
+    await page.getByText('Autres fichiers').waitFor()
+    check('aucun filtre de provenance', (await button(page, 'NAS').count()) === 0)
+    check('ni Téléchargés', (await button(page, 'Téléchargés').count()) === 0)
+    check('le tri reste', (await button(page, 'A→Z').count()) === 1)
+  }
+)
+
+scenario(
+  'saison rechoisie quand la reprise a changé',
+  { fixture: { tvPlaying: false } },
+  async ({ page }) => {
+    await openMine(page)
+    await card(page, /^Les Hauts Plateaux/).click()
+    await heading(page, 'Les Hauts Plateaux').waitFor()
+    const season = (n) => button(page, `Saison ${n}`).getAttribute('aria-pressed')
+    check('d’abord la saison 2', (await season(2)) === 'true')
+    await button(page, 'Retour').click()
+    // Depuis, la saison 1 a été reprise sur la TV.
+    await page.route('**/api/series?**', async (route) => {
+      const reply = await route.fetch()
+      const data = await reply.json()
+      for (const s of data.seasons) {
+        for (const e of s.episodes) Object.assign(e, { resumeSecs: 0, watched: false })
+        if (s.seasonNumber === 1) s.episodes[1].resumeSecs = 300
+      }
+      await route.fulfill({ response: reply, json: data })
+    })
+    await card(page, /^Les Hauts Plateaux/).click()
+    check(
+      'au retour, la saison et l’épisode repris',
+      (await appears(button(page, 'Reprendre l’épisode 2 sur la TV'))) &&
+        (await season(1)) === 'true'
+    )
+  }
+)
+
+scenario(
+  'fichier sans fiche, TV éteinte',
+  { fixture: { tvOnline: false, tvPlaying: false }, allowErrors: /409/ },
+  async ({ page, fixture }) => {
+    await openMine(page, 'Bibliothèque')
+    await page.getByRole('button', { name: /^Souvenirs de juillet/ }).click()
+    await sheet(page).getByRole('button', { name: /^TV/ }).click()
+    check('la TV refuse, le dit', await appears(page.getByText(/La TV est hors ligne\. Ouvre/)))
+    check(
+      'la feuille garde le fichier',
+      await appears(sheet(page).getByText('Souvenirs de juillet'))
+    )
+    await sheet(page).getByRole('button', { name: /^PC/ }).click()
+    check(
+      'un autre écran le lance',
+      await received(() => {
+        const body = sentTo(fixture, '/api/play').at(-1)
+        return body?.target === 'pc' && body.type === 'library' && body.id === 4
+      })
+    )
+  }
+)
+
 scenario('retour à Mes titres', { fixture: { tvPlaying: false } }, async ({ page, fixture }) => {
   await openMine(page, 'Bibliothèque')
   await page.getByText('Autres fichiers').waitFor()

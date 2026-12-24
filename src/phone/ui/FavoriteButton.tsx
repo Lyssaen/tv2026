@@ -21,7 +21,7 @@ export function FavoriteButton({
   const toggle = (): void => {
     const show = (value: boolean): void =>
       patch<{ favorite: boolean }>(page, (data) => ({ ...data, favorite: value }))
-    void setFavorite(title, !favorite, () => {
+    void setFavorite(page, title, !favorite, () => {
       show(!favorite)
       return () => show(favorite)
     })

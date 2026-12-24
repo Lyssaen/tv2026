@@ -76,7 +76,9 @@ function Download({
       tone="secondary"
       disabled={sending}
       onClick={() =>
-        void downloadMovie(id, sourceId, () => patch<Movie>(page, (m) => ({ ...m, queued: true })))
+        void downloadMovie(page, id, sourceId, () =>
+          patch<Movie>(page, (m) => ({ ...m, queued: true }))
+        )
       }
     >
       <IconDownload size={19} className="flex-none" />

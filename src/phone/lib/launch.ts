@@ -26,6 +26,8 @@ export interface PlayRequest {
   fromStart?: boolean
   /** L'épisode suivant, et le sien, et ainsi de suite. */
   next?: PlayRequest
+  /** Un fichier sans fiche : si la TV est éteinte, la feuille des écrans le garde. */
+  reask?: boolean
 }
 
 /** Ce que montre la feuille `vlc`. */
@@ -162,7 +164,9 @@ async function launchOn(
     if (phoneStore.get().pending === pending) phoneStore.set({ pending: null })
     say((e as Error).message)
     const offline = screen === 'samsung' && e instanceof ApiError && e.status === 409
-    if (offline && mine === turn) nav.openSheet('target')
+    if (offline && mine === turn) {
+      nav.openSheet('target', ...(req.reask ? [{ play: req }] : []))
+    }
     return false
   }
 }

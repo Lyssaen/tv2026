@@ -36,7 +36,7 @@ export function TargetSheet({ data }: { data?: unknown }): ReactElement {
             chooseScreen(screen)
             back()
             // Dans le geste : iOS refuse `play()` plus tard.
-            if (play) void launch(play, screen)
+            if (play) void launch({ ...play, reask: true }, screen)
           }}
         />
       ))}

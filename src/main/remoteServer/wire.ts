@@ -58,6 +58,7 @@ export function wireRemoteServer(emit: EventEmitterFn): void {
     getDefaultSourceScope: () => settingsRepo.getSettings().defaultSourceScope,
 
     listLibrary: libraryRepo.listLibraryItems,
+    getLibraryDirs: () => settingsRepo.getSettings(),
     getLibraryItem: libraryRepo.getLibraryItem,
     findLibraryByStream: libraryRepo.findLibraryItemByStream,
     resolveLibraryFile,

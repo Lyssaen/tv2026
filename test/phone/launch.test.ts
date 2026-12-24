@@ -179,6 +179,17 @@ describe('lancer', () => {
     expect(openSheet).toHaveBeenCalledWith('target')
   })
 
+  it('TV éteinte pour un fichier sans fiche : la feuille le garde', async () => {
+    post.mockRejectedValueOnce(new ApiError(OFFLINE, 409))
+    const file: PlayRequest = {
+      payload: { type: 'library', id: 4 },
+      title: 'Souvenirs',
+      reask: true
+    }
+    await L.launch(file, 'samsung')
+    expect(openSheet).toHaveBeenCalledWith('target', { play: file })
+  })
+
   it('une autre panne ne fait que le dire, et on peut réessayer aussitôt', async () => {
     post.mockRejectedValueOnce(new ApiError('Film introuvable.', 404))
     await L.launch(film, 'samsung')

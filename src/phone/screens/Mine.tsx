@@ -8,11 +8,11 @@ import type {
   ResumeItem,
   ResumeResponse
 } from '@shared/types/phoneApi'
-import { favoriteKey, setFavorite } from '../lib/actions'
+import { favoriteKey, setListedFavorite } from '../lib/actions'
 import { fmtSize, fmtTime, titleKey } from '../lib/format'
 import { launch } from '../lib/launch'
 import {
-  isNas,
+  hasBothOrigins,
   libraryView,
   resumeCaption,
   type LibraryFilter,
@@ -20,7 +20,7 @@ import {
 } from '../lib/mine'
 import { useNav } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
-import { isBusy, patch, useSending } from '../lib/resource'
+import { isBusy, useSending } from '../lib/resource'
 import { openLibraryOther, resumeRequest, resumeRoute } from '../lib/series'
 import { phoneStore } from '../lib/store'
 import { ChannelRow } from '../ui/ChannelRow'
@@ -81,24 +81,6 @@ export function Mine(): ReactElement {
 const say = (toast: string): void => phoneStore.set({ toast })
 const useFavorites = () => usePageData<FavoritesResponse>('favorites', '/api/favorites')
 
-/** Met ou retire une chaîne des favoris, et l'affiche aussitôt. */
-function setLiveFavorite(entry: FavoriteEntry, favorite: boolean): void {
-  // Retirée, elle reprend sa place si le PC refuse.
-  let before = Infinity
-  const show = (value: boolean): void =>
-    patch<FavoritesResponse>('favorites', (data) => {
-      const at = data.live.findIndex((f) => titleKey(f) === titleKey(entry))
-      const live = data.live.filter((f) => titleKey(f) !== titleKey(entry))
-      if (value) live.splice(at < 0 ? before : at, 0, entry)
-      else if (at >= 0) before = at
-      return { ...data, live }
-    })
-  void setFavorite(entry, favorite, () => {
-    show(favorite)
-    return () => show(!favorite)
-  })
-}
-
 function LiveRow({ entry, favorite }: { entry: FavoriteEntry; favorite: boolean }): ReactElement {
   useSending()
   const { title, image, available } = entry
@@ -116,7 +98,7 @@ function LiveRow({ entry, favorite }: { entry: FavoriteEntry; favorite: boolean 
         })
       }}
       onFavorite={() => {
-        if (!isBusy(favoriteKey(entry))) setLiveFavorite(entry, !favorite)
+        if (!isBusy(favoriteKey(entry))) void setListedFavorite(entry, !favorite)
       }}
     />
   )
@@ -214,17 +196,6 @@ function Favorites(): ReactElement {
 function FavoriteGrid({ entries }: { entries: FavoriteEntry[] }): ReactElement {
   const { push } = useNav()
   useSending()
-  const remove = (entry: FavoriteEntry): void => {
-    const list = entry.kind === 'movie' ? 'movies' : 'series'
-    const before = entries
-    void setFavorite(entry, false, () => {
-      patch<FavoritesResponse>('favorites', (data) => ({
-        ...data,
-        [list]: data[list].filter((f) => titleKey(f) !== titleKey(entry))
-      }))
-      return () => patch<FavoritesResponse>('favorites', (data) => ({ ...data, [list]: before }))
-    })
-  }
   return (
     <TitleGrid>
       {entries.map((entry) => {
@@ -245,7 +216,7 @@ function FavoriteGrid({ entries }: { entries: FavoriteEntry[] }): ReactElement {
                 type="button"
                 aria-label={`Retirer ${title} des favoris`}
                 disabled={isBusy(favoriteKey(entry))}
-                onClick={() => remove(entry)}
+                onClick={() => void setListedFavorite(entry, false)}
                 className="min-h-11 w-full rounded-lg text-[13px] font-semibold text-accent-hover"
               >
                 Retirer
@@ -258,7 +229,7 @@ function FavoriteGrid({ entries }: { entries: FavoriteEntry[] }): ReactElement {
   )
 }
 
-const where = (source: string): string | false => isNas(source) && 'NAS'
+const where = (nas: boolean): string | false => nas && 'NAS'
 const caption = (...parts: (string | false | null | undefined)[]): string =>
   parts.filter(Boolean).join(', ')
 
@@ -271,18 +242,21 @@ function Library(): ReactElement {
   if (!data.movies.length && !data.series.length && !data.others.length) {
     return <Empty>Aucun fichier sur le PC ni sur le NAS.</Empty>
   }
-  const { movies, series, others } = libraryView(data, filter, sort)
+  const origins = hasBothOrigins(data)
+  const { movies, series, others } = libraryView(data, origins ? filter : 'all', sort)
   const block = (title: string, count: number, children: ReactNode): ReactNode =>
     count > 0 && <Block title={title}>{children}</Block>
   const otherCaption = (o: LibraryOther): string =>
     caption(
       o.kind === 'recording' ? 'Enregistrement' : o.seriesName,
       fmtSize(o.sizeBytes),
-      where(o.source)
+      where(o.nas)
     )
   return (
     <>
-      <Chips label="Provenance" options={FILTERS} value={filter} onChange={setFilter} />
+      {origins && (
+        <Chips label="Provenance" options={FILTERS} value={filter} onChange={setFilter} />
+      )}
       <Chips label="Tri" options={SORTS} value={sort} onChange={setSort} />
       {!movies.length && !series.length && !others.length && <Empty>Rien avec ce filtre.</Empty>}
       {block(
@@ -297,7 +271,7 @@ function Library(): ReactElement {
               caption={caption(
                 m.resumeSecs > 0 && `À ${fmtTime(m.resumeSecs)}`,
                 fmtSize(m.sizeBytes),
-                where(m.source)
+                where(m.nas)
               )}
               progress={m.progressPct / 100}
               onOpen={() => push({ page: 'libraryMovie', libraryId: m.libraryId })}

@@ -1,7 +1,6 @@
 import type { ReactElement } from 'react'
 import type { LibraryResponse } from '@shared/types/phoneApi'
 import { fmtSize } from '../lib/format'
-import { isNas } from '../lib/mine'
 import type { Route } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
 import { Frame } from '../ui/Frame'
@@ -42,7 +41,7 @@ export function LibraryMovie({
           </TitleHead>
           <p className="px-4 text-sm text-gray-300">
             <span className="font-semibold text-emerald-400">
-              {isNas(file.source) ? 'Sur le NAS' : 'Sur le PC'}
+              {file.nas ? 'Sur le NAS' : 'Sur le PC'}
             </span>
             , lisible sans connexion
           </p>

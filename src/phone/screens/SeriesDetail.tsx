@@ -8,7 +8,7 @@ import { launch } from '../lib/launch'
 import { fmtLength } from '../lib/mine'
 import type { Route } from '../lib/nav'
 import { titleParams, usePageData } from '../lib/pageData'
-import { isBusy, patch, useSending } from '../lib/resource'
+import { isBusy, patch, peek, useSending } from '../lib/resource'
 import { episodeName, episodeRequest, pickEpisode, pickSeason } from '../lib/series'
 import { usePhone } from '../lib/store'
 import { onScreen } from '../lib/target'
@@ -21,8 +21,8 @@ import { BackHeader, TargetButton } from '../ui/Header'
 import { PageState } from '../ui/PageState'
 import { PlayBar } from '../ui/PlayBar'
 
-/** La saison montrée de chaque série, gardée en quittant la page. */
-const shownSeason = new Map<string, number>()
+/** La saison touchée dans chaque série, gardée en quittant la page. */
+const tappedSeason = new Map<string, number>()
 
 export function SeriesDetail({
   route: { id, sourceId }
@@ -30,13 +30,24 @@ export function SeriesDetail({
   route: Extract<Route, { page: 'series' }>
 }): ReactElement {
   const page = titleKey({ kind: 'series', sourceId, id })
-  const { data, error, retry } = usePageData<Series>(page, '/api/series', titleParams(id, sourceId))
+  const { data, error, retry, read } = usePageData<Series>(
+    page,
+    '/api/series',
+    titleParams(id, sourceId)
+  )
   const [, redraw] = useState(0)
   const screen = usePhone((s) => s.target.screen)
 
-  // Choisie une fois : une relecture ne change pas la saison sous le doigt.
-  if (data && !shownSeason.has(page)) shownSeason.set(page, pickSeason(data))
-  const season = data?.seasons.find((s) => s.seasonNumber === shownSeason.get(page))
+  // Ce qui était déjà lu en arrivant peut dater d'avant la dernière lecture.
+  const [arrivedWith] = useState(() => peek(page).read)
+  // La saison proposée, tenue dès la première réponse de cette visite : une
+  // relecture ne la change pas sous le doigt.
+  const [held, setHeld] = useState<number>()
+  useEffect(() => {
+    if (data && read !== arrivedWith) setHeld((n) => n ?? pickSeason(data))
+  }, [data, read, arrivedWith])
+  const wanted = tappedSeason.get(page) ?? held ?? (data && pickSeason(data))
+  const season = data?.seasons.find((s) => s.seasonNumber === wanted)
   const shown = season ?? data?.seasons[0]
   const current = shown ? pickEpisode(shown) : null
   const series = data && { ...data, sourceId: data.sourceId ?? sourceId }
@@ -75,7 +86,7 @@ export function SeriesDetail({
               seasons={series.seasons}
               value={shown.seasonNumber}
               onChange={(n) => {
-                shownSeason.set(page, n)
+                tappedSeason.set(page, n)
                 redraw((r) => r + 1)
               }}
             />
@@ -221,7 +232,7 @@ function Season({
         onAsk={setConfirming}
         onDownload={() => {
           setConfirming(false)
-          void downloadSeason(id, seasonNumber, sourceId, () => markQueued(() => true)).then(
+          void downloadSeason(page, id, seasonNumber, sourceId, () => markQueued(() => true)).then(
             // Un refus en cours de route a pu en mettre une partie en file.
             reload
           )
@@ -242,7 +253,9 @@ function Season({
               name={episodeName(e.title, title, e.episodeNum)}
               sending={isBusy(downloadKey('episode', e.id, sourceId))}
               onDownload={() =>
-                void downloadEpisode(id, e.id, sourceId, () => markQueued((x) => x.id === e.id))
+                void downloadEpisode(page, id, e.id, sourceId, () =>
+                  markQueued((x) => x.id === e.id)
+                )
               }
             />
           }
@@ -320,21 +333,7 @@ function SeasonDownload({
   }
   if (confirming) {
     return (
-      <div
-        role="group"
-        aria-label="Confirmation"
-        // Sous le grand bouton d'un téléphone couché, elle resterait cachée.
-        ref={(el) => el?.scrollIntoView({ block: 'nearest' })}
-        className="flex flex-wrap items-center gap-2 px-4 py-1"
-      >
-        <p className="min-w-0 basis-full text-sm font-semibold">
-          Télécharger {remaining} épisodes ?
-        </p>
-        <Button onClick={onDownload}>Télécharger</Button>
-        <Button tone="secondary" onClick={() => onAsk(false)}>
-          Annuler
-        </Button>
-      </div>
+      <Confirmation remaining={remaining} onConfirm={onDownload} onCancel={() => onAsk(false)} />
     )
   }
   return (
@@ -349,5 +348,37 @@ function SeasonDownload({
         ? 'Envoi…'
         : `Télécharger la saison ${seasonNumber} (${remaining} ${remaining > 1 ? 'épisodes' : 'épisode'})`}
     </button>
+  )
+}
+
+function Confirmation({
+  remaining,
+  onConfirm,
+  onCancel
+}: {
+  remaining: number
+  onConfirm: () => void
+  onCancel: () => void
+}): ReactElement {
+  const box = useRef<HTMLDivElement>(null)
+  // Sous le grand bouton d'un téléphone couché, elle resterait cachée. Une seule
+  // fois : ensuite, la page reste là où on la fait défiler.
+  useEffect(() => {
+    // Sans rien rendre : Chromium rend une promesse, que React prendrait pour un nettoyage.
+    box.current!.scrollIntoView({ block: 'nearest' })
+  }, [])
+  return (
+    <div
+      ref={box}
+      role="group"
+      aria-label="Confirmation"
+      className="flex flex-wrap items-center gap-2 px-4 py-1"
+    >
+      <p className="min-w-0 basis-full text-sm font-semibold">Télécharger {remaining} épisodes ?</p>
+      <Button onClick={onConfirm}>Télécharger</Button>
+      <Button tone="secondary" onClick={onCancel}>
+        Annuler
+      </Button>
+    </div>
   )
 }

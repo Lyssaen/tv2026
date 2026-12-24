@@ -98,6 +98,8 @@ export interface ResumeResponse {
 // --- Bibliothèque (GET /api/library) ---
 
 export interface LibraryMovie {
+  /** Fichier d'un dossier supplémentaire (NAS), en lecture seule. */
+  nas: boolean
   libraryId: number
   streamId: number | null
   source: LibrarySource
@@ -110,6 +112,8 @@ export interface LibraryMovie {
 }
 
 export interface LibraryEpisode {
+  /** Fichier d'un dossier supplémentaire (NAS), en lecture seule. */
+  nas: boolean
   libraryId: number
   streamId: number | null
   season: number | null
@@ -131,6 +135,8 @@ export interface LibrarySeries {
 
 /** Enregistrement ou fichier divers. */
 export interface LibraryOther {
+  /** Fichier d'un dossier supplémentaire (NAS), en lecture seule. */
+  nas: boolean
   libraryId: number
   kind: Extract<LibraryKind, 'recording' | 'file'>
   source: LibrarySource

@@ -58,6 +58,7 @@ describe('données des pages', () => {
 
     const sent = later<void>()
     const writing = R.write(
+      ['k'],
       () => sent.promise,
       () => {
         R.patch<Page>('k', () => ({ favorite: true }))
@@ -79,9 +80,29 @@ describe('données des pages', () => {
     expect(R.peek('k').data).toEqual({ favorite: true })
   })
 
+  it('n’attend pas l’envoi qui concerne une autre page', async () => {
+    const sent = later<void>()
+    const writing = R.write(['series:a:3'], () => sent.promise)
+    await R.refresh('movie:a:7', () => Promise.resolve('La Marée haute'), signal())
+    expect(R.peek('movie:a:7').data).toBe('La Marée haute')
+    sent.resolve()
+    await writing
+  })
+
+  it('date chaque lecture réussie, pas les retouches ni les échecs', async () => {
+    await R.refresh('k', () => Promise.resolve({ favorite: false }), signal())
+    const first = R.peek('k').read!
+    R.patch<Page>('k', () => ({ favorite: true }))
+    await R.refresh('k', () => Promise.reject(new Error('non')), signal())
+    expect(R.peek('k').read).toBe(first)
+    await R.refresh('k', () => Promise.resolve({ favorite: true }), signal())
+    expect(R.peek('k').read).toBeGreaterThan(first)
+  })
+
   it('revient en arrière quand le PC refuse', async () => {
     await R.refresh('k', () => Promise.resolve({ favorite: false }), signal())
     const run = R.write(
+      ['k'],
       () => Promise.reject(new Error('Refusé.')),
       () => {
         R.patch<Page>('k', () => ({ favorite: true }))

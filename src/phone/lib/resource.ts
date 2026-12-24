@@ -9,15 +9,19 @@ export interface Resource<T = unknown> {
   data?: T
   /** Seulement tant qu'il n'y a rien à montrer. */
   error?: string
+  /** Numéro de la dernière lecture réussie : distingue le neuf du gardé. */
+  read?: number
 }
 
 const EMPTY: Resource = {}
 const cache = new Map<string, Resource>()
 const busy = new Set<string>()
 const listeners = new Set<() => void>()
-const writes = new Set<Promise<unknown>>()
-/** Avance à chaque changement fait ici : une lecture partie avant est périmée. */
-let version = 0
+/** Les envois en cours, et les pages que chacun concerne. */
+const writes = new Map<Promise<unknown>, readonly string[]>()
+/** Avance à chaque changement fait ici à une page : sa lecture partie avant est périmée. */
+const versions = new Map<string, number>()
+let reads = 0
 /** Change avec tout ce qu'affichent les abonnés. */
 let revision = 0
 
@@ -30,6 +34,10 @@ const subscribe = (listener: () => void): (() => void) => {
   return () => void listeners.delete(listener)
 }
 
+const touch = (key: string): void => void versions.set(key, (versions.get(key) ?? 0) + 1)
+const pending = (key: string): Promise<unknown>[] =>
+  [...writes].filter(([, keys]) => keys.includes(key)).map(([sent]) => sent)
+
 export const peek = <T>(key: string): Resource<T> => (cache.get(key) ?? EMPTY) as Resource<T>
 
 export async function refresh<T>(
@@ -38,18 +46,18 @@ export async function refresh<T>(
   signal: AbortSignal
 ): Promise<void> {
   for (;;) {
-    await Promise.allSettled([...writes])
+    await Promise.allSettled(pending(key))
     if (signal.aborted) return
-    const at = version
+    const at = versions.get(key)
     let next: Resource<T>
     try {
-      next = { data: await read() }
+      next = { data: await read(), read: ++reads }
     } catch (e) {
-      const { data } = peek<T>(key)
-      next = data === undefined ? { error: (e as Error).message } : { data }
+      const kept = peek<T>(key)
+      next = kept.data === undefined ? { error: (e as Error).message } : kept
     }
     if (signal.aborted) return
-    if (at !== version || writes.size > 0) continue
+    if (at !== versions.get(key) || pending(key).length > 0) continue
     cache.set(key, next)
     return notify()
   }
@@ -57,29 +65,33 @@ export async function refresh<T>(
 
 /** Change ce qui est déjà lu, sans rien demander. */
 export function patch<T>(key: string, change: (data: T) => T): void {
-  const { data } = peek<T>(key)
-  if (data === undefined) return
-  version++
-  cache.set(key, { data: change(data) })
+  const kept = peek<T>(key)
+  if (kept.data === undefined) return
+  touch(key)
+  cache.set(key, { ...kept, data: change(kept.data) })
   notify()
 }
 
 /**
- * Envoie un changement au PC. `optimistic` l'affiche tout de suite et rend de
+ * Envoie un changement au PC, qui touche les pages `keys`. `optimistic` l'affiche tout de suite et rend de
  * quoi revenir en arrière si le PC refuse.
  */
-export async function write<T>(send: () => Promise<T>, optimistic?: () => () => void): Promise<T> {
+export async function write<T>(
+  keys: readonly string[],
+  send: () => Promise<T>,
+  optimistic?: () => () => void
+): Promise<T> {
   const undo = optimistic?.()
-  version++
+  keys.forEach(touch)
   const sent = send()
-  writes.add(sent)
+  writes.set(sent, keys)
   try {
     return await sent
   } catch (e) {
     undo?.()
     throw e
   } finally {
-    version++
+    keys.forEach(touch)
     writes.delete(sent)
   }
 }

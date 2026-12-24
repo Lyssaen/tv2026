@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { LibraryResponse, ResumeItem } from '@shared/types/phoneApi'
-import { libraryView, resumeCaption } from '@phone/lib/mine'
+import { hasBothOrigins, libraryView, resumeCaption } from '@phone/lib/mine'
 
-const movie = (
-  libraryId: number,
-  title: string,
-  source: 'download' | 'extra',
-  addedAt: number
-) => ({
+const movie = (libraryId: number, title: string, nas: boolean, addedAt: number) => ({
   libraryId,
   streamId: null,
-  source,
+  source: 'scan' as const,
+  nas,
   addedAt,
   title,
   image: null,
@@ -18,16 +14,36 @@ const movie = (
   progressPct: 0,
   resumeSecs: 0
 })
+/** Une série dont chaque épisode est sur le NAS ou non. */
+function serie(title: string, ...nas: boolean[]): LibraryResponse['series'][number] {
+  return {
+    key: title,
+    seriesId: null,
+    title,
+    image: null,
+    totalSizeBytes: 5,
+    episodes: nas.map((onNas, i) => ({
+      libraryId: 100 + i,
+      streamId: null,
+      nas: onNas,
+      season: 1,
+      episode: i + 1,
+      title,
+      sizeBytes: null,
+      resumeSecs: 0,
+      watched: false
+    }))
+  }
+}
 const library: LibraryResponse = {
-  movies: [movie(1, 'Zèbre', 'download', 10), movie(2, 'Alpha', 'extra', 20)],
-  series: [
-    { key: 's', seriesId: null, title: 'Mer', image: null, totalSizeBytes: 5, episodes: [] }
-  ],
+  movies: [movie(1, 'Zèbre', false, 10), movie(2, 'Alpha', true, 20)],
+  series: [serie('Mer', false), serie('Lac', true, false), serie('Île', true)],
   others: [
     {
       libraryId: 3,
       kind: 'file',
-      source: 'extra',
+      source: 'scan',
+      nas: true,
       addedAt: 1,
       seriesName: null,
       image: null,
@@ -43,15 +59,23 @@ describe('bibliothèque', () => {
     const nas = libraryView(library, 'nas', 'recent')
     expect([titles(nas.movies), titles(nas.series), titles(nas.others)]).toEqual([
       ['Alpha'],
-      [],
+      ['Lac', 'Île'],
       ['Bêta']
     ])
     const here = libraryView(library, 'downloads', 'recent')
     expect([titles(here.movies), titles(here.series), titles(here.others)]).toEqual([
       ['Zèbre'],
-      ['Mer'],
+      ['Mer', 'Lac'],
       []
     ])
+  })
+
+  it('ne propose de filtrer que s’il y a des fichiers des deux côtés', () => {
+    expect(hasBothOrigins(library)).toBe(true)
+    const none = { movies: [], series: [], others: [] }
+    expect(hasBothOrigins({ ...none, movies: [movie(1, 'A', false, 1)] })).toBe(false)
+    expect(hasBothOrigins({ ...none, movies: [movie(1, 'A', true, 1)] })).toBe(false)
+    expect(hasBothOrigins({ ...none, series: [serie('Lac', true, false)] })).toBe(true)
   })
 
   it('trie par date, nom ou taille sans toucher à la réponse', () => {

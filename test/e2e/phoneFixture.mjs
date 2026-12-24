@@ -54,7 +54,7 @@ const LONG_DETAIL =
   'Une raison bien trop longue pour tenir, même sur deux lignes, sous une petite affiche'
 
 /**
- * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, failing?: boolean | string[] }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[] }} [options]
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
 export async function startPhoneFixture({
@@ -62,6 +62,8 @@ export async function startPhoneFixture({
   tvPlaying = true,
   longTitles = false,
   empty = false,
+  pcOnly = false,
+  seasonStops = false,
   failing = false
 } = {}) {
   const bundle = loadPhoneBundle(PHONE_OUT)
@@ -357,6 +359,7 @@ export async function startPhoneFixture({
           libraryId: 1,
           streamId: 7,
           source: 'download',
+          nas: false,
           addedAt: Date.now() - 86_400_000,
           title: t('La Marée haute'),
           image: poster(3),
@@ -368,6 +371,7 @@ export async function startPhoneFixture({
           libraryId: 2,
           streamId: null,
           source: 'scan',
+          nas: false,
           addedAt: Date.now() - 172_800_000,
           title: t('Le Phare'),
           image: null,
@@ -378,8 +382,8 @@ export async function startPhoneFixture({
         {
           libraryId: 5,
           streamId: null,
-          // Comme l'ancienne page l'attend pour le NAS.
-          source: 'extra',
+          source: 'scan',
+          nas: !pcOnly,
           addedAt: Date.now() - 259_200_000,
           title: t('Les Grèves'),
           image: poster(2),
@@ -399,6 +403,7 @@ export async function startPhoneFixture({
             {
               libraryId: 3,
               streamId: 205,
+              nas: false,
               season: 2,
               episode: 5,
               title: longTitles ? `Avalanche : ${LONG_TITLE}` : 'Avalanche',
@@ -409,6 +414,7 @@ export async function startPhoneFixture({
             {
               libraryId: 6,
               streamId: 206,
+              nas: false,
               season: 2,
               episode: 6,
               title: t('Le retour'),
@@ -424,6 +430,7 @@ export async function startPhoneFixture({
           libraryId: 4,
           kind: 'recording',
           source: 'recording',
+          nas: false,
           addedAt: Date.now(),
           seriesName: null,
           image: null,
@@ -728,6 +735,10 @@ export async function startPhoneFixture({
       else {
         const all = episodes(body.seasonNumber)
         const added = all.filter((e) => !e.local && !e.queued)
+        if (seasonStops) {
+          added.slice(0, 2).forEach((e) => queuedEpisodes.add(e.id))
+          throw new HttpError(400, 'Le disque est plein.')
+        }
         added.forEach((e) => queuedEpisodes.add(e.id))
         return { ok: true, added: added.length, skipped: all.length - added.length }
       }
