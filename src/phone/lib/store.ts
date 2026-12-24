@@ -15,6 +15,9 @@ import {
 } from './target'
 
 const TOAST_MS = 2800
+/** Tant que l'état n'a jamais été lu, on réessaie : d'abord vite, puis à ce rythme au plus. */
+const RETRY_FIRST_MS = 1000
+const RETRY_MAX_MS = 15_000
 
 export interface PendingLaunch {
   screen: Screen
@@ -37,6 +40,8 @@ export interface PhoneStoreState {
   connected: boolean
   /** La dernière réponse de `/api/state`, `player`, `tizen` et `refresh` suivant le direct. */
   server: PhoneState | null
+  /** Pourquoi la lecture d'ouverture a échoué ; `null` dès que l'état est connu. */
+  stateError: string | null
   tv: TvStatus | null
   player: PlayerStatus | null
   refresh: RefreshState | null
@@ -60,6 +65,7 @@ export function initialState(): PhoneStoreState {
   return {
     connected: true,
     server: null,
+    stateError: null,
     tv: null,
     player: null,
     refresh: null,
@@ -213,8 +219,10 @@ function applyState(snapshot: PhoneState, sentAt: typeof liveCount): void {
   const player = newer('player', state.player, snapshot.player)
   const tv = newer('tv', state.tv, snapshot.tizen)
   const refresh = newer('refresh', state.refresh, snapshot.refresh)
+  stopRetrying()
   phoneStore.set({
     connected: true,
+    stateError: null,
     // Le dernier titre lancé sur le PC reste connu après son arrêt.
     server: {
       ...snapshot,
@@ -234,13 +242,31 @@ function applyState(snapshot: PhoneState, sentAt: typeof liveCount): void {
   settlePending()
 }
 
-async function readState(): Promise<boolean> {
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retryDelay = RETRY_FIRST_MS
+
+function stopRetrying(): void {
+  clearTimeout(retryTimer)
+  retryDelay = RETRY_FIRST_MS
+}
+
+/** Sans état, rien d'autre ne relancerait la lecture : le direct peut aller bien. */
+function retryLater(): void {
+  clearTimeout(retryTimer)
+  retryTimer = setTimeout(() => void loadState(true), retryDelay)
+  retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS)
+}
+
+async function readState(quiet: boolean): Promise<boolean> {
   const sentAt = { ...liveCount }
   let snapshot: PhoneState
   try {
     snapshot = await api.get<PhoneState>('/api/state')
   } catch (e) {
-    phoneStore.set({ toast: (e as Error).message })
+    const { message } = e as Error
+    // Les reprises automatiques ne répètent pas le message.
+    if (!quiet) phoneStore.set({ toast: message })
+    if (!state.server) phoneStore.set({ stateError: message })
     return false
   }
   applyState(snapshot, sentAt)
@@ -249,24 +275,32 @@ async function readState(): Promise<boolean> {
 
 let loading: Promise<boolean> | null = null
 let stale = false
+/** La lecture en cours n'a été demandée que par une reprise. */
+let silent = false
 
 /**
  * Relit `/api/state`. Demandé pendant une lecture, il en relance une ensuite :
  * la promesse rendue n'aboutit qu'après elle. Rend `false`, message affiché, si
- * le PC n'a pas répondu.
+ * le PC n'a pas répondu. Tant que l'état n'a jamais été lu, un échec en relance
+ * une plus tard ; `quiet` : sans message.
  */
-export function loadState(): Promise<boolean> {
+export function loadState(quiet = false): Promise<boolean> {
   if (loading) {
     stale = true
+    silent &&= quiet
     return loading
   }
+  silent = quiet
+  // Une seule minuterie, et aucune pendant une lecture.
+  clearTimeout(retryTimer)
   loading = (async () => {
     try {
       let read: boolean
       do {
         stale = false
-        read = await readState()
+        read = await readState(silent)
       } while (stale)
+      if (!read && !state.server) retryLater()
       return read
     } finally {
       loading = null

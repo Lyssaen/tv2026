@@ -11,21 +11,24 @@ export const titleParams = (id: number, sourceId?: string): Params => ({
   ...(sourceId ? { sourceId } : {})
 })
 
+/** `params` à `null` : ils ne sont pas encore connus, rien n'est demandé. */
 export function usePageData<T>(
   key: string,
   path: string,
-  params?: Params
+  params?: Params | null
 ): ReturnType<typeof useResource<T>> {
   const stamp = usePhone((s) =>
     [s.connected, activeScreens(s), s.tv?.player.title, s.player?.title].join()
   )
   return useResource<T>(
     key,
-    async (signal) => {
-      // La position d'une lecture d'ici part encore : la relire après, pas avant.
-      await phonePlayer.settled()
-      return api.get<T>(path, params, { signal })
-    },
+    params === null
+      ? null
+      : async (signal) => {
+          // La position d'une lecture d'ici part encore : la relire après, pas avant.
+          await phonePlayer.settled()
+          return api.get<T>(path, params, { signal })
+        },
     stamp
   )
 }

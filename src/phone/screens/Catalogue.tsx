@@ -5,7 +5,7 @@ import { Spinner } from '@renderer/components/ui/Spinner'
 import { catalogues, isChosen, SORTS, type BrowseFilters, type BrowseList } from '../lib/browse'
 import { titleKey } from '../lib/format'
 import { useNav } from '../lib/nav'
-import { usePhone } from '../lib/store'
+import { loadState, usePhone } from '../lib/store'
 import { BackToTop } from '../ui/BackToTop'
 import { Chip, Chips } from '../ui/Chips'
 import { IconChevronDown } from '../ui/icons'
@@ -35,6 +35,8 @@ export function Catalogue({ kind }: { kind: 'movie' | 'series' }): ReactElement 
   const list = catalogues[kind]
   const { filters, data, categories, loading, error } = useBrowseList(list)
   const { push, openSheet } = useNav()
+  // Sans l'état, la liste n'a même pas été demandée.
+  const stateError = usePhone((s) => (s.server ? null : s.stateError))
   const items = (data?.items ?? []) as CatalogItem[]
   const category = categories.find((c) => isChosen(c, filters))?.name ?? ALL_CATEGORIES
   const filtered = Boolean(filters.categoryId || filters.audio || filters.subFr)
@@ -78,7 +80,9 @@ export function Catalogue({ kind }: { kind: 'movie' | 'series' }): ReactElement 
       </div>
 
       {!data ? (
-        error ? (
+        stateError ? (
+          <ErrorState message={stateError} onRetry={() => void loadState()} />
+        ) : error ? (
           <ErrorState message={error} onRetry={list.retry} />
         ) : (
           <PosterSkeletons count={12} />

@@ -16,7 +16,7 @@ import { resumeCaption } from '../lib/mine'
 import { useNav } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
 import { resumeRequest, resumeRoute } from '../lib/series'
-import { usePhone } from '../lib/store'
+import { loadState, usePhone } from '../lib/store'
 import { Button } from '../ui/Button'
 import { LiveRow } from '../ui/LiveRow'
 import { PageState } from '../ui/PageState'
@@ -25,9 +25,15 @@ import { Empty, ErrorState } from '../ui/States'
 import { TitleCard } from '../ui/TitleCard'
 
 export function Home(): ReactElement {
-  const source = usePhone((s) => s.sourceScope)
+  // Avant `/api/state`, la source n'est que supposée.
+  const source = usePhone((s) => (s.server ? s.sourceScope : null))
+  const stateError = usePhone((s) => (s.server ? null : s.stateError))
   const resume = usePageData<ResumeResponse>('resume', '/api/resume')
-  const forYou = usePageData<ForYouResponse>(`for-you:${source}`, '/api/for-you', { source })
+  const forYou = usePageData<ForYouResponse>(
+    `for-you:${source}`,
+    '/api/for-you',
+    source === null ? null : { source }
+  )
   const favorites = usePageData<FavoritesResponse>('favorites', '/api/favorites')
   const { push } = useNav()
 
@@ -38,7 +44,8 @@ export function Home(): ReactElement {
   const live = resumeSettled ? homeLive(resume.data?.items ?? null, liked) : null
   const liveError = resumeSettled && !live ? favorites.error : undefined
 
-  const pending = !resumeSettled || !(forYou.data || forYou.error) || !(live || liveError)
+  const forYouError = stateError ?? (forYou.data ? undefined : forYou.error)
+  const pending = !resumeSettled || !(forYou.data || forYouError) || !(live || liveError)
   const nothing =
     resume.data && forYou.data && !current && !suggestions.length && live?.length === 0
 
@@ -68,9 +75,12 @@ export function Home(): ReactElement {
           </Rail>
         </Block>
       )}
-      {!forYou.data && forYou.error && (
+      {forYouError && (
         <Block title="Pour toi">
-          <ErrorState message={forYou.error} onRetry={forYou.retry} />
+          <ErrorState
+            message={forYouError}
+            onRetry={stateError ? () => void loadState() : forYou.retry}
+          />
         </Block>
       )}
       {live && live.length > 0 && (

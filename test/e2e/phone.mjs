@@ -1726,6 +1726,35 @@ scenario('accueil, reprise sans fiche', idle, async ({ page, fixture }) => {
   )
 })
 
+scenario(
+  'état illisible à l’ouverture',
+  { ...idle, allowErrors: /500/ },
+  async ({ page, fixture }) => {
+    // Le direct va bien : seule la lecture de l'état échoue.
+    let down = true
+    await page.route('**/api/state', (route) =>
+      down ? route.fulfill({ status: 500, json: { error: 'Erreur interne.' } }) : route.continue()
+    )
+    const from = fixture.calls.length
+    const since = (path) => fixture.calls.slice(from).filter((c) => c.path === path)
+    await page.reload()
+    await button(page, 'Réessayer').waitFor()
+    check('« Pour toi » le dit', await page.getByText('Erreur interne.').first().isVisible())
+    check('… sans demander avec une source supposée', since('/api/for-you').length === 0)
+    await button(page, 'Films').click()
+    check('les films aussi', await appears(button(page, 'Réessayer')))
+    check(
+      '… sans attente sans fin',
+      (await page.getByRole('status', { name: 'Chargement' }).count()) === 0
+    )
+    await expectSoundLayout(page, 'films-sans-etat')
+    check('rien n’est demandé', since('/api/browse').length === 0)
+    down = false
+    await button(page, 'Réessayer').click()
+    check('puis les titres arrivent', await appears(titles(page).first()))
+  }
+)
+
 const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',
   sheet: '[role="dialog"] button + button { margin-top: -50px }',

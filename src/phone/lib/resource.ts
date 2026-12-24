@@ -122,11 +122,11 @@ export function useSending(): void {
 
 /**
  * La réponse de `key`, relue à l'arrivée sur la page, au retour au premier plan
- * et quand `stamp` change.
+ * et quand `stamp` change. `read` à `null` : pas encore de quoi demander.
  */
 export function useResource<T>(
   key: string,
-  read: (signal: AbortSignal) => Promise<T>,
+  read: ((signal: AbortSignal) => Promise<T>) | null,
   stamp: string
 ): Resource<T> & { retry: () => void } {
   const [attempt, setAttempt] = useState(0)
@@ -141,13 +141,15 @@ export function useResource<T>(
     return () => document.removeEventListener('visibilitychange', retry)
   }, [])
 
+  const waiting = read === null
   useEffect(() => {
+    if (!read) return
     const controller = new AbortController()
     void refresh(key, () => read(controller.signal), controller.signal)
     return () => controller.abort()
     // `read` ne dépend que de `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, stamp, attempt])
+  }, [key, stamp, attempt, waiting])
 
   /** Relit. Après un échec, l'attente s'affiche à nouveau. */
   const retry = useCallback(() => {
