@@ -10,7 +10,7 @@ import './styles.css'
 const events = startEvents({
   createSource: (url) => new EventSource(url),
   now: Date.now,
-  onReconnect: () => void loadState(),
+  onReconnect: (quiet) => void loadState(quiet),
   isHidden: () => document.hidden
 })
 void loadState()

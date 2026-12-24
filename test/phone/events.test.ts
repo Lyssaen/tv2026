@@ -144,6 +144,33 @@ describe('événements en direct', () => {
     events.stop()
   })
 
+  it('PC en veille, seul : ne dit rien. À la demande : le dit', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+    )
+    const said: string[] = []
+    const stopListening = phoneStore.subscribe(() => {
+      const { toast } = phoneStore.get()
+      if (toast) said.push(toast)
+    })
+    const events = startEvents({
+      createSource,
+      now: () => clock,
+      onReconnect: (quiet) => void loadState(quiet)
+    })
+    for (let i = 0; i < 12; i++) await elapse(10_000)
+    expect(createSource.mock.calls.length).toBeGreaterThan(2)
+    expect(said).toEqual([])
+    reconnectNow()
+    await elapse(0)
+    expect(said).toEqual([expect.stringMatching(/^PC injoignable/)])
+    events.stop()
+    stopListening()
+  })
+
   it('se reconnecte seul après 40 s de silence', async () => {
     const events = start()
     last().emit('open')

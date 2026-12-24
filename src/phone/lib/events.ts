@@ -24,8 +24,11 @@ export interface EventSourceLike {
 export interface EventsDeps {
   createSource(url: string): EventSourceLike
   now(): number
-  /** Appelé après chaque remplacement du flux, pour relire l'état. */
-  onReconnect(): void
+  /**
+   * Appelé après chaque remplacement du flux, pour relire l'état. `quiet` : la page
+   * réessaie seule, et le bandeau dit déjà que le PC ne répond pas.
+   */
+  onReconnect(quiet: boolean): void
   /** Une page cachée ne se reconnecte pas. */
   isHidden?(): boolean
 }
@@ -73,19 +76,19 @@ export function startEvents({ createSource, now, onReconnect, isHidden }: Events
     })
   }
 
-  const reconnect = (): void => {
+  const reconnect = (quiet: boolean): void => {
     source.close()
     connect()
-    onReconnect()
+    onReconnect(quiet)
   }
 
   connect()
   reconnectNow = () => {
-    if (!stopped) reconnect()
+    if (!stopped) reconnect(false)
   }
   const timer = setInterval(() => {
     if (isHidden?.()) return
-    if (source.readyState === CLOSED || now() - lastActivity > SILENCE_MS) reconnect()
+    if (source.readyState === CLOSED || now() - lastActivity > SILENCE_MS) reconnect(true)
   }, CHECK_MS)
 
   return {
@@ -97,7 +100,7 @@ export function startEvents({ createSource, now, onReconnect, isHidden }: Events
     wake(): void {
       if (stopped || isHidden?.()) return
       if (source.readyState !== CLOSED && now() - createdAt < FRESH_MS) return
-      if (source.readyState !== OPEN || now() - lastActivity > WAKE_SILENCE_MS) reconnect()
+      if (source.readyState !== OPEN || now() - lastActivity > WAKE_SILENCE_MS) reconnect(true)
     }
   }
 }
