@@ -1395,6 +1395,7 @@ scenario('accueil', { ...idle, video: 'ok' }, async ({ page, fixture }) => {
       (await page.getByText('Il reste 23 min').isVisible())
   )
   check('« Pour toi » dit pourquoi', await page.getByText('Comme Quai 9').isVisible())
+  check('le direct dit son programme', await appears(page.getByText('Minuit rue Basse, jusqu’à')))
   await button(page, 'Reprendre').click()
   check(
     'le bouton lance l’épisode, dans sa source',
@@ -1754,6 +1755,228 @@ scenario(
     check('puis les titres arrivent', await appears(titles(page).first()))
   }
 )
+
+// --- Direct, guide et recherche. ---
+const refsAsked = (fixture) =>
+  fixture.calls.filter((c) => c.path === '/api/live/now').map((c) => c.refs)
+const starred = (page) => page.locator('main').getByRole('button', { name: /favoris$/ })
+const openSearch = (page) => page.getByRole('button', { name: /^Rechercher :/ }).click()
+const field = (page) => page.getByRole('searchbox', { name: 'Rechercher' })
+
+scenario('direct', idle, async ({ page, fixture }) => {
+  await button(page, 'Direct').click()
+  check(
+    'les favorites d’abord, avec leur programme',
+    await appears(page.getByText('Le grand journal'))
+  )
+  check(
+    'en cours, l’onglet',
+    (await button(page, 'Favorites').getAttribute('aria-pressed')) === 'true'
+  )
+  check(
+    'on ne demande que les chaînes affichées, par source et id',
+    refsAsked(fixture).length === 1 && refsAsked(fixture)[0].join() === 'a:201,a:207,a:212,a:204',
+    JSON.stringify(refsAsked(fixture))
+  )
+  await button(page, 'Toutes').click()
+  check('toutes, avec leur numéro', await appears(page.getByRole('button', { name: /^12 ?Sport/ })))
+  await button(page, 'Retirer Chaîne Une des favoris').click()
+  check('l’étoile se retire', await appears(button(page, 'Ajouter Chaîne Une aux favoris')))
+  await page.getByRole('combobox', { name: 'Trier' }).selectOption('name:asc')
+  check(
+    'le tri A→Z part au PC',
+    await received(() => gets(fixture, '/api/browse').some((q) => q.sortBy === 'name'))
+  )
+  await page
+    .getByRole('button', { name: /Sport Douze/ })
+    .first()
+    .click()
+  check(
+    'la chaîne se lance en direct, dans sa source',
+    await received(() => {
+      const body = sentTo(fixture, '/api/play')[0]
+      return body?.type === 'live' && body.id === 212 && body.sourceId === 'a'
+    })
+  )
+})
+
+scenario(
+  'direct, favorites en échec',
+  { fixture: { tvPlaying: false, failing: ['/api/favorites'] }, allowErrors: /500/ },
+  async ({ page }) => {
+    await button(page, 'Direct').click()
+    check('il propose de réessayer', await appears(button(page, 'Réessayer')))
+    await button(page, 'Toutes').click()
+    await page.getByRole('button', { name: /Sport Douze/ }).waitFor()
+    check('pas d’étoile vide', (await starred(page).count()) === 0)
+  }
+)
+
+scenario('programmes en retard', idle, async ({ page }) => {
+  // Une réponse partielle : seule la première chaîne est connue.
+  let asked = []
+  await page.route('**/api/live/now*', async (route) => {
+    asked.push(new URL(route.request().url()).searchParams.getAll('ch'))
+    const data = await (await route.fetch()).json()
+    await route.fulfill({ json: { items: data.items.slice(0, asked.length) } })
+  })
+  await button(page, 'Direct').click()
+  check(
+    'la manquante est redemandée',
+    await page
+      .getByText('Minuit rue Basse')
+      .waitFor({ timeout: 6000 })
+      .then(
+        () => true,
+        () => false
+      )
+  )
+  check(
+    'sans la chaîne déjà connue',
+    asked[1] && !asked[1].includes('a:201'),
+    JSON.stringify(asked)
+  )
+  await button(page, 'Accueil').click()
+  asked = []
+  await page.waitForTimeout(4000)
+  check(
+    'page quittée, ses chaînes ne sont plus demandées',
+    asked.flat().every((ref) => ref === 'a:207'),
+    JSON.stringify(asked)
+  )
+})
+
+scenario('guide', idle, async ({ page, fixture }) => {
+  await button(page, 'Direct').click()
+  await button(page, 'Guide TV').click()
+  check('rien n’est demandé sans recherche', gets(fixture, '/api/guide/search').length === 0)
+  await button(page, 'Ce soir').click()
+  check('en cours', await appears(page.getByRole('heading', { name: 'En cours' })))
+  check('… et à venir', await page.getByRole('heading', { name: 'À venir' }).isVisible())
+  check('le raccourci part au PC', gets(fixture, '/api/guide/search')[0]?.q === 'Ce soir')
+  await page.getByRole('button', { name: /^Sport Douze/ }).click()
+  check('sa chaîne se lance', await received(() => sentTo(fixture, '/api/play')[0]?.id === 212))
+})
+
+scenario('guide vide', { fixture: { empty: true } }, async ({ page, fixture }) => {
+  await button(page, 'Direct').click()
+  check('sans favorite, on arrive sur « Toutes »', await appears(page.getByText(/Aucune chaîne\./)))
+  await button(page, 'Guide TV').click()
+  await page.getByRole('searchbox').fill('Journal')
+  await button(page, 'Mettre à jour le guide').click()
+  check(
+    'le PC met le guide à jour',
+    await received(() => sentTo(fixture, '/api/refresh')[0]?.target === 'guide')
+  )
+  check('et le bouton attend', await appears(button(page, 'Mise à jour en cours…')))
+})
+
+scenario('recherche, fiche puis TV', idle, async ({ page, fixture }) => {
+  await openSearch(page)
+  check('le champ est prêt', await field(page).evaluate((el) => el === document.activeElement))
+  await page.waitForTimeout(500)
+  check('rien n’est demandé à vide', gets(fixture, '/api/search').length === 0)
+  await field(page).pressSequentially('marée')
+  await page.getByRole('heading', { name: 'Séries' }).waitFor()
+  check(
+    'une seule demande après la saisie',
+    gets(fixture, '/api/search').length === 1,
+    JSON.stringify(gets(fixture, '/api/search'))
+  )
+  await card(page, /^La Marée haute/).click()
+  await heading(page, 'La Marée haute').waitFor()
+  await button(page, 'Retour').click()
+  check('au retour, le texte est là', (await field(page).inputValue()) === 'marée')
+  check('… et les résultats', await appears(card(page, /^La Marée haute/)))
+  check('sans redemander', gets(fixture, '/api/search').length === 1)
+  await card(page, /^La Marée haute/).click()
+  await button(page, 'Reprendre à 38:05 sur la TV').click()
+  check('le film part sur la TV', await received(() => sentTo(fixture, '/api/play')[0]?.id === 7))
+  await button(page, 'Retour').click()
+  await button(page, 'Effacer').click()
+  check('la recherche est retenue', await appears(button(page, 'marée')))
+  await field(page).fill('zzz')
+  check('rien trouvé', await appears(page.getByText('Rien trouvé pour « zzz ».')))
+  await button(page, 'Retour').click()
+  await button(page, 'Films').click()
+  await openSearch(page)
+  check('une nouvelle recherche repart à vide', (await field(page).inputValue()) === '')
+  check(
+    'dans la rubrique ouverte',
+    (await button(page, 'Films').getAttribute('aria-pressed')) === 'true'
+  )
+  await field(page).fill('Sport')
+  await button(page, 'Chercher partout').click()
+  check(
+    'élargie à tout sans retaper',
+    await appears(page.getByRole('button', { name: /^Sport Douze/ }))
+  )
+  await expectSoundLayout(page, 'recherche-elargie')
+})
+
+scenario('recherche, pages suivantes', idle, async ({ page, fixture }) => {
+  await button(page, 'Films').click()
+  await openSearch(page)
+  await field(page).fill('marée')
+  await button(page, 'Voir plus').click()
+  check(
+    'la page 2 est demandée dans les films',
+    await received(() =>
+      gets(fixture, '/api/search').some((q) => q.page === '2' && q.scope === 'movie')
+    )
+  )
+  check(
+    'et s’ajoute',
+    await until(page, () => document.querySelectorAll('main button img').length > 30)
+  )
+})
+
+scenario('recherche, clavier ouvert', idle, async ({ page }) => {
+  await openSearch(page)
+  await field(page).fill('marée')
+  await page.getByRole('heading', { name: 'Séries' }).waitFor()
+  // Le navigateur d'essai n'a pas de clavier : on réduit la partie visible.
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, 'height', { get: () => 440, configurable: true })
+    window.visualViewport.dispatchEvent(new Event('resize'))
+  })
+  const box = await field(page).boundingBox()
+  check('le champ reste au-dessus du clavier', box.y + box.height <= 440, `${box.y + box.height}`)
+  const main = await page.locator('main').boundingBox()
+  check('les résultats aussi', main.height > 200 && main.y + main.height <= box.y)
+})
+
+for (const longTitles of [false, true]) {
+  const kind = longTitles ? 'longs' : 'courts'
+  for (const size of SIZES) {
+    const options = { size, fixture: { longTitles, tvPlaying: false } }
+    scenario(`direct et recherche, titres ${kind}`, options, async ({ page }) => {
+      await button(page, 'Direct').click()
+      await page
+        .getByText(/jusqu’à/)
+        .first()
+        .waitFor()
+      await shots(page, `direct-${kind}`)
+      await button(page, 'Toutes').click()
+      await page.getByRole('combobox', { name: 'Trier' }).waitFor()
+      await page
+        .getByText(/jusqu’à/)
+        .first()
+        .waitFor()
+      await shots(page, `direct-toutes-${kind}`)
+      await button(page, 'Guide TV').click()
+      await shots(page, `guide-vide-${kind}`)
+      await button(page, 'Ce soir').click()
+      await page.getByRole('heading', { name: 'En cours' }).waitFor()
+      await shots(page, `guide-${kind}`)
+      await openSearch(page)
+      await field(page).fill(longTitles ? 'traversée' : 'ar')
+      await button(page, 'Tout').click()
+      await page.getByRole('heading', { name: 'Séries' }).waitFor()
+      await shots(page, `recherche-${kind}`)
+    })
+  }
+}
 
 const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',

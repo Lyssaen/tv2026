@@ -872,6 +872,7 @@ export async function startPhoneFixture({
         method: req.method,
         path: pathname,
         query: Object.fromEntries(searchParams),
+        ...(searchParams.has('ch') ? { refs: searchParams.getAll('ch') } : {}),
         body
       })
     }

@@ -38,7 +38,7 @@ export const SORTS: Record<BrowseKind, readonly { value: string; label: string }
   ],
   live: [
     { value: 'number:asc', label: 'Ordre' },
-    { value: 'name:asc', label: 'Nom A→Z' }
+    { value: 'name:asc', label: 'A→Z' }
   ]
 }
 

@@ -15,7 +15,8 @@ export const titleParams = (id: number, sourceId?: string): Params => ({
 export function usePageData<T>(
   key: string,
   path: string,
-  params?: Params | null
+  params?: Params | null,
+  timeoutMs?: number
 ): ReturnType<typeof useResource<T>> {
   const stamp = usePhone((s) =>
     [s.connected, activeScreens(s), s.tv?.player.title, s.player?.title].join()
@@ -27,7 +28,7 @@ export function usePageData<T>(
       : async (signal) => {
           // La position d'une lecture d'ici part encore : la relire après, pas avant.
           await phonePlayer.settled()
-          return api.get<T>(path, params, { signal })
+          return api.get<T>(path, params, { signal, timeoutMs })
         },
     stamp
   )

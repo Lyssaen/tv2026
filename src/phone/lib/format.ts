@@ -46,6 +46,23 @@ export function fmtClock(epochSecs: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** « Aujourd’hui, 21:10 – 22:50 », à l'heure du téléphone. */
+export function fmtSlot(startSecs: number, endSecs: number, nowSecs: number): string {
+  const start = new Date(startSecs * 1000)
+  const now = new Date(nowSecs * 1000)
+  const isDay = (offset: number): boolean =>
+    start.toDateString() ===
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset).toDateString()
+  const day = isDay(0)
+    ? 'Aujourd’hui'
+    : isDay(1)
+      ? 'Demain'
+      : isDay(-1)
+        ? 'Hier'
+        : start.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })
+  return `${day}, ${fmtClock(startSecs)} – ${fmtClock(endSecs)}`
+}
+
 const plain = (text: string): string =>
   text
     .normalize('NFD')

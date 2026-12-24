@@ -5,10 +5,12 @@ import { CategorySheet } from './screens/CategorySheet'
 import { Home } from './screens/Home'
 import { LibraryMovie } from './screens/LibraryMovie'
 import { LibrarySeries } from './screens/LibrarySeries'
+import { Live } from './screens/Live'
 import { Mine } from './screens/Mine'
 import { MovieDetail } from './screens/MovieDetail'
-import { NotReady, NotReadyPage, NotReadySheet } from './screens/NotReady'
+import { NotReadyPage, NotReadySheet } from './screens/NotReady'
 import { PhonePlayer } from './screens/PhonePlayer'
+import { Search } from './screens/Search'
 import { SeriesDetail } from './screens/SeriesDetail'
 import { TargetSheet } from './screens/TargetSheet'
 import { Dock } from './ui/Dock'
@@ -24,7 +26,7 @@ const SECTIONS: Record<Section, ComponentType> = {
   home: Home,
   movies: () => <Catalogue kind="movie" />,
   series: () => <Catalogue kind="series" />,
-  live: NotReady,
+  live: Live,
   mine: Mine
 }
 
@@ -35,7 +37,7 @@ const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { pag
   series: SeriesDetail,
   libraryMovie: LibraryMovie,
   librarySeries: LibrarySeries,
-  search: NotReadyPage,
+  search: Search,
   remote: NotReadyPage,
   player: PhonePlayer
 }

@@ -7,8 +7,8 @@ import { titleKey } from '../lib/format'
 import { useNav } from '../lib/nav'
 import { loadState, usePhone } from '../lib/store'
 import { BackToTop } from '../ui/BackToTop'
+import { CategoryButton, SortSelect } from '../ui/CategoryButton'
 import { Chip, Chips } from '../ui/Chips'
-import { IconChevronDown } from '../ui/icons'
 import { Empty, ErrorState, PosterSkeletons } from '../ui/States'
 import { TITLE_GRID, TitleCard } from '../ui/TitleCard'
 import { WindowedGrid } from '../ui/WindowedGrid'
@@ -45,27 +45,12 @@ export function Catalogue({ kind }: { kind: 'movie' | 'series' }): ReactElement 
     <>
       <div className="short:flex short:items-start">
         <div className="flex gap-2 px-4 pt-1 pb-2.5 max-[359px]:flex-wrap short:min-w-0 short:flex-1 short:pr-0">
-          <button
-            type="button"
-            aria-label={`Catégorie : ${category}`}
-            onClick={() => openSheet('category', { kind })}
-            className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-full border border-gray-700 px-4 text-left text-sm font-semibold max-[359px]:basis-full"
-          >
-            <span className="truncate">{category}</span>
-            <IconChevronDown size={18} className="flex-none text-gray-400" />
-          </button>
-          <select
-            aria-label="Trier"
+          <CategoryButton label={category} onClick={() => openSheet('category', { kind })} />
+          <SortSelect
+            options={SORTS[kind]}
             value={filters.sort}
-            onChange={(e) => list.filter({ sort: e.target.value })}
-            className="min-h-11 flex-none rounded-full border border-gray-700 bg-surface px-3 text-sm font-semibold"
-          >
-            {SORTS[kind].map((sort) => (
-              <option key={sort.value} value={sort.value}>
-                {sort.label}
-              </option>
-            ))}
-          </select>
+            onChange={(sort) => list.filter({ sort })}
+          />
         </div>
         <Chips
           label="Langue"

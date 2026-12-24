@@ -17,6 +17,7 @@ import { useNav } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
 import { resumeRequest, resumeRoute } from '../lib/series'
 import { loadState, usePhone } from '../lib/store'
+import { channelKey, useLiveNow, useVisibleChannels } from '../lib/useLiveNow'
 import { Button } from '../ui/Button'
 import { LiveRow } from '../ui/LiveRow'
 import { PageState } from '../ui/PageState'
@@ -36,6 +37,8 @@ export function Home(): ReactElement {
   )
   const favorites = usePageData<FavoritesResponse>('favorites', '/api/favorites')
   const { push } = useNav()
+  const [channels, visible] = useVisibleChannels()
+  const programmes = useLiveNow(visible)
 
   const current = resume.data?.items.find((item) => item.kind !== 'live')
   const suggestions = forYou.data?.items ?? []
@@ -85,9 +88,17 @@ export function Home(): ReactElement {
       )}
       {live && live.length > 0 && (
         <Block title="En direct">
-          {live.map((entry) => (
-            <LiveRow key={titleKey(entry)} entry={entry} favorite={isLiked(entry, liked)} />
-          ))}
+          <div ref={channels}>
+            {live.map((entry) => (
+              <LiveRow
+                key={titleKey(entry)}
+                entry={entry}
+                favorite={isLiked(entry, liked)}
+                now={programmes.get(channelKey(entry))}
+                even
+              />
+            ))}
+          </div>
         </Block>
       )}
       {liveError && (

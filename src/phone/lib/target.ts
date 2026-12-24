@@ -11,8 +11,8 @@ export interface Target {
   explicit: boolean
 }
 
-type ReadStorage = Pick<Storage, 'getItem'>
-type WriteStorage = Pick<Storage, 'setItem'>
+export type ReadStorage = Pick<Storage, 'getItem'>
+export type WriteStorage = Pick<Storage, 'setItem'>
 
 const KEY = 'tv2026_target'
 const KEY_TS = 'tv2026_target_ts'

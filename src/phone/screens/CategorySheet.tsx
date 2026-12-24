@@ -13,6 +13,7 @@ const SEARCH_FROM = 9
 
 export function CategorySheet({ data }: { data?: unknown }): ReactElement {
   const list = catalogues[(data as { kind: BrowseKind }).kind]
+  const noun = list.kind === 'live' ? 'chaîne' : 'titre'
   const { categories, filters } = useSyncExternalStore(list.subscribe, list.get, list.get)
   const { back } = useNav()
   const [query, setQuery] = useState('')
@@ -53,7 +54,7 @@ export function CategorySheet({ data }: { data?: unknown }): ReactElement {
         )}
         {found.map((category) => {
           const { id, sourceId, name, count } = category
-          const size = count === null ? '' : `${count} ${count > 1 ? 'titres' : 'titre'}`
+          const size = count === null ? '' : `${count} ${noun}${count > 1 ? 's' : ''}`
           return (
             <SheetRow
               key={`${sourceId ?? ''}:${id}`}

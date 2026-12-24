@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react'
 import type { ChannelItem, LiveNowItem } from '@shared/types/phoneApi'
 import { IconBroadcast, IconStar } from '@renderer/components/ui/icons'
+import { cn } from '@renderer/components/ui/cn'
 import { ProgressBar } from '@renderer/components/ui/ProgressBar'
 import { programmeProgress, useClock } from '../lib/clock'
 import { fmtClock } from '../lib/format'
@@ -15,6 +16,7 @@ export function ChannelRow({
   now,
   note,
   favorite,
+  even = false,
   onPlay,
   onFavorite
 }: {
@@ -24,11 +26,15 @@ export function ChannelRow({
   note?: string
   /** Absent : pas encore connu, l'étoile n'est pas montrée. */
   favorite?: boolean
+  /** Toujours la même hauteur : le programme qui arrive ne déplace pas les lignes. */
+  even?: boolean
   onPlay: () => void
   onFavorite: () => void
 }): ReactElement {
   return (
-    <div className="flex min-h-[60px] items-center gap-3 px-4 py-[9px]">
+    <div
+      className={cn('flex items-center gap-3 px-4', even ? 'h-[74px]' : 'min-h-[60px] py-[9px]')}
+    >
       <button
         type="button"
         onClick={onPlay}

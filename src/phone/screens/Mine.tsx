@@ -10,6 +10,7 @@ import type {
 } from '@shared/types/phoneApi'
 import { favoriteKey, setListedFavorite } from '../lib/actions'
 import { fmtSize, fmtTime, titleKey } from '../lib/format'
+import { isLiked } from '../lib/home'
 import { launch } from '../lib/launch'
 import {
   hasBothOrigins,
@@ -83,7 +84,7 @@ const useFavorites = () => usePageData<FavoritesResponse>('favorites', '/api/fav
 
 function Resume(): ReactElement {
   const { data, error, retry } = usePageData<ResumeResponse>('resume', '/api/resume')
-  const favorites = useFavorites().data?.live ?? []
+  const favorites = useFavorites().data?.live ?? null
   const { push } = useNav()
   if (!data) return <PageState error={error} onRetry={retry} />
   if (data.items.length === 0) {
@@ -125,11 +126,7 @@ function Resume(): ReactElement {
                 available: true
               }
               return (
-                <LiveRow
-                  key={titleKey(entry)}
-                  entry={entry}
-                  favorite={favorites.some((f) => titleKey(f) === titleKey(entry))}
-                />
+                <LiveRow key={titleKey(entry)} entry={entry} favorite={isLiked(entry, favorites)} />
               )
             })}
           </Block>

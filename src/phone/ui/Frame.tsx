@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, type ReactElement, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode
+} from 'react'
 import { useNav } from '../lib/nav'
 import { usePhone } from '../lib/store'
 
@@ -10,10 +17,13 @@ import { usePhone } from '../lib/store'
 export function Frame({
   top,
   bottom,
+  style,
   children
 }: {
   top: ReactNode
   bottom?: ReactNode
+  /** Une autre hauteur que l'écran : au-dessus du clavier. */
+  style?: CSSProperties
   children: ReactNode
 }): ReactElement {
   const { pageId, current, setScroll } = useNav()
@@ -52,7 +62,7 @@ export function Frame({
   }, [])
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden">
+    <div className="flex h-dvh flex-col overflow-hidden" style={style}>
       <div className="flex-none px-safe pt-safe">
         {top}
         <div role="status">
