@@ -2,6 +2,7 @@
    content globs still live in the legacy JS config, loaded via @config. */
 @import 'tailwindcss';
 @import './fonts.css';
+@import './shimmer.css';
 @config '../../../../tailwind.config.cjs';
 
 :root {
@@ -59,25 +60,6 @@ h2,
 
 /* Custom animations / helper classes. Written as plain CSS (not @layer) so they
    are always emitted under Tailwind v4 — they are referenced directly in JSX. */
-.shimmer {
-  background: linear-gradient(
-    100deg,
-    rgba(255, 255, 255, 0.03) 30%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(255, 255, 255, 0.03) 70%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
-}
-@keyframes shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
 .fade-in {
   animation: fade-in 0.25s ease both;
 }

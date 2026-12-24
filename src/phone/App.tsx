@@ -1,0 +1,76 @@
+import type { ComponentType, ReactElement } from 'react'
+import { useNav, type Route, type Section, type SheetName } from './lib/nav'
+import { NotReady, NotReadyPage, NotReadySheet } from './screens/NotReady'
+import { TargetSheet } from './screens/TargetSheet'
+import { Dock } from './ui/Dock'
+import { Frame } from './ui/Frame'
+import { Header } from './ui/Header'
+import { Sections } from './ui/Sections'
+import { Toast } from './ui/Toast'
+
+/** Le contenu des rubriques, posé dans le cadre commun. */
+const SECTIONS: Record<Section, ComponentType> = {
+  home: NotReady,
+  movies: NotReady,
+  series: NotReady,
+  live: NotReady,
+  mine: NotReady
+}
+
+/** Les pages. Chacune pose son propre `Frame`. */
+const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { page: P }> }> } = {
+  section: SectionPage,
+  movie: NotReadyPage,
+  series: NotReadyPage,
+  libraryMovie: NotReadyPage,
+  librarySeries: NotReadyPage,
+  search: NotReadyPage,
+  remote: NotReadyPage,
+  player: NotReadyPage
+}
+
+/** Les feuilles. Chacune pose son propre `Sheet` ; `data` vient de `openSheet`. */
+const SHEETS: Partial<Record<SheetName, ComponentType<{ data?: unknown }>>> = {
+  target: TargetSheet
+}
+
+function SectionPage({
+  route: { section }
+}: {
+  route: Extract<Route, { page: 'section' }>
+}): ReactElement {
+  const Content = SECTIONS[section]
+  return (
+    <Frame
+      top={
+        <Header>
+          <Sections />
+        </Header>
+      }
+      bottom={<Dock />}
+    >
+      <Content key={section} />
+    </Frame>
+  )
+}
+
+export function App(): ReactElement {
+  const { route, sheet, pageId } = useNav()
+  const Page = PAGES[route.page] as ComponentType<{ route: Route }>
+  const SheetContent = sheet && SHEETS[sheet.name]
+  return (
+    <>
+      <div inert={sheet !== null}>
+        {/* D'une rubrique à l'autre, le cadre reste et garde le focus. */}
+        <Page key={route.page === 'section' ? 'section' : pageId} route={route} />
+      </div>
+      {sheet &&
+        (SheetContent ? (
+          <SheetContent key={sheet.name} data={sheet.data} />
+        ) : (
+          <NotReadySheet key={sheet.name} name={sheet.name} />
+        ))}
+      <Toast />
+    </>
+  )
+}

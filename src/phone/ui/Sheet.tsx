@@ -1,0 +1,153 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactElement,
+  type ReactNode
+} from 'react'
+import { IconCheck, IconX } from '@renderer/components/ui/icons'
+import { cn } from '@renderer/components/ui/cn'
+import { useNav, type SheetName } from '../lib/nav'
+import { IconButton } from './Button'
+
+/** Au-delà, lâcher la feuille la ferme. */
+const DISMISS_PX = 90
+
+/**
+ * Une feuille qui monte du bas. Se ferme par la croix, un appui à côté, un
+ * glissement vers le bas, Échap ou le Retour du téléphone.
+ */
+export function Sheet({
+  name,
+  title,
+  children
+}: {
+  name: SheetName
+  title: string
+  children: ReactNode
+}): ReactElement {
+  const { back } = useNav()
+  const panel = useRef<HTMLDivElement>(null)
+  // Lu avant que la page derrière ne devienne inerte et ne perde son focus.
+  const [opener] = useState(() => document.activeElement)
+  const dragFrom = useRef<number | null>(null)
+
+  useEffect(() => {
+    panel.current?.focus({ preventScroll: true })
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
+  }, [opener])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') back()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [back])
+
+  const moveTo = (y: number): void => {
+    panel.current!.style.transform = y > 0 ? `translateY(${y}px)` : ''
+  }
+  const onDown = (e: PointerEvent<HTMLElement>): void => {
+    if ((e.target as Element).closest('button')) return
+    dragFrom.current = e.clientY
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onMove = (e: PointerEvent): void => {
+    if (dragFrom.current !== null) moveTo(e.clientY - dragFrom.current)
+  }
+  const onUp = (e: PointerEvent): void => {
+    if (dragFrom.current === null) return
+    const distance = e.clientY - dragFrom.current
+    dragFrom.current = null
+    if (distance > DISMISS_PX) back()
+    else moveTo(0)
+  }
+  const onCancel = (): void => {
+    dragFrom.current = null
+    moveTo(0)
+  }
+
+  const titleId = `sheet-${name}`
+  return (
+    <div className="fixed inset-0 z-20 flex items-end justify-center">
+      <div
+        data-backdrop
+        onClick={back}
+        className="backdrop-in absolute inset-0 bg-[rgba(8,7,13,0.72)]"
+      />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="sheet-in relative flex max-h-[calc(100dvh-24px-env(safe-area-inset-top))] w-full max-w-[560px] flex-col rounded-t-[28px] bg-surface-raised outline-none"
+      >
+        <div
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onCancel}
+          className="flex flex-none touch-none items-center justify-between gap-2.5 pt-3.5 pr-3 pb-1.5 pl-5"
+        >
+          <h2 id={titleId} className="min-w-0 text-xl leading-tight font-bold">
+            {title}
+          </h2>
+          <IconButton label="Fermer" onClick={back}>
+            <IconX size={22} strokeWidth={2} />
+          </IconButton>
+        </div>
+        <div className="no-scrollbar min-h-0 overflow-y-auto overscroll-contain pb-safe-26">
+          {children}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Une ligne à toucher dans une feuille : icône, nom, précision. */
+export function SheetRow({
+  icon,
+  title,
+  detail,
+  selected,
+  trailing,
+  onSelect
+}: {
+  icon?: ReactNode
+  title: string
+  detail?: string
+  /** Pour un choix : dit si c'est celui en cours. Absent pour une action. */
+  selected?: boolean
+  trailing?: ReactNode
+  onSelect: () => void
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={cn(
+        'flex min-h-16 w-full items-center gap-3.5 px-5 py-2 text-left -outline-offset-3! active:bg-gray-800',
+        selected && 'bg-surface-overlay'
+      )}
+    >
+      {icon && <span className={cn('flex-none', selected && 'text-emerald-400')}>{icon}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="block text-base font-semibold">{title}</span>
+        {detail && (
+          <span className="line-clamp-2 text-[13px] wrap-anywhere text-gray-400">{detail}</span>
+        )}
+      </span>
+      {selected ? (
+        <IconCheck size={22} strokeWidth={2} className="flex-none text-emerald-400" />
+      ) : (
+        trailing
+      )}
+    </button>
+  )
+}

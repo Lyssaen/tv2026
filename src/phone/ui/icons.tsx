@@ -1,0 +1,68 @@
+/** Les icônes des maquettes qui manquent à celles du PC, avec la même base. */
+import type { ReactElement, SVGProps } from 'react'
+
+type IconProps = SVGProps<SVGSVGElement> & { size?: number }
+
+function base({ size = 22, ...rest }: IconProps): SVGProps<SVGSVGElement> {
+  return {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+    ...rest
+  }
+}
+
+/** Un écran sur pied : celui du PC est un vieux poste à antenne. */
+export const IconTvScreen = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <rect x="3" y="5" width="18" height="12" rx="2" />
+    <path d="M8 21h8" />
+  </svg>
+)
+
+export const IconPc = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <rect x="4" y="4" width="16" height="11" rx="2" />
+    <path d="M2 20h20" />
+  </svg>
+)
+
+export const IconPhone = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <rect x="6.5" y="2.5" width="11" height="19" rx="2.5" />
+    <path d="M11 18h2" />
+  </svg>
+)
+
+export const IconRemote = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <rect x="7" y="2.5" width="10" height="19" rx="3" />
+    <circle cx="12" cy="8" r="1.8" />
+    <path d="M10.5 13.5h3M10.5 17h3" />
+  </svg>
+)
+
+export const IconMore = (p: IconProps): ReactElement => (
+  <svg {...base({ strokeWidth: 3, ...p })}>
+    <path d="M5 12h.01M12 12h.01M19 12h.01" />
+  </svg>
+)
+
+export const IconChevronLeft = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M15 6l-6 6 6 6" />
+  </svg>
+)
+
+/** Le contour seul : l'étoile du PC est toujours pleine. */
+export const IconStarOutline = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" />
+  </svg>
+)

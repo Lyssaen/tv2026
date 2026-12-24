@@ -1,6 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { App } from './App'
 import { startEvents } from './lib/events'
+import { nav } from './lib/nav'
 import { loadState, phoneStore } from './lib/store'
 import './styles.css'
 
@@ -20,11 +22,16 @@ function onForeground(): void {
 }
 document.addEventListener('visibilitychange', onForeground)
 window.addEventListener('pageshow', onForeground)
+/** Rechargée ou fermée par le téléphone, la page se rouvre à la même hauteur. */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) nav.save()
+})
+window.addEventListener('pagehide', nav.save)
 window.addEventListener('online', onForeground)
 window.addEventListener('offline', () => phoneStore.set({ connected: false }))
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <h1 className="p-4 font-display text-2xl font-bold text-accent">Zapp</h1>
+    <App />
   </StrictMode>
 )

@@ -29,3 +29,9 @@ export function fmtSize(bytes: number | null | undefined): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1).replace('.', ',')} Go`
   return `${Math.round(bytes / 1024 ** 2)} Mo`
 }
+
+/** L'heure du téléphone, `21:10`. */
+export function fmtClock(epochSecs: number): string {
+  const date = new Date(epochSecs * 1000)
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
