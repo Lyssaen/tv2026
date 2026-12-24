@@ -84,6 +84,17 @@ describe('programme en cours', () => {
     watch.stop()
   })
 
+  it('n’affiche plus, au retour, un programme fini entre-temps', async () => {
+    const { programmes } = setup((asked) => asked.map((k) => [k, programme(60)]))
+    const first = programmes.watch()
+    first.want(['a:1'])
+    await wait(1)
+    first.stop()
+    await wait(120)
+    programmes.watch()
+    expect(programmes.get().size).toBe(0)
+  })
+
   it('écarte aussi un programme fini rendu par le PC', async () => {
     const { asked, programmes } = setup((asked) => asked.map((k) => [k, programme(-5)]))
     const watch = programmes.watch()

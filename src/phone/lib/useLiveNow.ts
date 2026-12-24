@@ -52,6 +52,8 @@ export function createProgrammes({ load, isHidden }: { load: Load; isHidden: () 
     let timer: ReturnType<typeof setTimeout> | undefined
     let request: AbortController | null = null
     let stopped = false
+    // En revenant sur une page : ce qui a fini depuis s'efface tout de suite.
+    prune()
 
     const schedule = (delay: number): void => {
       clearTimeout(timer)
