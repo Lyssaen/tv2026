@@ -2347,15 +2347,107 @@ scenario(
   }
 )
 
+/**
+ * Le navigateur d'essai n'a pas de clavier : on réduit la partie visible, et on
+ * la descend dans la page comme iOS le fait.
+ */
+const openKeyboard = (page, { height, offsetTop = 0 }) =>
+  page.evaluate(
+    (visible) => {
+      for (const [name, value] of Object.entries(visible)) {
+        Object.defineProperty(window.visualViewport, name, { get: () => value, configurable: true })
+      }
+      window.visualViewport.dispatchEvent(new Event('resize'))
+    },
+    { height, offsetTop }
+  )
+/** Compte les écouteurs que la page pose sur la partie visible, à partir de maintenant. */
+const countKeyboardListeners = (page) =>
+  page.evaluate(() => {
+    const { visualViewport: viewport } = window
+    window.keyboardListeners = 0
+    for (const [name, step] of [
+      ['addEventListener', 1],
+      ['removeEventListener', -1]
+    ]) {
+      const real = viewport[name].bind(viewport)
+      viewport[name] = (...args) => {
+        window.keyboardListeners += step
+        real(...args)
+      }
+    }
+  })
+const keyboardListeners = (page) => page.evaluate(() => window.keyboardListeners)
+const between = (box, top, bottom) => box.y >= top - 0.5 && box.y + box.height <= bottom + 0.5
+
+for (const [size, height] of [
+  [SIZES[0], 330],
+  [PHONE, 440],
+  [SIZES[3], 170]
+]) {
+  scenario('menu, retour, clavier ouvert', { ...idle, size }, async ({ page }) => {
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    await countKeyboardListeners(page)
+    await openFeedback(page)
+    const text = page.getByRole('textbox', { name: 'Ton retour' })
+    const send = button(page, 'Envoyer le retour')
+    await text.click()
+    const offsetTop = 60
+    await openKeyboard(page, { height, offsetTop })
+    await page.waitForTimeout(320)
+    const [panel, field] = [await sheet(page).boundingBox(), await text.boundingBox()]
+    check(
+      'la feuille tient au-dessus du clavier',
+      between(panel, offsetTop, offsetTop + height),
+      `${panel.y} à ${panel.y + panel.height}`
+    )
+    check(
+      'le champ touché se voit',
+      field.y < offsetTop + height - 40 && field.y + field.height > panel.y + 40,
+      `${field.y} à ${field.y + field.height}`
+    )
+    await page.locator('[data-sheet-body]').evaluate((el) => (el.scrollTop = el.scrollHeight))
+    const box = await send.boundingBox()
+    check(
+      'le bouton d’envoi aussi',
+      between(box, panel.y, offsetTop + height),
+      `${box.y} à ${box.y + box.height}`
+    )
+    await capture(page, 'retour-clavier')
+    check('la page écoute le clavier', (await keyboardListeners(page)) > 0)
+    await button(sheet(page), 'Fermer').click()
+    await vanishes(sheet(page))
+    check('fermée, elle n’écoute plus', (await keyboardListeners(page)) === 0)
+  })
+
+  scenario('télécommande, au-dessus du clavier', { size }, async ({ page }) => {
+    await page.getByText('En lecture sur la TV').waitFor()
+    await countKeyboardListeners(page)
+    await openRemote(page)
+    await button(page, 'Clavier').tap()
+    const send = button(page, 'Envoyer')
+    await send.waitFor()
+    await openKeyboard(page, { height, offsetTop: 150 })
+    await page.waitForTimeout(50)
+    const box = await send.boundingBox()
+    check(
+      'le bouton d’envoi se voit',
+      between(box, 150, 150 + height),
+      `${box.y} à ${box.y + box.height}`
+    )
+    await capture(page, 'telecommande-clavier-ouvert')
+    check('la page écoute le clavier', (await keyboardListeners(page)) > 0)
+    await button(page, 'Fermer').click()
+    await page.getByText('En lecture sur la TV').waitFor()
+    check('quittée, la page n’écoute plus', (await keyboardListeners(page)) === 0)
+  })
+}
+
 scenario('recherche, clavier ouvert', idle, async ({ page }) => {
   await openSearch(page)
   await field(page).fill('marée')
   await page.getByRole('heading', { name: 'Séries' }).waitFor()
-  // Le navigateur d'essai n'a pas de clavier : on réduit la partie visible.
-  await page.evaluate(() => {
-    Object.defineProperty(window.visualViewport, 'height', { get: () => 440, configurable: true })
-    window.visualViewport.dispatchEvent(new Event('resize'))
-  })
+  await openKeyboard(page, { height: 440 })
   const box = await field(page).boundingBox()
   check('le champ reste au-dessus du clavier', box.y + box.height <= 440, `${box.y + box.height}`)
   const main = await page.locator('main').boundingBox()

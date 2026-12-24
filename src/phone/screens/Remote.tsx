@@ -41,6 +41,7 @@ import { IconBack, IconKeyboard, IconMore, IconPhone, IconSwap } from '../ui/ico
 import { Pad } from '../ui/Pad'
 import { ScreenIcon } from '../ui/ScreenIcon'
 import { Slider } from '../ui/Slider'
+import { useAboveKeyboard } from '../ui/useAboveKeyboard'
 import { useAsked } from '../ui/useAsked'
 import { useNavKeys } from '../ui/useNavKeys'
 import { RemoteKeyboard } from './RemoteKeyboard'
@@ -62,12 +63,13 @@ export function Remote(): ReactElement {
   const { openSheet } = useNav()
   const keys = useNavKeys(screen, enabled)
   const [typing, setTyping] = useState(false)
+  const style = useAboveKeyboard()
   /** Ce qui est en cours : un autre titre ou un autre écran repart de zéro. */
   const id = playing && 'payload' in playing ? playing.payload?.id : undefined
   const subject = `${screen}:${id ?? ''}:${playing?.title ?? ''}`
 
   return (
-    <Frame top={<RemoteHeader screen={screen} />} fill>
+    <Frame top={<RemoteHeader screen={screen} />} style={style} fill>
       <div className="mx-auto flex w-full max-w-[560px] flex-1 flex-col justify-evenly gap-2.5 px-5 short:grid short:max-w-[860px] short:grid-cols-2 short:content-start short:gap-x-5">
         <div className="flex flex-col gap-2.5 short:col-start-1">
           {typing ? (

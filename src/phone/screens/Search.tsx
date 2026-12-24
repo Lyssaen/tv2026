@@ -2,14 +2,7 @@
  * La recherche : le champ reste au-dessus du clavier, les résultats sont rangés
  * par type. Le texte, la portée et les résultats restent en revenant d'une fiche.
  */
-import {
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type ReactElement,
-  type ReactNode
-} from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import type {
   CatalogItem,
   ChannelItem,
@@ -51,6 +44,7 @@ import { Block, Rail } from '../ui/Rail'
 import { Empty, ErrorState } from '../ui/States'
 import { TitleCard, TitleGrid } from '../ui/TitleCard'
 import { TitleRow } from '../ui/TitleRow'
+import { useAboveKeyboard } from '../ui/useAboveKeyboard'
 import { chooseLiveTab } from './Live'
 import { setGuideQuery } from './Guide'
 
@@ -68,28 +62,6 @@ const recent = recentSearches({
   ...browserStorage,
   removeItem: (key) => localStorage.removeItem(key)
 })
-
-/** La partie de l'écran que le clavier laisse : iOS ne réduit pas la page. */
-function useAboveKeyboard(): CSSProperties | undefined {
-  const [style, setStyle] = useState<CSSProperties>()
-  useEffect(() => {
-    const viewport = window.visualViewport
-    if (!viewport) return
-    const update = (): void => {
-      // Zoomé, l'écran visible n'est pas la place laissée par le clavier.
-      if (viewport.scale > 1.01) return setStyle(undefined)
-      setStyle({ height: viewport.height, transform: `translateY(${viewport.offsetTop}px)` })
-    }
-    update()
-    viewport.addEventListener('resize', update)
-    viewport.addEventListener('scroll', update)
-    return () => {
-      viewport.removeEventListener('resize', update)
-      viewport.removeEventListener('scroll', update)
-    }
-  }, [])
-  return style
-}
 
 type Change = (patch: Partial<Omit<Visit, 'search'>>) => void
 

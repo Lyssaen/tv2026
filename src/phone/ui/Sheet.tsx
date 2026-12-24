@@ -11,6 +11,7 @@ import { cn } from '@renderer/components/ui/cn'
 import { useNav, type SheetName } from '../lib/nav'
 import { IconButton } from './Button'
 import { ToastMessage } from './Toast'
+import { useAboveKeyboard } from './useAboveKeyboard'
 
 /**
  * Ce qui entoure la feuille ouverte, et reste en place quand une autre la
@@ -48,6 +49,7 @@ export function Sheet({
   children: ReactNode
 }): ReactElement {
   const { back } = useNav()
+  const style = useAboveKeyboard()
   const panel = useRef<HTMLDivElement>(null)
   /** Le doigt qui tient la feuille ; les autres ne comptent pas. */
   const drag = useRef<{ pointerId: number; from: number } | null>(null)
@@ -88,7 +90,7 @@ export function Sheet({
 
   const titleId = `sheet-${name}`
   return (
-    <div className="fixed inset-0 z-20 flex items-end justify-center">
+    <div className="fixed inset-0 z-20 flex items-end justify-center" style={style}>
       <div
         data-backdrop
         onClick={back}
@@ -100,7 +102,7 @@ export function Sheet({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="sheet-in relative flex max-h-[calc(100dvh-108px-env(safe-area-inset-top))] w-full max-w-[560px] flex-col rounded-t-[28px] bg-surface-raised outline-none"
+        className="sheet-in relative flex max-h-[max(calc(100%-108px-env(safe-area-inset-top)),min(100%,170px))] w-full max-w-[560px] flex-col rounded-t-[28px] bg-surface-raised outline-none"
       >
         <div
           onPointerDown={onDown}
