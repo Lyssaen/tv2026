@@ -23,10 +23,7 @@ export interface PendingLaunch {
 
 export interface PhoneStoreState {
   connected: boolean
-  /**
-   * La dernière réponse de `/api/state`. Ses champs `player`, `tizen` et
-   * `refresh` vieillissent : lire `player`, `tv` et `refresh` ci-dessous.
-   */
+  /** La dernière réponse de `/api/state`, `player`, `tizen` et `refresh` suivant le direct. */
   server: PhoneState | null
   tv: TvStatus | null
   player: PlayerStatus | null
@@ -92,14 +89,25 @@ function settlePending(): void {
   }
 }
 
+/** Compte les nouvelles du direct : une lecture partie avant ne les écrase pas. */
+const liveCount = { player: 0, tv: 0, refresh: 0 }
+
+/** `server` reste d'accord avec le champ que le direct vient de changer. */
+function mirror(patch: Partial<PhoneState>): PhoneState | null {
+  return state.server && { ...state.server, ...patch }
+}
+
 export function applyPlayer(player: PlayerStatus): void {
-  phoneStore.set({ player })
+  liveCount.player++
+  phoneStore.set({ player, server: mirror({ player }) })
   settlePending()
 }
 
 export function applyTv(tv: TvStatus): void {
+  liveCount.tv++
   phoneStore.set({
     tv,
+    server: mirror({ tizen: tv }),
     target: targetAfterTvOnline(state.target, Boolean(state.tv?.online), tv.online)
   })
   settlePending()
@@ -107,14 +115,16 @@ export function applyTv(tv: TvStatus): void {
 
 /** La fin d'une mise à jour des catalogues suivie à l'écran est annoncée. */
 export function applyRefresh(refresh: RefreshState): void {
+  liveCount.refresh++
   const ended = Boolean(state.refresh?.running) && !refresh.running
-  phoneStore.set({ refresh })
+  phoneStore.set({ refresh, server: mirror({ refresh }) })
   const message = refresh.summary || refresh.error
   if (ended && message) phoneStore.set({ toast: message })
 }
 
-function applyState(server: PhoneState): void {
-  const { connections, defaultSourceScope } = server
+/** Range une réponse de `/api/state`, sauf ce que le direct a changé depuis son départ. */
+function applyState(snapshot: PhoneState, sentAt: typeof liveCount): void {
+  const { connections, defaultSourceScope } = snapshot
   let sourceScope = state.sourceScope
   if (!state.server) {
     sourceScope = defaultSourceScope === 'mix' ? 'mix' : 'master'
@@ -125,27 +135,64 @@ function applyState(server: PhoneState): void {
   ) {
     sourceScope = 'master'
   }
+  const newer = <T>(key: keyof typeof liveCount, live: T | null, read: T): T =>
+    liveCount[key] === sentAt[key] ? read : (live ?? read)
+  const player = newer('player', state.player, snapshot.player)
+  const tv = newer('tv', state.tv, snapshot.tizen)
+  const refresh = newer('refresh', state.refresh, snapshot.refresh)
   phoneStore.set({
+    connected: true,
     // Le dernier titre lancé sur le PC reste connu après son arrêt.
-    server: { ...server, pcPayload: server.pcPayload ?? state.server?.pcPayload ?? null },
-    refresh: server.refresh,
+    server: {
+      ...snapshot,
+      player,
+      tizen: tv,
+      refresh,
+      pcPayload: snapshot.pcPayload ?? state.server?.pcPayload ?? null
+    },
+    player,
+    tv,
+    refresh,
+    target: targetAfterTvOnline(state.target, Boolean(state.tv?.online), tv.online),
     sourceScope
   })
-  applyPlayer(server.player)
-  applyTv(server.tizen)
+  settlePending()
+}
+
+async function readState(): Promise<void> {
+  const sentAt = { ...liveCount }
+  let snapshot: PhoneState
+  try {
+    snapshot = await api.get<PhoneState>('/api/state')
+  } catch (e) {
+    phoneStore.set({ toast: (e as Error).message })
+    return
+  }
+  applyState(snapshot, sentAt)
 }
 
 let loading: Promise<void> | null = null
+let stale = false
 
-/** Relit `/api/state`. Les demandes simultanées partagent la même lecture. */
+/**
+ * Relit `/api/state`. Demandé pendant une lecture, il en relance une ensuite :
+ * la promesse rendue n'aboutit qu'après elle.
+ */
 export function loadState(): Promise<void> {
-  loading ??= api
-    .get<PhoneState>('/api/state')
-    .then(applyState)
-    .catch((e: unknown) => phoneStore.set({ toast: (e as Error).message }))
-    .finally(() => {
+  if (loading) {
+    stale = true
+    return loading
+  }
+  loading = (async () => {
+    try {
+      do {
+        stale = false
+        await readState()
+      } while (stale)
+    } finally {
       loading = null
-    })
+    }
+  })()
   return loading
 }
 

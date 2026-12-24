@@ -26,7 +26,26 @@ export interface RequestOptions {
 
 export type Params = Record<string, string | string[]>
 
+const RELOAD_KEY = 'tv2026_reload_401'
+const RELOAD_GAP_MS = 60_000
+
 let reloading = false
+
+/**
+ * La page rechargée affiche l'appairage. Une seule fois par minute : une page
+ * servie alors que l'API refuse tournerait sinon en boucle.
+ */
+function reloadForPairing(): void {
+  if (reloading) return
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(RELOAD_KEY)) < RELOAD_GAP_MS) return
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
+  } catch {
+    // Stockage bloqué : on recharge sans mémoire des fois d'avant.
+  }
+  reloading = true
+  location.reload()
+}
 
 async function request<T>(path: string, init: RequestInit, opts: RequestOptions): Promise<T> {
   const { signal } = opts
@@ -48,11 +67,7 @@ async function request<T>(path: string, init: RequestInit, opts: RequestOptions)
       signal: controller.signal
     })
     if (response.status === 401) {
-      // La page rechargée affiche l'appairage.
-      if (!reloading) {
-        reloading = true
-        location.reload()
-      }
+      reloadForPairing()
       throw new ApiError('Appairage requis', 401)
     }
     const data: unknown = await response.json().catch((e: unknown) => {

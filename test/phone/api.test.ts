@@ -7,6 +7,7 @@ const TIMEOUT = 'Délai dépassé. Vérifie le Wi-Fi et que TV2026 est ouvert.'
 
 const fetchMock = vi.fn()
 const reload = vi.fn()
+let session: Map<string, string>
 let mod: Api
 
 const reply = (status: number, body: unknown): Response =>
@@ -23,7 +24,13 @@ const hang = (_url: string, init: RequestInit): Promise<Response> =>
 beforeEach(async () => {
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
+  reload.mockClear()
   vi.stubGlobal('location', { reload })
+  session = new Map()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (k: string) => session.get(k) ?? null,
+    setItem: (k: string, v: string) => void session.set(k, v)
+  })
   vi.resetModules()
   mod = await import('@phone/lib/api')
 })
@@ -115,6 +122,38 @@ describe('api', () => {
     for (let i = 0; i < 3; i++) {
       await expect(mod.api.get('/api/state')).rejects.toMatchObject({ status: 401 })
     }
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  /** La page rechargée : modules neufs, même `sessionStorage`. */
+  const reloadedPage = async (): Promise<Api> => {
+    vi.resetModules()
+    return import('@phone/lib/api')
+  }
+  const refused = async (page: Api): Promise<void> => {
+    await expect(page.api.get('/api/state')).rejects.toMatchObject({ status: 401 })
+  }
+
+  it('ne recharge pas en boucle une page que l’API refuse', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async () => reply(401, {}))
+    await refused(mod)
+    const again = await reloadedPage()
+    await refused(again)
+    expect(reload).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(60_000)
+    await refused(again)
+    expect(reload).toHaveBeenCalledTimes(2)
+  })
+
+  it('recharge quand même si le stockage de session est bloqué', async () => {
+    const blocked = (): never => {
+      throw new Error('SecurityError')
+    }
+    vi.stubGlobal('sessionStorage', { getItem: blocked, setItem: blocked })
+    fetchMock.mockImplementation(async () => reply(401, {}))
+    await refused(mod)
+    await refused(mod)
     expect(reload).toHaveBeenCalledTimes(1)
   })
 })

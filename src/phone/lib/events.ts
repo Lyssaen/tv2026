@@ -11,6 +11,8 @@ const CLOSED = 2
 const CHECK_MS = 10_000
 const SILENCE_MS = 40_000
 const WAKE_SILENCE_MS = 25_000
+/** `visibilitychange`, `pageshow` et `online` arrivent souvent ensemble. */
+const FRESH_MS = 1_000
 
 /** Ce qu'on utilise d'un `EventSource`. */
 export interface EventSourceLike {
@@ -33,13 +35,15 @@ export function startEvents({ createSource, now, onReconnect, isHidden }: Events
   wake(): void
 } {
   let source: EventSourceLike
+  let createdAt = 0
   let lastActivity = 0
   let stopped = false
 
   const connect = (): void => {
     const next = createSource('/events')
     source = next
-    lastActivity = now()
+    createdAt = now()
+    lastActivity = createdAt
 
     const listen = <T>(type: string, apply?: (data: T) => void): void => {
       next.addEventListener(type, (event) => {
@@ -86,6 +90,7 @@ export function startEvents({ createSource, now, onReconnect, isHidden }: Events
     },
     wake(): void {
       if (stopped || isHidden?.()) return
+      if (source.readyState !== CLOSED && now() - createdAt < FRESH_MS) return
       if (source.readyState !== OPEN || now() - lastActivity > WAKE_SILENCE_MS) reconnect()
     }
   }

@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startEvents } from '@phone/lib/events'
-import { createSelection, initialState, loadState, phoneStore } from '@phone/lib/store'
+import {
+  applyPlayer,
+  applyRefresh,
+  applyTv,
+  createSelection,
+  initialState,
+  loadState,
+  phoneStore
+} from '@phone/lib/store'
 
 class FakeSource {
   readyState = 0
@@ -95,10 +103,30 @@ describe('événements en direct', () => {
     const events = start()
     last().emit('open')
     last().readyState = 0
+    clock += 2_000
     hidden = true
     events.wake()
     expect(createSource).toHaveBeenCalledTimes(1)
     hidden = false
+    events.wake()
+    expect(createSource).toHaveBeenCalledTimes(2)
+    events.stop()
+  })
+
+  it('ne remplace le flux qu’une fois quand les réveils arrivent ensemble', () => {
+    const events = start()
+    clock += 26_000
+    events.wake()
+    events.wake()
+    events.wake()
+    expect(createSource).toHaveBeenCalledTimes(2)
+    expect(onReconnect).toHaveBeenCalledTimes(1)
+    events.stop()
+  })
+
+  it('remplace même un flux tout neuf s’il est fermé', () => {
+    const events = start()
+    last().readyState = 2
     events.wake()
     expect(createSource).toHaveBeenCalledTimes(2)
     events.stop()
@@ -227,11 +255,11 @@ describe('état', () => {
     expect(phoneStore.get().pending).toBeNull()
   })
 
-  it('lit /api/state une seule fois pour des demandes simultanées', async () => {
+  it('coûte au plus deux lectures pour des demandes simultanées', async () => {
     const fetchMock = answer(server())
     vi.stubGlobal('fetch', fetchMock)
-    await Promise.all([loadState(), loadState()])
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await Promise.all([loadState(), loadState(), loadState()])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(phoneStore.get()).toMatchObject({ player: playing, sourceScope: 'mix' })
     expect(phoneStore.get().server?.connections).toHaveLength(1)
   })
@@ -275,5 +303,112 @@ describe('état', () => {
     phoneStore.set({ connected: false })
     expect(listener).toHaveBeenCalledTimes(1)
     unsubscribe()
+  })
+
+  /** Un `fetch` dont le test choisit quand et quoi il répond. */
+  const deferred = () => {
+    const calls: { ok(body: unknown): void; fail(): void }[] = []
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve, reject) => {
+          calls.push({
+            ok: (body) => resolve(new Response(JSON.stringify(body), { status: 200 })),
+            fail: () => reject(new TypeError('fetch failed'))
+          })
+        })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    return { calls, fetchMock }
+  }
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+
+  it('un événement arrivé pendant la lecture l’emporte sur elle', async () => {
+    const { calls } = deferred()
+    const done = loadState()
+    applyPlayer({ ...playing, state: 'paused' } as never)
+    applyTv(tv(true) as never)
+    applyRefresh(refresh(false, 'Fini.') as never)
+    calls[0]!.ok(server({ refresh: refresh(true, null) }))
+    await done
+    const { player, tv: seen, refresh: update, target, server: snapshot } = phoneStore.get()
+    expect(player).toMatchObject({ state: 'paused' })
+    expect(seen).toMatchObject({ online: true })
+    expect(update).toMatchObject({ running: false })
+    expect(target.screen).toBe('samsung')
+    expect(snapshot).toMatchObject({
+      player: { state: 'paused' },
+      tizen: { online: true },
+      refresh: { running: false },
+      connections: [{ id: 'b' }]
+    })
+  })
+
+  it('n’écarte que le champ qui a bougé', async () => {
+    const { calls } = deferred()
+    const done = loadState()
+    applyTv(tv(true) as never)
+    calls[0]!.ok(server())
+    await done
+    expect(phoneStore.get()).toMatchObject({ player: playing, tv: { online: true } })
+  })
+
+  it('tient `server` à jour avec le direct', async () => {
+    vi.stubGlobal('fetch', answer(server()))
+    await loadState()
+    applyPlayer({ ...playing, state: 'paused' } as never)
+    applyTv(tv(true) as never)
+    applyRefresh(refresh(true, null) as never)
+    expect(phoneStore.get().server).toMatchObject({
+      player: { state: 'paused' },
+      tizen: { online: true },
+      refresh: { running: true }
+    })
+  })
+
+  it('relit une fois de plus quand on redemande pendant une lecture', async () => {
+    const { calls, fetchMock } = deferred()
+    const first = loadState()
+    const resolved = vi.fn()
+    void loadState().then(resolved)
+    void loadState()
+    calls[0]!.ok(server())
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(resolved).not.toHaveBeenCalled()
+    calls[1]!.ok(server({ defaultSourceScope: 'master', connections: [{ id: 'c' }] }))
+    await first
+    await settle()
+    expect(resolved).toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(phoneStore.get().server?.connections).toEqual([{ id: 'c' }])
+  })
+
+  it('relit aussi après un échec', async () => {
+    const { calls, fetchMock } = deferred()
+    const first = loadState()
+    void loadState()
+    calls[0]!.fail()
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    calls[1]!.ok(server())
+    await first
+    expect(phoneStore.get().player).toMatchObject(playing)
+  })
+
+  it('une lecture réussie rétablit la connexion', async () => {
+    phoneStore.set({ connected: false })
+    vi.stubGlobal('fetch', answer(server()))
+    await loadState()
+    expect(phoneStore.get().connected).toBe(true)
+  })
+
+  it('ne déguise pas en message une erreur venue de la page', async () => {
+    const unsubscribe = phoneStore.subscribe(() => {
+      throw new Error('boom in subscriber')
+    })
+    vi.stubGlobal('fetch', answer(server()))
+    await expect(loadState()).rejects.toThrow('boom in subscriber')
+    unsubscribe()
+    expect(phoneStore.get().toast).toBeNull()
   })
 })
