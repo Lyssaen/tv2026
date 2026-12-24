@@ -157,6 +157,20 @@ describe('retour', () => {
   })
 })
 
+describe('retour sans réponse du PC', () => {
+  it('dit qu’il est peut-être parti', async () => {
+    vi.spyOn(api, 'post').mockRejectedValue(new ApiError('PC injoignable.', 0))
+    editFeedback({ message: 'Le son est décalé' })
+    await sendFeedback()
+    expect(feedback().result).toEqual({
+      kind: 'error',
+      message:
+        'Le PC n’a pas répondu. Ton retour est peut-être parti : vérifie avant de le renvoyer. Ton texte est gardé.'
+    })
+    expect(phoneStore.get().toast).toContain('peut-être parti')
+  })
+})
+
 describe('alimentation', () => {
   it('le premier appui arme, un double appui ne confirme pas, l’attente désarme', () => {
     expect(confirmTap(null, 'shutdown', 1000)).toBe('arm')
@@ -188,6 +202,21 @@ describe('alimentation', () => {
     await sendPower('sleep')
     vi.advanceTimersByTime(60_000)
     expect(phoneStore.get().power).toBeNull()
+  })
+
+  it('n’envoie pas un second ordre tant que le premier est en route ou accepté', async () => {
+    let answer!: (value: unknown) => void
+    const post = vi
+      .spyOn(api, 'post')
+      .mockReturnValue(new Promise((resolve) => (answer = resolve)) as never)
+    const first = sendPower('sleep')
+    expect(phoneStore.get().powerSending).toBe(true)
+    await expect(sendPower('shutdown')).resolves.toBe(false)
+    answer({ ok: true })
+    await expect(first).resolves.toBe(true)
+    expect(phoneStore.get().powerSending).toBe(false)
+    await expect(sendPower('shutdown')).resolves.toBe(false)
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it('refusée, elle le dit et ne retient rien', async () => {

@@ -29,6 +29,17 @@ export function progressUpdate(
   return { positionSecs: Math.floor(positionSecs), watched: false }
 }
 
+/**
+ * Progress of a library file: under its source, else the row stored without
+ * one (files of unknown source, and positions saved before the source was kept).
+ */
+export function fileProgress(
+  read: (sourceId?: string) => WatchProgress | null | undefined,
+  sourceId?: string
+): WatchProgress | undefined {
+  return (sourceId ? read(sourceId) : null) ?? read(undefined) ?? undefined
+}
+
 /** Position to resume from, or null to start from the beginning. */
 export function resumeStart(progress: WatchProgress | null | undefined): number | null {
   if (!progress || progress.watched || progress.positionSecs < RESUME_MIN_SECS) return null

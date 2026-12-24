@@ -51,6 +51,8 @@ export interface PhoneStoreState {
   refreshSending: boolean
   /** L'ordre d'alimentation accepté par le PC ; `lost` : depuis, il ne répond plus. */
   power: { action: PowerAction; lost: boolean } | null
+  /** Un ordre d'alimentation est en route. */
+  powerSending: boolean
   target: Target
   sourceScope: string
   pending: PendingLaunch | null
@@ -77,6 +79,7 @@ export function initialState(): PhoneStoreState {
     refresh: null,
     refreshSending: false,
     power: null,
+    powerSending: false,
     target: readTarget(browserStorage, Date.now()),
     sourceScope: 'master',
     pending: null,

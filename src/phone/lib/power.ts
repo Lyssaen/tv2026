@@ -25,12 +25,19 @@ export function confirmTap(
   return now - armed.at < MIN_CONFIRM_MS ? 'ignore' : 'send'
 }
 
-/** Envoie une fois, sans jamais réessayer. Rend `false`, message affiché, si ça échoue. */
+/**
+ * Envoie une fois, sans jamais réessayer, et rien tant qu'un ordre est en route ou
+ * accepté. Rend `false`, message affiché, si ça échoue.
+ */
 export async function sendPower(action: PowerAction): Promise<boolean> {
+  const { powerSending, power } = phoneStore.get()
+  if (powerSending || power) return false
+  phoneStore.set({ powerSending: true })
   try {
     await api.post('/api/power', { action, confirm: true })
   } catch (e) {
     phoneStore.set({
+      powerSending: false,
       toast: safeMessage(
         e,
         'Le PC n’a pas répondu. La commande est peut-être partie : vérifie avant de recommencer.'
@@ -38,7 +45,7 @@ export async function sendPower(action: PowerAction): Promise<boolean> {
     })
     return false
   }
-  phoneStore.set({ power: { action, lost: false } })
+  phoneStore.set({ powerSending: false, power: { action, lost: false } })
   return true
 }
 

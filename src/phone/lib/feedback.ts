@@ -91,7 +91,10 @@ export async function sendFeedback(): Promise<void> {
   } catch (e) {
     result = {
       kind: 'error',
-      message: safeMessage(e, 'Le retour n’est pas parti. Ton texte est gardé : réessaie.')
+      message: safeMessage(
+        e,
+        'Le PC n’a pas répondu. Ton retour est peut-être parti : vérifie avant de le renvoyer. Ton texte est gardé.'
+      )
     }
   }
   // Seulement ce qui est arrivé : ce qu'on a écrit pendant l'envoi reste.
@@ -102,8 +105,7 @@ export async function sendFeedback(): Promise<void> {
     ...(result.kind === 'sent' && unchanged ? { title: '', message: '' } : {})
   })
   if (nav.current().sheet?.name !== 'feedback') {
-    phoneStore.set({
-      toast: result.kind === 'sent' ? 'Retour envoyé, merci !' : 'Le retour n’est pas parti.'
-    })
+    const failed = result.kind === 'error' ? result.message : 'Le retour n’est pas parti.'
+    phoneStore.set({ toast: result.kind === 'sent' ? 'Retour envoyé, merci !' : failed })
   }
 }

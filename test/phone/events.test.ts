@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startEvents } from '@phone/lib/events'
+import { reconnectNow, startEvents } from '@phone/lib/events'
 import {
   applyPlayer,
   applyRefresh,
@@ -87,6 +87,18 @@ describe('événements en direct', () => {
     expect(onReconnect).toHaveBeenCalledTimes(1)
     expect(sources[0]!.closed).toBe(true)
     events.stop()
+  })
+
+  it('« Réessayer » remplace le flux tout de suite, même récent', () => {
+    const events = start()
+    last().emit('open')
+    reconnectNow()
+    expect(createSource).toHaveBeenCalledTimes(2)
+    expect(onReconnect).toHaveBeenCalledTimes(1)
+    expect(sources[0]!.closed).toBe(true)
+    events.stop()
+    reconnectNow()
+    expect(createSource).toHaveBeenCalledTimes(2)
   })
 
   it('ne se reconnecte pas pour un aller-retour de 5 s', () => {

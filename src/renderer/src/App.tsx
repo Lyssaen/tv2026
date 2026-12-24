@@ -308,10 +308,11 @@ function AppShell(): ReactElement {
       const streamId = progressKind && item.streamId != null ? item.streamId : undefined
       const startSecs =
         progressKind && streamId !== undefined
-          ? (resumeStart(progress.get(progressKind, streamId)) ?? undefined)
+          ? (resumeStart(progress.ofFile(progressKind, item)) ?? undefined)
           : undefined
       setPlayRequest({
         kind: 'local',
+        sourceId: item.sourceId,
         libraryId: item.id,
         mediaKind: progressKind ?? 'movie',
         streamId,

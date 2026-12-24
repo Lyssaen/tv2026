@@ -1,5 +1,5 @@
 /** Quitter TV2026, mettre le PC en veille ou l'éteindre : toujours en deux appuis. */
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { cn } from '@renderer/components/ui/cn'
 import { IconPower } from '@renderer/components/ui/icons'
 import { useNav } from '../lib/nav'
@@ -36,8 +36,8 @@ export function PowerSheet(): ReactElement {
   const canPowerOff = usePhone((s) => s.server?.canPowerOff === true)
   /** Perdu avec la feuille : la quitter annule la confirmation. */
   const [armed, setArmed] = useState<Armed | null>(null)
-  const [sending, setSending] = useState(false)
-  const busy = useRef(false)
+  /** En route ou accepté : pas de second ordre, même la feuille rouverte. */
+  const ordered = usePhone((s) => s.powerSending || s.power !== null)
 
   useEffect(() => {
     if (!armed) return
@@ -53,16 +53,11 @@ export function PowerSheet(): ReactElement {
   }, [armed])
 
   const tap = (action: PowerAction): void => {
-    if (busy.current) return
     const step = confirmTap(armed, action, Date.now())
     if (step === 'arm') setArmed({ action, at: Date.now() })
     if (step !== 'send') return
-    busy.current = true
-    setSending(true)
     setArmed(null)
     void sendPower(action).then((sent) => {
-      busy.current = false
-      setSending(false)
       if (sent && current().sheet?.name === 'power') back()
     })
   }
@@ -77,7 +72,7 @@ export function PowerSheet(): ReactElement {
               <button
                 key={action}
                 type="button"
-                disabled={!connected || sending}
+                disabled={!connected || ordered}
                 onClick={() => tap(action)}
                 className={cn(
                   'flex min-h-16 w-full items-center gap-3.5 px-5 py-2 text-left -outline-offset-3! disabled:opacity-60',

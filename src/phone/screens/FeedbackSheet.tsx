@@ -81,10 +81,15 @@ export function FeedbackSheet(): ReactElement {
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold">Joindre le journal du PC</span>
             <span id="feedback-logs" className="block text-[13px] text-gray-400">
-              Ses 30 dernières lignes aident à comprendre la panne, sans identifiants ni adresses.
+              Ses 30 dernières lignes, sans identifiants ni liens web ; des noms de fichiers, des
+              titres et des adresses locales peuvent y rester.
             </span>
           </span>
         </label>
+        <p className="text-[13px] text-gray-400">
+          Ton retour, avec la version de TV2026 et du système, sera publié dans un ticket GitHub du
+          projet.
+        </p>
         {result && <Result result={result} />}
         <Button type="submit" disabled={sending} className="flex-none">
           {sending ? 'Envoi en cours…' : 'Envoyer le retour'}

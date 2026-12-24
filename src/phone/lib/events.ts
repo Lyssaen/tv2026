@@ -30,6 +30,9 @@ export interface EventsDeps {
   isHidden?(): boolean
 }
 
+/** Refait le flux tout de suite, à la demande (« Réessayer »). */
+export let reconnectNow: () => void = () => {}
+
 export function startEvents({ createSource, now, onReconnect, isHidden }: EventsDeps): {
   stop(): void
   wake(): void
@@ -77,6 +80,9 @@ export function startEvents({ createSource, now, onReconnect, isHidden }: Events
   }
 
   connect()
+  reconnectNow = () => {
+    if (!stopped) reconnect()
+  }
   const timer = setInterval(() => {
     if (isHidden?.()) return
     if (source.readyState === CLOSED || now() - lastActivity > SILENCE_MS) reconnect()

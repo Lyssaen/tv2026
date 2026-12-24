@@ -6,6 +6,7 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react'
+import { reconnectNow } from '../lib/events'
 import { useNav } from '../lib/nav'
 import { powerMessage } from '../lib/power'
 import { usePhone } from '../lib/store'
@@ -78,9 +79,16 @@ export function Frame({
             </p>
           ) : (
             !connected && (
-              <p className="mx-4 mb-2 rounded-xl bg-red-800 px-4 py-2 text-sm font-semibold text-red-50">
-                PC injoignable. Nouvelle tentative…
-              </p>
+              <div className="mx-4 mb-2 flex items-center gap-3 rounded-xl bg-red-800 pl-4 text-sm font-semibold text-red-50">
+                <p className="min-w-0 flex-1 py-2">PC injoignable. Nouvelle tentative…</p>
+                <button
+                  type="button"
+                  onClick={() => reconnectNow()}
+                  className="min-h-11 flex-none rounded-xl px-4 font-bold underline -outline-offset-3!"
+                >
+                  Réessayer
+                </button>
+              </div>
             )
           )}
         </div>

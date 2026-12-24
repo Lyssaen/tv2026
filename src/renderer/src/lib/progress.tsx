@@ -15,7 +15,7 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react'
-import { DEFAULT_SOURCE_ID, resumeStart } from '@shared/index'
+import { DEFAULT_SOURCE_ID, fileProgress, resumeStart } from '@shared/index'
 import type { ProgressKind, SetWatchedRequest, WatchProgress } from '@shared/index'
 import { api, describeError, unwrap } from './ipc'
 
@@ -26,6 +26,11 @@ export const RECENT_CATEGORY_ID = '__recent__'
 interface ProgressContextValue {
   /** Progress of one item, if it was ever played. */
   get: (kind: ProgressKind, itemId: number, sourceId?: string) => WatchProgress | undefined
+  /** Progress of a library file (by its stream id and the source it comes from). */
+  ofFile: (
+    kind: ProgressKind,
+    file: { streamId: number | null; sourceId?: string }
+  ) => WatchProgress | undefined
   /** Started but not finished, most recent first ("Reprendre"). */
   inProgress: (kind: 'movie' | 'series') => WatchProgress[]
   /** Recently watched live channels, most recent first. */
@@ -64,6 +69,10 @@ export function ProgressProvider({ children }: { children: ReactNode }): ReactEl
   const value = useMemo<ProgressContextValue>(
     () => ({
       get: (kind, itemId, sourceId) => byKey.get(keyOf(kind, itemId, sourceId)),
+      ofFile: (kind, { streamId, sourceId }) =>
+        streamId == null
+          ? undefined
+          : fileProgress((s) => byKey.get(keyOf(kind, streamId, s)), sourceId),
       inProgress: (kind) => rows.filter((r) => r.kind === kind && resumeStart(r) != null),
       recentChannels: rows.filter((r) => r.kind === 'live'),
       clear: async (kind, itemId, sourceId) => {

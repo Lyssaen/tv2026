@@ -953,7 +953,16 @@ scenario('PC injoignable', { allowErrors: /ERR_|Failed to load/ }, async ({ page
   await fixture.pause()
   check('le bandeau s’affiche', await appears(banner))
   await expectSoundLayout(page, 'pc-injoignable')
+  const tries = gets(fixture, '/api/state').length
+  const retry = button(page, 'Réessayer')
+  const { height } = await retry.boundingBox()
+  check('« Réessayer » se touche', height >= 44, String(height))
   await fixture.resume()
+  await retry.click()
+  check(
+    '« Réessayer » relit le PC tout de suite',
+    await received(() => gets(fixture, '/api/state').length > tries)
+  )
   check('il part au retour du PC', await vanishes(banner))
 })
 
@@ -3018,9 +3027,31 @@ scenario('menu, actualiser', idle, async ({ page, fixture }) => {
   check('… avec les nouveautés', await appears(page.getByRole('button', { name: /^Nouveauté 1/ })))
 })
 
+scenario('mise à jour finie, les pages se relisent', idle, async ({ page, fixture }) => {
+  const reread = async (label, path) => {
+    fixture.setRefresh({ running: true, target: 'all', step: 'Mise à jour…', finishedAt: null })
+    await page.waitForTimeout(300)
+    const before = gets(fixture, path).length
+    fixture.setRefresh({ running: false, step: null, finishedAt: Date.now() })
+    check(label, await received(() => gets(fixture, path).length > before))
+  }
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await reread('l’Accueil', '/api/resume')
+  await openMine(page)
+  await reread('Mes titres', '/api/resume')
+  await card(page, /^Marée noire/).click()
+  await heading(page, 'Marée noire').waitFor()
+  await reread('la fiche', '/api/movie')
+  check('… sans s’effacer', await heading(page, 'Marée noire').isVisible())
+})
+
 scenario('menu, retour', idle, async ({ page, fixture }) => {
   await page.getByRole('heading', { name: 'En direct' }).waitFor()
   await openFeedback(page)
+  check(
+    'on sait avant d’envoyer que ce sera publié',
+    await sheet(page).getByText('sera publié dans un ticket GitHub du projet').isVisible()
+  )
   await message(page).fill('abcd')
   await inSheet(page, 'Envoyer le retour').click()
   check(
@@ -3118,9 +3149,27 @@ scenario(
       'quitter dit ce qu’il coupe',
       await appears(inSheet(page, /^Quitter TV2026.*La TV et ce téléphone perdront l’accès/))
     )
+    await inSheet(page, /^Mettre en veille/).click()
+    const hide = (hidden) =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, 'hidden', { value, configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }, hidden)
+    await hide(true)
+    await hide(false)
+    check(
+      'cacher la page annule',
+      await vanishes(inSheet(page, /^Touche encore/)),
+      JSON.stringify(sent())
+    )
     await inSheet(page, /^Éteindre/).click()
     await page.waitForTimeout(700)
+    const answer = await hold(page, '**/api/power')
     await inSheet(page, /^Touche encore pour éteindre/).click()
+    await closeSheet(page)
+    await openPower(page)
+    check('un ordre en route bloque les boutons', !(await inSheet(page, /^Éteindre/).isEnabled()))
+    answer()
     check(
       'le second appui envoie',
       await received(() => same(sent(), [{ action: 'shutdown', confirm: true }])),

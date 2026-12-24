@@ -1,4 +1,8 @@
-/** Une réponse du PC pour une page, relue quand une lecture commence ou finit. */
+/**
+ * Une réponse du PC pour une page, relue quand une lecture commence ou finit, et
+ * quand une mise à jour du catalogue se termine.
+ */
+import { useState } from 'react'
 import { api, type Params } from './api'
 import { phonePlayer } from './launch'
 import { useResource } from './resource'
@@ -18,9 +22,14 @@ export function usePageData<T>(
   params?: Params | null,
   timeoutMs?: number
 ): ReturnType<typeof useResource<T>> {
-  const stamp = usePhone((s) =>
+  // `null` pendant qu'elle tourne, ignoré : on garde la fin d'avant.
+  const finishedAt = usePhone((s) => s.refresh?.finishedAt ?? null)
+  const [updatedAt, setUpdatedAt] = useState(finishedAt)
+  if (finishedAt !== null && finishedAt !== updatedAt) setUpdatedAt(finishedAt)
+  const playing = usePhone((s) =>
     [s.connected, activeScreens(s), s.tv?.player.title, s.player?.title].join()
   )
+  const stamp = `${playing},${updatedAt}`
   return useResource<T>(
     key,
     params === null

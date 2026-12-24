@@ -23,6 +23,7 @@ import type { StreamTarget } from '../m3u/m3uService'
 import {
   displayName,
   EventChannels,
+  fileProgress,
   isRelayState,
   languageBadgeLabel,
   MPV_KEY_FOR_ACTION,
@@ -70,6 +71,7 @@ import {
   type TvStatus,
   type PlayerStatus,
   type PlayRequest,
+  type ProgressKind,
   type RecoItem,
   type RemoteNavAction,
   type RemotePlaybackActivity,
@@ -1959,12 +1961,21 @@ export class RemoteServer {
         dirs !== undefined &&
         isReadOnlyLibraryPath(i.filePath, dirs.downloadDir, dirs.extraLibraryDirs, deps.platform)
       const progressMap = new Map<string, WatchProgress>()
-      for (const p of deps.listProgress()) progressMap.set(`${p.kind}:${p.itemId}`, p)
+      const bySource = new Map<string, WatchProgress>()
+      for (const p of deps.listProgress()) {
+        progressMap.set(`${p.kind}:${p.itemId}`, p)
+        bySource.set(`${p.kind}:${p.itemId}:${p.sourceId}`, p)
+      }
+      const fileRow = (kind: ProgressKind, i: LibraryItem): WatchProgress | undefined =>
+        i.streamId == null
+          ? undefined
+          : ((i.sourceId ? bySource.get(`${kind}:${i.streamId}:${i.sourceId}`) : undefined) ??
+            progressMap.get(`${kind}:${i.streamId}`))
 
       const movies: LibraryMovie[] = items
         .filter((i) => i.kind === 'movie')
         .map((i) => {
-          const p = i.streamId != null ? progressMap.get(`movie:${i.streamId}`) : undefined
+          const p = fileRow('movie', i)
           return {
             libraryId: i.id,
             streamId: i.streamId,
@@ -2002,7 +2013,7 @@ export class RemoteServer {
         }
         g.totalSizeBytes += i.sizeBytes ?? 0
         if (!g.image && i.image) g.image = img(i.image)
-        const p = i.streamId != null ? progressMap.get(`series:${i.streamId}`) : undefined
+        const p = fileRow('series', i)
         const episode: LibraryEpisode = {
           libraryId: i.id,
           streamId: i.streamId,
@@ -2057,26 +2068,20 @@ export class RemoteServer {
       const watchedSeries = new Set<string>()
       const activeSeries = new Set<string>()
       const items: ResumeItem[] = []
-      // Sans sa série, un épisode ne se relance que par son fichier. La Bibliothèque ne
-      // dit pas la source d'un fichier : un téléchargement la donne, sinon il n'est
-      // proposé qu'à la principale.
+      // Sans sa série, un épisode ne se relance que par son fichier : le plus récent qui
+      // soit lisible parmi ceux de sa source. Un fichier dont aucun téléchargement ne
+      // dit la source n'est proposé qu'à la principale.
       const libraryFileOf = async (episodeId: number, sid?: string): Promise<number | null> => {
-        const downloaded = deps.getCompletedDownloadPath(episodeId, 'series', sid)
-        let entry = downloaded
-          ? deps.listLibrary().find((e) => e.kind === 'episode' && e.filePath === downloaded)
-          : undefined
-        if (!entry && (!sid || sid === deps.getMasterConnectionId?.())) {
-          const found = deps.findLibraryByStream(episodeId, 'episode')
-          const elsewhere = deps
-            .listConnections?.()
-            .some(
-              (c) =>
-                c.id !== sid &&
-                deps.getCompletedDownloadPath(episodeId, 'series', c.id) === found?.filePath
-            )
-          if (found && !elsewhere) entry = found
+        const master = !sid || sid === deps.getMasterConnectionId?.()
+        const files = deps
+          .listLibrary()
+          .filter((e) => e.kind === 'episode' && e.streamId === episodeId)
+        const own = files.filter((e) => e.sourceId === sid)
+        const unknown = master ? files.filter((e) => !e.sourceId) : []
+        for (const e of [...own, ...unknown]) {
+          if (await deps.resolveLibraryFile(e.filePath)) return e.id
         }
-        return entry && (await deps.resolveLibraryFile(entry.filePath)) ? entry.id : null
+        return null
       }
 
       for (const p of allProgress) {
@@ -2941,7 +2946,14 @@ export class RemoteServer {
           const libEntry = deps.getLibraryItem(id)
           if (libEntry?.streamId != null) {
             const pk = libEntry.kind === 'episode' ? 'series' : libEntry.kind === 'movie' ? 'movie' : null
-            if (pk) resumeSecs = resumeStart(deps.getProgress(pk, libEntry.streamId)) ?? 0
+            const streamId = libEntry.streamId
+            if (pk) {
+              const saved = fileProgress(
+                (s) => deps.getProgress(pk, streamId, s),
+                libEntry.sourceId
+              )
+              resumeSecs = resumeStart(saved) ?? 0
+            }
           }
         }
         resumeSecs = this.takeTvStart(deps, { type, id, sourceId }) ?? resumeSecs
@@ -3177,6 +3189,7 @@ export class RemoteServer {
           const entry = deps.getLibraryItem(id)
           if (entry && entry.streamId != null && (entry.kind === 'movie' || entry.kind === 'episode')) {
             deps.saveProgress({
+              sourceId: entry.sourceId,
               kind: entry.kind === 'episode' ? 'series' : 'movie',
               itemId: entry.streamId,
               seriesId: entry.seriesId,
@@ -3638,10 +3651,13 @@ export class RemoteServer {
       const startSecs =
         requested ??
         (!fromStart && progressKind && streamId !== undefined
-          ? (resumeStart(deps.getProgress(progressKind, streamId)) ?? undefined)
+          ? (resumeStart(
+              fileProgress((s) => deps.getProgress(progressKind, streamId, s), entry.sourceId)
+            ) ?? undefined)
           : undefined)
       return {
         kind: 'local',
+        sourceId: entry.sourceId,
         libraryId: entry.id,
         mediaKind: progressKind ?? 'movie',
         streamId,

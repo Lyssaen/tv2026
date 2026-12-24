@@ -1,7 +1,28 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { PlayerStatus, ResumeItem, SeriesInfo, WatchProgress } from '@shared/index'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  fileProgress,
+  InvokeChannels,
+  type PlayerStatus,
+  type ResumeItem,
+  type SeriesInfo,
+  type WatchProgress
+} from '@shared/index'
 import { deriveSessionValue } from '@main/remoteServer/auth'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
+
+const dir = mkdtempSync(join(tmpdir(), 'tv2026-resume-'))
+vi.mock('electron', () => ({ app: { getPath: () => dir } }))
+
+const { initDatabase, closeDatabase, getDb } = await import('@main/store/db')
+const downloadsRepo = await import('@main/store/downloadsRepo')
+const libraryRepo = await import('@main/store/libraryRepo')
+const progressRepo = await import('@main/store/progressRepo')
+const { createProgressSink } = await import('@main/player/progressTracker')
+const { handlers } = await import('@main/ipc/handlers')
+const { playerController } = await import('@main/player/PlayerController')
 
 const IDLE_PLAYER: PlayerStatus = {
   state: 'idle',
@@ -132,6 +153,7 @@ function makeDeps(overrides: Partial<RemoteServerDeps> = {}): RemoteServerDeps {
 
 async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   resume: () => Promise<ResumeItem[]>
+  get: (path: string) => Promise<unknown>
   post: (path: string, body: unknown) => Promise<Response>
   tvOnline: () => Promise<void>
   tvPost: (path: string, body: unknown) => Promise<unknown>
@@ -158,6 +180,7 @@ async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   return {
     tvPost,
     tvOnline: async () => void (await tvPost('/api/tizen/poll', { waitMs: 0 })),
+    get: async (path) => (await fetch(`${st.baseUrl}${path}`, { headers: { Cookie } })).json(),
     resume: async () => {
       const r = await fetch(`${st.baseUrl}/api/resume`, { headers: { Cookie } })
       expect(r.status).toBe(200)
@@ -271,12 +294,13 @@ describe('/api/resume : source des reprises', () => {
 describe('/api/resume : épisode dont la série est inconnue', () => {
   const orphan = (over: Partial<WatchProgress> = {}) =>
     progress({ kind: 'series', itemId: 901, seriesId: null, ...over })
-  const file = (id: number, filePath: string) =>
-    ({ id, kind: 'episode', streamId: 901, filePath }) as never
+  const file = (id: number, filePath: string, sourceId?: string) =>
+    ({ id, kind: 'episode', streamId: 901, filePath, sourceId }) as never
 
   it('donne le fichier de la Bibliothèque, sans rien changer au reste', async () => {
     const api = await start({
       listProgress: () => [orphan()],
+      listLibrary: () => [file(31, '/nas/e.mkv')],
       findLibraryByStream: () => file(31, '/nas/e.mkv'),
       resolveLibraryFile: async (path) => path
     })
@@ -299,7 +323,7 @@ describe('/api/resume : épisode dont la série est inconnue', () => {
   it('n’en donne pas quand le fichier manque', async () => {
     const api = await start({
       listProgress: () => [orphan()],
-      findLibraryByStream: () => file(31, '/nas/e.mkv')
+      listLibrary: () => [file(31, '/nas/e.mkv')]
     })
     expect((await api.resume())[0]).not.toHaveProperty('libraryId')
   })
@@ -307,8 +331,7 @@ describe('/api/resume : épisode dont la série est inconnue', () => {
   it('prend le fichier téléchargé depuis la source de la reprise', async () => {
     const api = await start({
       listProgress: () => [orphan({ sourceId: 'b' })],
-      getCompletedDownloadPath: (_id, _kind, sourceId) => (sourceId === 'b' ? '/dl/b.mkv' : null),
-      listLibrary: () => [file(31, '/dl/a.mkv'), file(32, '/dl/b.mkv')],
+      listLibrary: () => [file(31, '/dl/a.mkv', 'a'), file(32, '/dl/b.mkv', 'b')],
       resolveLibraryFile: async (path) => path
     })
     expect((await api.resume())[0]).toMatchObject({ sourceId: 'b', libraryId: 32 })
@@ -316,22 +339,189 @@ describe('/api/resume : épisode dont la série est inconnue', () => {
 
   it('ne donne pas le fichier d’une autre source', async () => {
     const api = await start({
-      listProgress: () => [orphan({ sourceId: 'a' }), orphan({ sourceId: 'b' })],
-      getCompletedDownloadPath: (_id, _kind, sourceId) => (sourceId === 'b' ? '/dl/b.mkv' : null),
-      findLibraryByStream: () => file(32, '/dl/b.mkv'),
+      listProgress: () => [orphan({ sourceId: 'a' })],
+      listLibrary: () => [file(32, '/dl/b.mkv', 'b')],
       resolveLibraryFile: async (path) => path
     })
-    const [main] = await api.resume()
-    expect(main).not.toHaveProperty('libraryId')
+    expect((await api.resume())[0]).not.toHaveProperty('libraryId')
   })
 
   it('une source secondaire ne prend pas un fichier dont la source est inconnue', async () => {
     const api = await start({
       listProgress: () => [orphan({ sourceId: 'b' })],
-      findLibraryByStream: () => file(31, '/nas/e.mkv'),
+      listLibrary: () => [file(31, '/nas/e.mkv')],
       resolveLibraryFile: async (path) => path
     })
     expect((await api.resume())[0]).not.toHaveProperty('libraryId')
+  })
+})
+
+/** Un fichier de la Bibliothèque ; `from` : la source de son téléchargement. */
+function addFile(name: string, streamId: number, from?: string, addedAt = 1): number {
+  const filePath = join(dir, name)
+  writeFileSync(filePath, 'x')
+  if (from) {
+    const download = downloadsRepo.addDownload({
+      sourceId: from,
+      streamId,
+      kind: 'series',
+      name,
+      fileName: name,
+      destPath: filePath,
+      containerExtension: 'mkv'
+    })
+    downloadsRepo.archiveToHistory(download.id, 'completed')
+  }
+  return libraryRepo.upsertLibraryItem({
+    kind: 'episode',
+    source: from ? 'download' : 'scan',
+    streamId,
+    title: name,
+    filePath,
+    containerExtension: 'mkv',
+    addedAt
+  }).id
+}
+
+/** Le serveur sur la vraie base. */
+const storeDeps: Partial<RemoteServerDeps> = {
+  listLibrary: () => libraryRepo.listLibraryItems(),
+  getLibraryItem: (id) => libraryRepo.getLibraryItem(id),
+  findLibraryByStream: (id, kind) => libraryRepo.findLibraryItemByStream(id, kind),
+  resolveLibraryFile: async (path) => (existsSync(path) ? path : null),
+  getCompletedDownloadPath: (id, kind, sourceId) =>
+    downloadsRepo.getCompletedPath(id, kind, sourceId),
+  listProgress: () => progressRepo.listProgress(),
+  getProgress: (kind, id, sourceId) => progressRepo.getProgress(kind, id, sourceId),
+  saveProgress: (entry) => progressRepo.saveProgress(entry)
+}
+
+const orphanRow = (sourceId: string, positionSecs = 120): void =>
+  progressRepo.saveProgress({
+    sourceId,
+    kind: 'series',
+    itemId: 901,
+    positionSecs,
+    durationSecs: 1500,
+    watched: false,
+    name: 'E1',
+    image: null,
+    containerExtension: 'mkv',
+    seriesId: null
+  })
+
+describe('fichier de la Bibliothèque : la progression suit sa source', () => {
+  beforeAll(() => void initDatabase())
+  afterAll(() => {
+    closeDatabase()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  beforeEach(() => {
+    for (const table of ['watch_progress', 'library_items', 'download_queue', 'download_history']) {
+      getDb().prepare(`DELETE FROM ${table}`).run()
+    }
+  })
+
+  it('reprend, avance puis sort de la liste', async () => {
+    const libraryId = addFile('b.mkv', 901, 'b')
+    orphanRow('b')
+    const api = await start(storeDeps)
+    expect(await api.resume()).toMatchObject([{ sourceId: 'b', positionSecs: 120, libraryId }])
+
+    const play = { type: 'library', id: libraryId }
+    expect((await api.post('/api/play', { ...play, target: 'pc' })).status).toBe(200)
+    await api.post('/api/progress', { ...play, positionSecs: 600, durationSecs: 1500 })
+    expect(await api.resume()).toMatchObject([{ sourceId: 'b', positionSecs: 600, libraryId }])
+
+    await api.post('/api/progress', { ...play, positionSecs: 1450, durationSecs: 1500 })
+    expect(await api.resume()).toEqual([])
+  })
+
+  it('lance sur le PC et sur la TV à la position de cette source', async () => {
+    const libraryId = addFile('b.mkv', 901, 'b')
+    orphanRow('b', 600)
+    const emit = vi.fn()
+    const api = await start({ ...storeDeps, emit: emit as unknown as RemoteServerDeps['emit'] })
+    await api.post('/api/play', { type: 'library', id: libraryId, target: 'pc' })
+    expect(emit.mock.calls.at(-1)![1]).toMatchObject({ sourceId: 'b', startSecs: 595 })
+    await api.tvOnline()
+    const link = (await api.tvPost('/api/media-link', {
+      type: 'library',
+      id: libraryId,
+      client: 'tizen'
+    })) as {
+      resumeSecs: number
+    }
+    expect(link.resumeSecs).toBe(595)
+  })
+
+  it('montre cette position dans la Bibliothèque du téléphone', async () => {
+    addFile('b.mkv', 901, 'b')
+    orphanRow('b', 600)
+    progressRepo.saveProgress({
+      ...progressRepo.listProgress()[0]!,
+      sourceId: 'a',
+      positionSecs: 90
+    })
+    const api = await start(storeDeps)
+    const library = JSON.stringify(await api.get('/api/library'))
+    expect(library).toContain('"resumeSecs":595')
+  })
+
+  it('choisit le plus récent des fichiers lisibles de la source', async () => {
+    const older = addFile('older.mkv', 901, 'b', 1)
+    addFile('gone.mkv', 901, 'b', 2)
+    addFile('other.mkv', 901, 'a', 3)
+    rmSync(join(dir, 'gone.mkv'))
+    orphanRow('b')
+    const api = await start(storeDeps)
+    expect((await api.resume())[0]).toMatchObject({ libraryId: older })
+  })
+
+  it('sans source connue, enregistre comme avant', async () => {
+    const libraryId = addFile('scan.mkv', 901)
+    const api = await start(storeDeps)
+    await api.post('/api/progress', {
+      type: 'library',
+      id: libraryId,
+      positionSecs: 600,
+      durationSecs: 1500
+    })
+    expect(progressRepo.listProgress().map((p) => p.sourceId)).toEqual(['default'])
+    expect(libraryRepo.getLibraryItem(libraryId)).not.toHaveProperty('sourceId')
+  })
+
+  it('le bureau lance un fichier sous sa source, pas sous la principale', async () => {
+    const play = vi.spyOn(playerController, 'play').mockResolvedValue(IDLE_PLAYER)
+    const libraryId = addFile('b.mkv', 901, 'b')
+    await handlers[InvokeChannels.PLAYER_PLAY]({ kind: 'local', libraryId })
+    expect(play.mock.calls[0]![0]).toMatchObject({ sourceId: 'b', filePath: join(dir, 'b.mkv') })
+    play.mockRestore()
+  })
+
+  it('le bureau enregistre et reprend sous la source du fichier', () => {
+    const file = libraryRepo.getLibraryItem(addFile('b.mkv', 901, 'b'))!
+    expect(file.sourceId).toBe('b')
+    expect(libraryRepo.listLibraryItems()[0]!.sourceId).toBe('b')
+    const read = (): number | undefined =>
+      fileProgress((s) => progressRepo.getProgress('series', 901, s), file.sourceId)?.positionSecs
+    // Une position d'avant (sans source) reste reprise tant que rien de plus récent n'existe.
+    orphanRow('default', 300)
+    expect(read()).toBe(300)
+    createProgressSink(vi.fn()).position(
+      {
+        kind: 'local',
+        mediaKind: 'series',
+        streamId: 901,
+        sourceId: file.sourceId,
+        libraryId: file.id
+      },
+      700,
+      1500,
+      { ended: false, final: true }
+    )
+    expect(read()).toBe(700)
+    expect(progressRepo.getProgress('series', 901)!.positionSecs).toBe(300)
   })
 })
 
