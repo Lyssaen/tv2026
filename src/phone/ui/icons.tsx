@@ -78,3 +78,30 @@ export const IconArrowUp = (p: IconProps): ReactElement => (
     <path d="M12 19V5M6 11l6-6 6 6" />
   </svg>
 )
+
+export const IconChevronUp = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M6 15l6-6 6 6" />
+  </svg>
+)
+
+export const IconChevronRight = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M9 6l6 6-6 6" />
+  </svg>
+)
+
+/** La touche « Retour » d'une télécommande. */
+export const IconBack = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M9 6l-5 5 5 5" />
+    <path d="M4 11h11a5 5 0 0 1 0 10h-3" />
+  </svg>
+)
+
+export const IconKeyboard = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <rect x="2.5" y="6" width="19" height="12" rx="2" />
+    <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+  </svg>
+)

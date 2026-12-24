@@ -10,6 +10,7 @@ import {
 import { Spinner } from '@renderer/components/ui/Spinner'
 import { api } from '../lib/api'
 import { useNav, type Section } from '../lib/nav'
+import { choosePilot } from '../lib/remote'
 import { nowPlaying, type NowPlaying } from '../lib/screens'
 import { applyPlayer, phoneStore, usePhone } from '../lib/store'
 import { onScreen } from '../lib/target'
@@ -68,7 +69,12 @@ function NowPlayingRow(): ReactElement | null {
     <div className="mb-2.5 flex items-center gap-2.5 short:mb-0 short:min-w-0 short:flex-1">
       <button
         type="button"
-        onClick={() => push({ page: 'remote' })}
+        onClick={() => {
+          // La télécommande montre l'écran de la ligne touchée.
+          const shown = pending ? pending.screen : now?.screen
+          choosePilot(shown === 'phone' ? null : (shown ?? null))
+          push({ page: 'remote' })
+        }}
         className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left"
       >
         <span className="grid h-[51px] w-[34px] flex-none place-items-center rounded-md bg-surface-overlay text-gray-400">

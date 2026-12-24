@@ -31,6 +31,33 @@ import { loadPhoneBundle, PHONE_CSP } from '../../src/main/remoteServer/phoneBun
 const PHONE_OUT = fileURLToPath(new URL('../../out/phone', import.meta.url))
 export { PHONE_CSP }
 
+/** Les actions que `RemoteServer` accepte. */
+const NAV_ACTIONS = new Set(['up', 'down', 'left', 'right', 'ok', 'back', 'home'])
+const TV_ACTIONS = new Set([
+  'toggle',
+  'pause',
+  'resume',
+  'stop',
+  'seek',
+  'seekDelta',
+  'cycleAudio',
+  'cycleSubtitle',
+  'resync',
+  'toggleLiveSync',
+  'next'
+])
+/** Celles du PC sans valeur ni effet sur l'état inventé. */
+const PC_ACTIONS = new Set([
+  'toggle',
+  'pause',
+  'resume',
+  'stop',
+  'cycleAudio',
+  'cycleSubtitle',
+  'next',
+  'previous'
+])
+
 const MIN = 60
 const HOUR = 3600
 const now = () => Math.floor(Date.now() / 1000)
@@ -79,10 +106,11 @@ const CATEGORIES = [
 ]
 
 /**
- * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, pcPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number }} [options]
  *   `mix` : la page s'ouvre sur les deux sources.
  *   `noGuide` : le guide est vide jusqu'à `endGuideRefresh()`.
  *   `extraChannels` : des chaînes en plus, pour faire défiler « Toutes ».
+ *   `pcPlaying` : le PC lit un film.
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
 export async function startPhoneFixture({
@@ -93,6 +121,7 @@ export async function startPhoneFixture({
   pcOnly = false,
   seasonStops = false,
   failing = false,
+  pcPlaying = false,
   mix = false,
   noGuide = false,
   extraChannels = 0
@@ -270,7 +299,17 @@ export async function startPhoneFixture({
     fullscreen: false,
     source: null,
     title: null,
-    recording: false
+    recording: false,
+    ...(pcPlaying
+      ? {
+          state: /** @type {const} */ ('playing'),
+          source: /** @type {const} */ ('stream'),
+          title: t('Trois Sommets'),
+          positionSecs: 2285,
+          durationSecs: 6000,
+          audioTrack: 'Français'
+        }
+      : {})
   }
   /** @type {import('../../src/shared/types/phoneApi').RefreshState} */
   let refresh = {
@@ -784,31 +823,67 @@ export async function startPhoneFixture({
     }),
     '/api/hls/stop': () => ({ ok: true, stopped: true }),
     '/api/progress': () => ({ ok: true }),
+    // Comme le vrai serveur : l'action et la valeur sont contrôlées, sur la TV après
+    // sa présence.
     '/api/player': (body) => {
       needTv(body)
+      const { action } = body
+      const value = Number(body.value)
       const flip = (state) =>
         ({
           toggle: state === 'playing' ? 'paused' : 'playing',
           pause: 'paused',
           resume: 'playing',
           stop: 'idle'
-        })[body.action] ?? state
+        })[action] ?? state
       if (body.target === 'samsung') {
-        // Comme le vrai PC : la réponse part avant que la TV n'ait obéi.
+        if (!TV_ACTIONS.has(action)) {
+          throw new HttpError(400, 'Cette action n’est pas disponible sur la TV.')
+        }
+        if ((action === 'seek' || action === 'seekDelta') && !Number.isFinite(value)) {
+          throw new HttpError(400, 'Valeur numérique attendue.')
+        }
+        // Comme le vrai PC : la réponse part avant que la TV n'ait obéi. Elle
+        // n'annonce sa nouvelle position que plus tard.
         const before = structuredClone(tv)
         tv.player.state = flip(tv.player.state)
         tv.player.active = tv.player.state !== 'idle'
-        sse('tizen', tv)
+        if (tv.player.state !== before.player.state) sse('tizen', tv)
         return { ok: true, target: 'samsung', tizen: before }
       }
+      const need = (ok, message) => {
+        if (!ok) throw new HttpError(400, message)
+      }
+      const volume = (next) => {
+        player.volume = Math.max(0, Math.min(100, Math.round(next)))
+        player.muted = false
+      }
       player = { ...player, state: flip(player.state) }
+      if (action === 'seek') {
+        need(Number.isFinite(value) && value >= 0, 'Position invalide.')
+        player.positionSecs = value
+      } else if (action === 'seekDelta') {
+        need(Number.isFinite(value), 'Décalage invalide.')
+        player.positionSecs = Math.max(0, player.positionSecs + value)
+      } else if (action === 'volume') {
+        need(Number.isFinite(value), 'Volume invalide.')
+        volume(value)
+      } else if (action === 'volumeDelta') {
+        need(Number.isFinite(value), 'Décalage volume invalide.')
+        volume(player.volume + value)
+      } else if (action === 'mute') player.muted = !player.muted
+      else if (action === 'fullscreen') player.fullscreen = !player.fullscreen
+      else need(PC_ACTIONS.has(action), 'Action lecteur inconnue.')
       sse('player', player)
       return { ok: true, target: 'pc', player }
     },
-    '/api/nav': (body) => (
-      needTv(body),
-      { ok: true, target: body.target === 'samsung' ? 'samsung' : 'pc' }
-    ),
+    '/api/nav': (body) => {
+      if (!NAV_ACTIONS.has(body.action)) {
+        throw new HttpError(400, 'Action de navigation invalide.')
+      }
+      needTv(body)
+      return { ok: true, target: body.target === 'samsung' ? 'samsung' : 'pc' }
+    },
     '/api/tv-search': (body) => {
       if (!body.query?.trim()) throw new HttpError(400, 'Requête vide.')
       needTv(body)

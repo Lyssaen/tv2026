@@ -18,12 +18,15 @@ export function Frame({
   top,
   bottom,
   style,
+  fill = false,
   children
 }: {
   top: ReactNode
   bottom?: ReactNode
   /** Une autre hauteur que l'écran : au-dessus du clavier. */
   style?: CSSProperties
+  /** Le contenu prend au moins toute la hauteur, pour s'y répartir. */
+  fill?: boolean
   children: ReactNode
 }): ReactElement {
   const { pageId, current, setScroll } = useNav()
@@ -81,7 +84,7 @@ export function Frame({
         }}
         className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe outline-none"
       >
-        <div ref={content} className="pt-1 pb-5">
+        <div ref={content} className={fill ? 'flex min-h-full flex-col pt-1 pb-5' : 'pt-1 pb-5'}>
           {children}
         </div>
       </main>

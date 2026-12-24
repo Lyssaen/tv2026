@@ -213,8 +213,8 @@ scenario('navigation', {}, async ({ page, fixture }) => {
   await capture(page, 'direct')
 
   await button(page, 'Télécommande').click()
-  check('la télécommande est une page', await appears(button(page, 'Retour')))
-  await button(page, 'Écran de lecture : TV').click()
+  check('la télécommande est une page', await appears(button(page, 'Fermer')))
+  await button(page, 'Pilotage : TV. Choisir l’écran').click()
   await sheet(page).waitFor()
   check('l’adresse ne change pas', page.url() === address, page.url())
 
@@ -222,15 +222,15 @@ scenario('navigation', {}, async ({ page, fixture }) => {
   check('rechargée, la feuille est encore ouverte', await appears(sheet(page)))
   await phoneBack(page)
   check('Retour ferme la feuille', await vanishes(sheet(page)))
-  check('… et garde la page', await button(page, 'Retour').isVisible())
+  check('… et garde la page', await button(page, 'Fermer').isVisible())
   await phoneBack(page)
   check('Retour revient à la rubrique', await appears(button(page, 'Direct')))
   check('… la même qu’avant', (await marked()) === 'Direct')
 
   await page.goForward()
-  check('Suivant rouvre la page', await appears(button(page, 'Retour')))
-  await button(page, 'Retour').click()
-  check('le bouton Retour de la page aussi', await appears(button(page, 'Direct')))
+  check('Suivant rouvre la page', await appears(button(page, 'Fermer')))
+  await button(page, 'Fermer').click()
+  check('la croix de la page aussi', await appears(button(page, 'Direct')))
   check('l’adresse n’a toujours pas changé', page.url() === address, page.url())
 })
 
@@ -1736,9 +1736,11 @@ scenario(
     await page.route('**/api/state', (route) =>
       down ? route.fulfill({ status: 500, json: { error: 'Erreur interne.' } }) : route.continue()
     )
+    // La première page est quittée d'abord : ses demandes en route ne comptent pas.
+    await page.goto('about:blank')
     const from = fixture.calls.length
     const since = (path) => fixture.calls.slice(from).filter((c) => c.path === path)
-    await page.reload()
+    await page.goto(`${fixture.url}/zapp`)
     await button(page, 'Réessayer').waitFor()
     check('« Pour toi » le dit', await page.getByText('Erreur interne.').first().isVisible())
     check('… sans demander avec une source supposée', since('/api/for-you').length === 0)
@@ -2134,6 +2136,503 @@ for (const longTitles of [false, true]) {
     })
   }
 }
+
+// --- Télécommande. ---
+const openRemote = async (page) => {
+  await button(page, 'Télécommande').click()
+  await heading(page, 'Télécommande').waitFor()
+}
+const navs = (fixture) => sentTo(fixture, '/api/nav').map((b) => `${b.action}:${b.target}`)
+const orders = (fixture) => sentTo(fixture, '/api/player')
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+/** Pose la souris sur un bouton et le tient. */
+async function press(page, name) {
+  const box = await button(page, name).boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+}
+/** Plus rien ne part vers le pavé : le compte est le même un moment après. */
+async function stopped(fixture) {
+  await sleep(200)
+  const before = navs(fixture).length
+  await sleep(500)
+  return navs(fixture).length === before
+}
+/** La page tient entière, sans défiler. */
+async function expectFits(page, label = '') {
+  const [full, shown] = await page.evaluate(() => {
+    const main = document.querySelector('main')
+    return [main.scrollHeight, main.clientHeight]
+  })
+  check(`${nameOf(page)} : tout tient sans défiler${label}`, full <= shown, `${full} / ${shown} px`)
+}
+const tvPlayer = (over) => ({
+  online: true,
+  lastSeenAt: Date.now(),
+  player: {
+    active: true,
+    state: 'playing',
+    title: 'Les Hauts Plateaux',
+    live: false,
+    local: false,
+    positionSecs: 1752,
+    durationSecs: 3136,
+    audioTrack: 'Français',
+    subtitleTrack: null,
+    payload: { type: 'episode', id: 204, seriesId: 3, sourceId: 'a' },
+    ...over
+  }
+})
+
+const REMOTE_STATES = {
+  'TV en lecture': {},
+  'PC en lecture': { tvPlaying: false, pcPlaying: true },
+  'PC et TV': { pcPlaying: true },
+  'TV sans lecture': { tvPlaying: false },
+  'PC sans lecture': { tvOnline: false }
+}
+for (const longTitles of [false, true]) {
+  const kind = longTitles ? 'longs' : 'courts'
+  for (const size of [SIZES[0], SIZES[1], SIZES[3]]) {
+    for (const [state, fixture] of Object.entries(REMOTE_STATES)) {
+      const options = { size, video: 'ok', fixture: { ...fixture, longTitles } }
+      scenario(`télécommande, ${state}, titres ${kind}`, options, async ({ page }) => {
+        await openRemote(page)
+        await button(page, 'OK').waitFor()
+        await expectSoundLayout(page, `telecommande-${state.replaceAll(' ', '-')}-${kind}`)
+        if (size !== PHONE) return
+        await expectFits(page)
+        // Les encoches de la maquette : la barre d'état et celle d'accueil.
+        const cdp = await page.context().newCDPSession(page)
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+          insets: { top: 47, bottom: 34 }
+        })
+        const top = await heading(page, 'Télécommande').boundingBox()
+        check('les encoches sont prises en compte', top.y > 47, `titre à ${top.y} px`)
+        await expectFits(page, ' avec les encoches')
+      })
+    }
+  }
+}
+
+scenario('télécommande, le pavé', {}, async ({ page, fixture }) => {
+  await openRemote(page)
+  for (const name of ['Haut', 'Bas', 'Gauche', 'Droite', 'OK']) await button(page, name).tap()
+  await button(page, 'Retour').tap()
+  await button(page, 'Accueil').tap()
+  await sleep(600)
+  const each = ['up', 'down', 'left', 'right', 'ok', 'back', 'home'].map((a) => `${a}:samsung`)
+  check('un appui, un envoi', same(navs(fixture), each), navs(fixture).join(' '))
+
+  const count = () => navs(fixture).length
+  let from = count()
+  await press(page, 'Droite')
+  await sleep(900)
+  await page.mouse.up()
+  check('une flèche tenue se répète', count() - from >= 4, `${count() - from} envois`)
+  check('… et s’arrête au lâcher', await stopped(fixture))
+
+  from = count()
+  await press(page, 'OK')
+  await sleep(700)
+  await page.mouse.up()
+  await sleep(200)
+  check('OK tenu ne part qu’une fois', count() - from === 1, `${count() - from}`)
+
+  from = count()
+  await button(page, 'Bas').focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await sleep(600)
+  check('au clavier, un envoi par touche', count() - from === 2, `${count() - from}`)
+
+  from = count()
+  await button(page, 'Haut').evaluate((el) => el.click())
+  await sleep(600)
+  check('un lecteur d’écran (clic seul) envoie une fois', count() - from === 1, `${count() - from}`)
+
+  const style = await button(page, 'Droite').evaluate((el) => {
+    const css = getComputedStyle(el.parentElement)
+    const menu = new Event('contextmenu', { bubbles: true, cancelable: true })
+    el.dispatchEvent(menu)
+    return {
+      select: css.userSelect,
+      touch: css.touchAction,
+      menu: menu.defaultPrevented
+    }
+  })
+  check(
+    'ni sélection, ni zoom, ni menu d’appui long',
+    style.select === 'none' && style.touch === 'none' && style.menu,
+    JSON.stringify(style)
+  )
+
+  const interrupted = async (label, interrupt) => {
+    await press(page, 'Droite')
+    await sleep(700)
+    await interrupt()
+    check(`la répétition s’arrête : ${label}`, await stopped(fixture))
+    await page.mouse.up()
+  }
+  await interrupted('geste annulé', () =>
+    button(page, 'Droite').dispatchEvent('pointercancel', { pointerId: 1 })
+  )
+  await interrupted('page cachée', () =>
+    page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  )
+  await page.evaluate(() => delete document.hidden)
+  await interrupted('feuille ouverte', () =>
+    page.getByRole('button', { name: /^Pilotage/ }).evaluate((el) => el.click())
+  )
+  await sheet(page).waitFor()
+  await phoneBack(page)
+  await vanishes(sheet(page))
+  await interrupted('page quittée', () => phoneBack(page))
+  await openRemote(page)
+  await interrupted('TV éteinte', async () =>
+    fixture.sse('tizen', { online: false, lastSeenAt: null, player: { active: false } })
+  )
+})
+
+scenario('télécommande, réseau lent', {}, async ({ page, fixture }) => {
+  let flying = 0
+  let most = 0
+  await page.route('**/api/nav', async (route) => {
+    most = Math.max(most, ++flying)
+    await sleep(800)
+    flying--
+    await route.continue()
+  })
+  await openRemote(page)
+  await press(page, 'Droite')
+  await sleep(2000)
+  await page.mouse.up()
+  await sleep(1200)
+  const sent = navs(fixture).length
+  check('une seule demande à la fois', most === 1, `${most} à la fois`)
+  check('les répétitions ne s’empilent pas', sent >= 2 && sent <= 3, `${sent} envois en 2 s`)
+  check('rien après le lâcher', await stopped(fixture))
+})
+
+scenario(
+  'télécommande, pavé refusé',
+  { fixture: { failing: ['/api/nav'] }, allowErrors: /500/ },
+  async ({ page, fixture }) => {
+    await openRemote(page)
+    await press(page, 'Bas')
+    await sleep(1200)
+    await page.mouse.up()
+    check('un échec arrête la répétition', navs(fixture).length === 1, `${navs(fixture).length}`)
+    check('un seul message', (await page.locator('[data-toast]').count()) === 1)
+    await capture(page, 'telecommande-refus')
+  }
+)
+
+scenario('télécommande, lecture sur la TV', {}, async ({ page, fixture }) => {
+  await openRemote(page)
+  check('la TV n’a pas de volume', !(await page.getByRole('slider', { name: 'Volume' }).count()))
+  await button(page, '−10 s').tap()
+  await button(page, '+30 s').tap()
+  await button(page, 'Pause').tap()
+  await appears(button(page, 'Lecture'))
+  await received(() => orders(fixture).length >= 3)
+  check(
+    'sauts et pause partent vers la TV',
+    same(orders(fixture), [
+      { action: 'seekDelta', target: 'samsung', value: -10 },
+      { action: 'seekDelta', target: 'samsung', value: 30 },
+      { action: 'toggle', target: 'samsung' }
+    ]),
+    JSON.stringify(orders(fixture))
+  )
+
+  fixture.sse('tizen', tvPlayer({ live: true, durationSecs: 0, title: 'Chaîne Une' }))
+  check('en direct, −30 s', await appears(button(page, '−30 s')))
+  check('… et pas de barre', !(await page.getByRole('slider').count()))
+
+  await button(page, 'Plus').tap()
+  await sheet(page).waitFor()
+  for (const name of [/^Piste audio/, /^Sous-titres/, /^Sync son/, /^Anti-décalage/]) {
+    await sheet(page).getByRole('button', { name }).tap()
+  }
+  await received(() => orders(fixture).length >= 7)
+  check(
+    'les commandes de « Plus » partent',
+    same(
+      orders(fixture)
+        .slice(3)
+        .map((o) => `${o.action}:${o.target}`),
+      ['cycleAudio', 'cycleSubtitle', 'resync', 'toggleLiveSync'].map((a) => `${a}:samsung`)
+    ),
+    JSON.stringify(orders(fixture).slice(3))
+  )
+  check(
+    'ni plein écran ni précédent sur la TV',
+    !(await sheet(page).getByText('Plein écran').count())
+  )
+  await noToast(page)
+  await expectSoundLayout(page, 'telecommande-plus-tv')
+})
+
+const slider = (page, name) => page.getByRole('slider', { name })
+/** Tient le curseur à la part `at` de sa largeur. */
+async function grab(page, name, at) {
+  const box = await slider(page, name).boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * at, box.y + box.height / 2, { steps: 4 })
+}
+const valueOf = (page, name) => slider(page, name).evaluate((el) => Number(el.value))
+
+scenario('télécommande, la position', {}, async ({ page, fixture }) => {
+  const name = 'Position dans la vidéo'
+  await openRemote(page)
+  await grab(page, name, 0.9)
+  const held = await valueOf(page, name)
+  fixture.sse('tizen', tvPlayer({ positionSecs: 1760 }))
+  await sleep(300)
+  check('tenu, le curseur ne bouge pas', (await valueOf(page, name)) === held, `${held}`)
+  check('rien ne part pendant le glissement', orders(fixture).length === 0)
+  await page.mouse.up()
+  await received(() => orders(fixture).length >= 1)
+  check(
+    'un seul saut, au lâcher',
+    same(orders(fixture), [{ action: 'seek', target: 'samsung', value: held }]),
+    JSON.stringify(orders(fixture))
+  )
+  fixture.sse('tizen', tvPlayer({ positionSecs: 1761 }))
+  await sleep(300)
+  check('l’ancienne position ne revient pas', (await valueOf(page, name)) === held)
+  fixture.sse('tizen', tvPlayer({ positionSecs: held + 1 }))
+  check(
+    '… puis la TV reprend la main',
+    await until(page, (v) => Number(document.querySelector('.seek').value) === v, held + 1)
+  )
+
+  // Un saut juste après un glissement part de la position demandée.
+  await grab(page, name, 0.5)
+  const asked = await valueOf(page, name)
+  await page.mouse.up()
+  await button(page, '+30 s').tap()
+  await sleep(300)
+  check('un saut s’ajoute à la position attendue', (await valueOf(page, name)) === asked + 30)
+
+  // Un autre titre pendant le glissement : rien ne part pour l'ancien.
+  await grab(page, name, 0.2)
+  const sent = orders(fixture).length
+  fixture.sse('tizen', tvPlayer({ title: 'Quai 9', positionSecs: 10 }))
+  await page.getByRole('heading', { name: 'Quai 9' }).waitFor()
+  await page.mouse.up()
+  await sleep(300)
+  check(
+    'un autre titre annule le glissement',
+    orders(fixture).length === sent,
+    JSON.stringify(orders(fixture).slice(sent))
+  )
+})
+
+scenario('télécommande, arrêter', {}, async ({ page, fixture }) => {
+  await openRemote(page)
+  const armed = button(page, 'Confirmer l’arrêt ?')
+  await button(page, 'Arrêter').tap()
+  check('un appui demande confirmation', await appears(armed))
+  check('… sans rien envoyer', orders(fixture).length === 0)
+  await capture(page, 'telecommande-arret')
+  check(
+    'elle expire',
+    await button(page, 'Arrêter')
+      .waitFor({ timeout: 5000 })
+      .then(
+        () => true,
+        () => false
+      )
+  )
+  await button(page, 'Arrêter').tap()
+  fixture.sse('tizen', tvPlayer({ title: 'Quai 9' }))
+  check('un autre titre l’annule', await appears(button(page, 'Arrêter')))
+  await button(page, 'Arrêter').tap()
+  await armed.tap()
+  await received(() => orders(fixture).length >= 1)
+  check(
+    'le second appui arrête',
+    same(orders(fixture), [{ action: 'stop', target: 'samsung' }]),
+    JSON.stringify(orders(fixture))
+  )
+  check('sans lecture, ses commandes partent', await vanishes(button(page, 'Arrêter')))
+  check('… le pavé reste', await button(page, 'OK').isEnabled())
+  check('… sans « Plus »', !(await button(page, 'Plus').count()))
+})
+
+scenario(
+  'télécommande, le PC',
+  { fixture: { tvPlaying: false, pcPlaying: true } },
+  async ({ page, fixture }) => {
+    await openRemote(page)
+    const sent = () => orders(fixture).map((o) => [o.action, o.value].join(' ').trim())
+    await button(page, 'Baisser le volume').tap()
+    await button(page, 'Monter le volume').tap()
+    await button(page, 'Couper le son').tap()
+    check('le muet se voit', await appears(button(page, 'Remettre le son')))
+    check(
+      'le volume part',
+      same(sent(), ['volumeDelta -5', 'volumeDelta 5', 'mute']),
+      sent().join()
+    )
+    await grab(page, 'Volume', 0.2)
+    await sleep(200)
+    const during = sent().length
+    await page.mouse.up()
+    const held = await valueOf(page, 'Volume')
+    await sleep(300)
+    check('le volume suit le doigt', during > 3, sent().slice(3).join())
+    check('… et finit où on l’a lâché', sent().at(-1) === `volume ${held}`, sent().at(-1))
+    check('… sans revenir', (await valueOf(page, 'Volume')) === held)
+
+    await button(page, 'Plus').tap()
+    await sheet(page).waitFor()
+    const from = sent().length
+    for (const name of [/^Précédent/, /^Suivant/, /^Plein écran/]) {
+      await sheet(page).getByRole('button', { name }).tap()
+    }
+    await received(() => sent().length >= from + 3)
+    check(
+      'précédent, suivant, plein écran',
+      same(sent().slice(from), ['previous', 'next', 'fullscreen']),
+      sent().slice(from).join()
+    )
+    check('ni Sync son ni Anti-décalage', !(await sheet(page).getByText('Sync son').count()))
+    await noToast(page)
+    await expectSoundLayout(page, 'telecommande-plus-pc')
+    await phoneBack(page)
+
+    fixture.sse('player', {
+      state: 'playing',
+      title: 'Chaîne Une',
+      positionSecs: 5,
+      durationSecs: null,
+      volume: 60,
+      muted: false,
+      source: 'stream'
+    })
+    check('en direct, chaîne suivante', await appears(button(page, 'Chaîne suivante')))
+    check('… sans +30 s', !(await button(page, '+30 s').count()))
+    await button(page, 'Chaîne précédente').tap()
+    await received(() => sent().at(-1) === 'previous')
+    check('elle part', sent().at(-1) === 'previous')
+    check(
+      'tout vers le PC',
+      orders(fixture).every((o) => o.target === 'pc')
+    )
+  }
+)
+
+scenario('télécommande, PC et TV', { fixture: { pcPlaying: true } }, async ({ page, fixture }) => {
+  await openRemote(page)
+  await page.getByRole('heading', { name: 'Les Hauts Plateaux' }).waitFor()
+  await button(page, 'Pilotage : TV. Passer au PC').tap()
+  check('le bouton bascule', await appears(page.getByRole('heading', { name: 'Trois Sommets' })))
+  await button(page, 'OK').tap()
+  await button(page, 'Pause').tap()
+  await received(() => orders(fixture).length && navs(fixture).length)
+  check(
+    'les commandes vont à l’écran montré',
+    same(navs(fixture), ['ok:pc']) && orders(fixture)[0]?.target === 'pc',
+    `${navs(fixture)} ${JSON.stringify(orders(fixture))}`
+  )
+  await phoneBack(page)
+  await openRemote(page)
+  check('le choix est gardé', await appears(page.getByRole('heading', { name: 'Trois Sommets' })))
+  await phoneBack(page)
+  await page.getByRole('button', { name: /^Les Hauts Plateaux.*sur la TV/ }).click()
+  check(
+    'toucher la lecture en bas montre son écran',
+    await appears(button(page, 'Pilotage : TV. Passer au PC'))
+  )
+  await button(page, 'Pilotage : TV. Passer au PC').tap()
+  fixture.sse('player', { state: 'idle', title: null, positionSecs: 0, durationSecs: null })
+  check(
+    'il tombe quand le PC cesse de lire',
+    await appears(page.getByRole('heading', { name: 'Les Hauts Plateaux' }))
+  )
+  await button(page, 'Pilotage : TV. Choisir l’écran').tap()
+  await sheet(page).getByRole('button', { name: /^PC/ }).tap()
+  await vanishes(sheet(page))
+  check(
+    'seule à lire, l’autre se choisit dans la feuille',
+    await appears(page.getByRole('heading', { name: 'Rien ne joue sur le PC' }))
+  )
+})
+
+scenario('télécommande, clavier', {}, async ({ page, fixture }) => {
+  await openRemote(page)
+  await button(page, 'Clavier').tap()
+  const input = page.getByRole('searchbox', { name: 'Texte à chercher sur la TV' })
+  await input.waitFor()
+  check('le champ a le focus', await input.evaluate((el) => el === document.activeElement))
+  check(
+    '16 px au moins',
+    await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 16)
+  )
+  await input.fill('  marée  ')
+  await expectSoundLayout(page, 'telecommande-clavier')
+  await input.press('Enter')
+  check('l’envoi se dit', await appears(page.getByText('Recherche envoyée à la TV')))
+  check(
+    'le texte part, sans ses espaces',
+    same(sentTo(fixture, '/api/tv-search'), [{ query: 'marée', target: 'samsung' }]),
+    JSON.stringify(sentTo(fixture, '/api/tv-search'))
+  )
+  check('le champ se referme', await vanishes(input))
+})
+
+scenario(
+  'télécommande, TV hors ligne',
+  { fixture: { tvOnline: false } },
+  async ({ page, fixture }) => {
+    await page.evaluate(() => {
+      localStorage.setItem('tv2026_target', 'samsung')
+      localStorage.setItem('tv2026_target_ts', String(Date.now()))
+    })
+    await page.reload()
+    await openRemote(page)
+    check(
+      'la page le dit',
+      await appears(page.getByText('La TV est hors ligne. Ouvre Zapp sur la TV.'))
+    )
+    for (const name of ['OK', 'Haut', 'Retour', 'Accueil', 'Clavier']) {
+      check(`« ${name} » est inactif`, await button(page, name).isDisabled())
+    }
+    await expectSoundLayout(page, 'telecommande-tv-eteinte')
+    check(
+      'rien ne part',
+      fixture.calls.every((c) => c.method === 'GET')
+    )
+  }
+)
+
+scenario('télécommande, continuer ici', { video: 'ok' }, async ({ page, fixture }) => {
+  await openRemote(page)
+  await button(page, 'Continuer ici').tap()
+  await playing(page)
+  check(
+    'la TV s’arrête',
+    same(orders(fixture)[0], { action: 'stop', target: 'samsung' }),
+    JSON.stringify(orders(fixture))
+  )
+  await received(() => sentTo(fixture, '/api/hls/start').length)
+  const started = sentTo(fixture, '/api/hls/start')[0]
+  check('la lecture est ici, au même endroit', started?.startSecs === 1752, JSON.stringify(started))
+})
+
+scenario('télécommande, sans lecteur ici', { video: 'none' }, async ({ page }) => {
+  await openRemote(page)
+  await button(page, 'Arrêter').waitFor()
+  check('« Continuer ici » n’est pas proposé', !(await button(page, 'Continuer ici').count()))
+})
 
 const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',

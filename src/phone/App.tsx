@@ -7,9 +7,11 @@ import { LibraryMovie } from './screens/LibraryMovie'
 import { LibrarySeries } from './screens/LibrarySeries'
 import { Live } from './screens/Live'
 import { Mine } from './screens/Mine'
+import { MoreSheet } from './screens/MoreSheet'
 import { MovieDetail } from './screens/MovieDetail'
-import { NotReadyPage, NotReadySheet } from './screens/NotReady'
+import { NotReadySheet } from './screens/NotReady'
 import { PhonePlayer } from './screens/PhonePlayer'
+import { Remote } from './screens/Remote'
 import { Search } from './screens/Search'
 import { SeriesDetail } from './screens/SeriesDetail'
 import { TargetSheet } from './screens/TargetSheet'
@@ -38,7 +40,7 @@ const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { pag
   libraryMovie: LibraryMovie,
   librarySeries: LibrarySeries,
   search: Search,
-  remote: NotReadyPage,
+  remote: Remote,
   player: PhonePlayer
 }
 
@@ -46,6 +48,7 @@ const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { pag
 const SHEETS: Partial<Record<SheetName, ComponentType<{ data?: unknown }>>> = {
   target: TargetSheet,
   category: CategorySheet,
+  more: MoreSheet,
   vlc: VlcSheet
 }
 

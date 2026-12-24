@@ -19,7 +19,7 @@ const ACTIVITY: Partial<Record<PlayerStatus['state'], string>> = {
   paused: 'En pause'
 }
 
-function playingOn(screen: 'samsung' | 'pc', { tv, player }: Screens): NowPlaying {
+export function playingOn(screen: 'samsung' | 'pc', { tv, player }: Screens): NowPlaying {
   const { state, title } = (screen === 'samsung' ? tv?.player : player) ?? {}
   return {
     screen,
