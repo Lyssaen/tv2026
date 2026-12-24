@@ -18,6 +18,7 @@ export function Chips<T extends string>({
     <div
       role="group"
       aria-label={label}
+      data-scroll-x
       className="no-scrollbar flex gap-2 overflow-x-auto px-4 pt-1 pb-2.5"
     >
       {options.map((option) => (

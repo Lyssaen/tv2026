@@ -17,6 +17,7 @@ import { Dock } from '@phone/ui/Dock'
 import { Frame } from '@phone/ui/Frame'
 import { BackHeader } from '@phone/ui/Header'
 import { Block, Rail } from '@phone/ui/Rail'
+import { Sheet, SheetLayer, SheetRow } from '@phone/ui/Sheet'
 import { Empty, ErrorState, PosterSkeletons } from '@phone/ui/States'
 import { TitleCard, TitleGrid } from '@phone/ui/TitleCard'
 import { TitleRow } from '@phone/ui/TitleRow'
@@ -103,6 +104,13 @@ function Everything(): ReactElement {
           onFavorite={nothing}
         />
         <ChannelRow
+          channel={{ title: 'Durée nulle', image: null, number: 3 }}
+          now={{ title: 'Annonce', startSecs: now, endSecs: now }}
+          favorite={false}
+          onPlay={nothing}
+          onFavorite={nothing}
+        />
+        <ChannelRow
           channel={{ title: t('Ciné Sept'), image: poster(1) }}
           favorite={false}
           onPlay={nothing}
@@ -129,9 +137,35 @@ function Everything(): ReactElement {
   )
 }
 
+/** Deux feuilles, dont la première ouvre l'autre à sa place. */
+function Sheets(): ReactElement | null {
+  const { sheet } = useNav()
+  if (!sheet) return null
+  return (
+    <SheetLayer>
+      {sheet.name === 'sources' ? (
+        <Sheet key="sources" name="sources" title="Seconde feuille">
+          <SheetRow title="Une ligne" onSelect={nothing} />
+        </Sheet>
+      ) : (
+        <Sheet key="first" name={sheet.name} title="Première feuille">
+          <SheetRow title="Remplacer" onSelect={() => nav.openSheet('sources')} />
+        </Sheet>
+      )}
+    </SheetLayer>
+  )
+}
+
 function App(): ReactElement {
   const { route, pageId } = useNav()
-  if (route.page === 'section') return <Gallery key={pageId} />
+  if (route.page === 'section') {
+    return (
+      <>
+        <Gallery key={pageId} />
+        <Sheets />
+      </>
+    )
+  }
   return (
     <Frame key={pageId} top={<BackHeader />}>
       <Empty>Une fiche</Empty>

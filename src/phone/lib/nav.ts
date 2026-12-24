@@ -106,7 +106,9 @@ export function createNav(history: NavHistory): Nav {
 
   history.replaceState(entry)
   history.onPop((state) => {
-    entry = readEntry(state) ?? rootEntry()
+    const next = readEntry(state) ?? rootEntry()
+    // Une feuille s'ouvre ou se ferme : la page est restée où l'utilisateur l'a laissée.
+    entry = next.pageId === entry.pageId ? { ...next, scrollTop: entry.scrollTop } : next
     leaving = false
     notify()
     const waiting = queue
@@ -180,10 +182,15 @@ function browserHistory(): NavHistory {
 }
 
 /** Un historique sans navigateur, pour les tests. */
-export function memoryHistory(): NavHistory {
+export function memoryHistory(): NavHistory & { forward(): void } {
   const states: unknown[] = [null]
   const listeners: ((state: unknown) => void)[] = []
   let index = 0
+  const move = (step: number): void => {
+    if (index + step < 0 || index + step >= states.length) return
+    index += step
+    listeners.forEach((listener) => listener(states[index]))
+  }
   return {
     get state() {
       return states[index]
@@ -197,11 +204,8 @@ export function memoryHistory(): NavHistory {
     replaceState(state) {
       states[index] = structuredClone(state)
     },
-    back() {
-      if (index === 0) return
-      index--
-      listeners.forEach((listener) => listener(states[index]))
-    },
+    back: () => move(-1),
+    forward: () => move(1),
     onPop: (listener) => void listeners.push(listener)
   }
 }

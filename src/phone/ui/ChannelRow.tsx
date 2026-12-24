@@ -2,9 +2,12 @@ import { useState, type ReactElement } from 'react'
 import type { ChannelItem, LiveNowItem } from '@shared/types/phoneApi'
 import { IconBroadcast, IconStar } from '@renderer/components/ui/icons'
 import { ProgressBar } from '@renderer/components/ui/ProgressBar'
+import { programmeProgress, useClock } from '../lib/clock'
 import { fmtClock } from '../lib/format'
 import { IconButton } from './Button'
 import { IconStarOutline } from './icons'
+
+type ProgrammeNow = Pick<LiveNowItem, 'title' | 'startSecs' | 'endSecs'>
 
 /** Une chaîne et, s'il est connu, son programme en cours. */
 export function ChannelRow({
@@ -15,12 +18,11 @@ export function ChannelRow({
   onFavorite
 }: {
   channel: Pick<ChannelItem, 'title' | 'image' | 'number'>
-  now?: Pick<LiveNowItem, 'title' | 'startSecs' | 'endSecs'>
+  now?: ProgrammeNow
   favorite: boolean
   onPlay: () => void
   onFavorite: () => void
 }): ReactElement {
-  const progress = now && (Date.now() / 1000 - now.startSecs) / (now.endSecs - now.startSecs)
   return (
     <div className="flex min-h-[60px] items-center gap-3 px-4 py-[9px]">
       <button
@@ -31,15 +33,7 @@ export function ChannelRow({
         <ChannelMark channel={channel} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-semibold">{channel.title}</span>
-          {now && (
-            <>
-              <span className="flex text-[13px] text-gray-400">
-                <span className="truncate">{now.title}</span>
-                <span className="flex-none">, jusqu’à {fmtClock(now.endSecs)}</span>
-              </span>
-              <ProgressBar value={progress ?? 0} className="mt-1.5 h-1! bg-gray-800!" />
-            </>
-          )}
+          {now && <Programme programme={now} />}
         </span>
       </button>
       <IconButton
@@ -52,6 +46,19 @@ export function ChannelRow({
         {favorite ? <IconStar size={22} /> : <IconStarOutline />}
       </IconButton>
     </div>
+  )
+}
+
+function Programme({ programme }: { programme: ProgrammeNow }): ReactElement {
+  const progress = programmeProgress(programme, useClock())
+  return (
+    <>
+      <span className="flex text-[13px] text-gray-400">
+        <span className="truncate">{programme.title}</span>
+        <span className="flex-none">, jusqu’à {fmtClock(programme.endSecs)}</span>
+      </span>
+      {progress !== null && <ProgressBar value={progress} className="mt-1.5 h-1! bg-gray-800!" />}
+    </>
   )
 }
 

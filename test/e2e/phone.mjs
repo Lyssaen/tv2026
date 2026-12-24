@@ -8,7 +8,7 @@
  *
  * Ajouter un essai : `scenario('nom', { fixture, … }, async ({ page, … }) => { … })`.
  */
-/* global process, console, URL, document, history, localStorage, getComputedStyle, innerHeight */
+/* global process, console, URL, document, history, localStorage, getComputedStyle, innerHeight, PointerEvent */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -84,6 +84,7 @@ const scenarios = []
  * Un essai a son PC inventé, sa page ouverte et son contexte neuf.
  * - `fixture` : options de `startPhoneFixture`
  * - `size` : une de `SIZES` ; `path` : `/zapp` ou une page de la galerie
+ * - `clock` : l'heure du navigateur obéit à `page.clock`
  * - `allowErrors` : les erreurs de console attendues, en expression régulière
  */
 function scenario(name, options, run) {
@@ -111,29 +112,48 @@ const vanishes = (locator) =>
   )
 
 // Un contrôle qui ne sait pas échouer ne prouve rien : on abîme la page exprès.
-scenario('les contrôles savent échouer', {}, async ({ page }) => {
+/** Ce que `find` trouve sur la page abîmée par `BROKEN[name]`, si elle était saine avant. */
+async function findBroken(page, name, find) {
+  const before = await find(page)
+  const style = await page.addStyleTag({ url: `/broken/${name}.css` })
+  const during = await find(page)
+  await style.evaluate((el) => el.remove())
+  return before.length === 0 ? during : []
+}
+async function expectCaught(page, label, name, find) {
+  const found = await findBroken(page, name, find)
+  check(`${label} : vu`, found.length > 0, found[0])
+}
+const findHiddenSections = (page) => findHidden(page, SECTIONS)
+
+scenario('les contrôles savent échouer', {}, async ({ page, fixture }) => {
   await button(page, 'Direct').waitFor()
-  const abime = async (css, find) => {
-    const before = await find(page)
-    const style = await page.addStyleTag({ url: css })
-    const during = await find(page)
-    await style.evaluate((el) => el.remove())
-    return before.length === 0 ? during : []
-  }
-  const overlaps = await abime('/broken/overlap.css', findOverlaps)
-  check('le recouvrement est vu', overlaps.length > 0, overlaps[0])
-  const targets = await abime('/broken/targets.css', findSmallTargets)
-  check('le bouton trop petit est vu', targets.length > 0, targets[0])
-  const overflow = await abime('/broken/overflow.css', findOverflow)
-  check('le débordement est vu', overflow.length > 0, overflow[0])
-  const hidden = await abime('/broken/hidden.css', (p) => findHidden(p, SECTIONS))
-  check('la rubrique hors de l’écran est vue', hidden.length > 0, hidden[0])
+  await expectCaught(page, 'page trop large', 'overflow', findOverflow)
+  await expectCaught(page, 'contenu trop large', 'wideContent', findOverflow)
+  await expectCaught(page, 'en-tête trop large', 'wideHeader', findOverflow)
+  await expectCaught(page, 'textes qui se recouvrent', 'overlap', findOverlaps)
+  await expectCaught(page, 'bouton trop petit', 'targets', findSmallTargets)
+  await expectCaught(page, 'bouton coupé', 'cutTargets', findSmallTargets)
+  await expectCaught(page, 'rubrique hors de l’écran', 'hidden', findHiddenSections)
+  await expectCaught(page, 'rubrique couverte', 'covered', findHiddenSections)
+
   await button(page, 'Écran de lecture : TV').click()
   await sheet(page).waitFor()
   await page.waitForTimeout(320)
-  const inSheet = await abime('/broken/sheet.css', findOverlaps)
-  check('le recouvrement dans une feuille est vu', inSheet.length > 0, inSheet[0])
+  check('rubriques sous une feuille : vu', (await findHiddenSections(page)).length > 0)
+  await expectCaught(page, 'feuille trop large', 'wideSheet', findOverflow)
+  await expectCaught(page, 'textes d’une feuille qui se recouvrent', 'sheet', findOverlaps)
+  await showToast(page, fixture)
+  await expectCaught(page, 'message sur le texte d’une feuille', 'toast', findOverlaps)
 })
+
+/** Fait afficher un message par la page : la fin d'une mise à jour du catalogue. */
+async function showToast(page, fixture) {
+  const refresh = { target: 'all', step: null, error: null, finishedAt: null }
+  fixture.sse('refresh', { ...refresh, running: true, summary: null })
+  fixture.sse('refresh', { ...refresh, running: false, summary: 'Catalogue à jour.' })
+  await page.getByText('Catalogue à jour.').waitFor()
+}
 
 for (const longTitles of [false, true]) {
   const kind = longTitles ? 'longs' : 'courts'
@@ -296,6 +316,90 @@ scenario('feuille', {}, async ({ page }) => {
   check('le menu s’ouvre', await appears(sheet(page).getByRole('heading', { name: 'Menu' })))
 })
 
+scenario('focus autour des feuilles', { path: '/gallery' }, async ({ page }) => {
+  const focused = () =>
+    page.evaluate(() => {
+      const el = document.activeElement
+      return el.getAttribute('aria-label') ?? el.tagName
+    })
+  const closed = async () => {
+    await page.keyboard.press('Escape')
+    await vanishes(sheet(page))
+    await page.waitForTimeout(50)
+  }
+  const opener = button(page, 'Écran de lecture : TV')
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  await sheet(page).getByRole('button', { name: 'Remplacer' }).click()
+  await sheet(page).getByRole('heading', { name: 'Seconde feuille' }).waitFor()
+  check(
+    'la feuille qui en remplace une prend le focus',
+    await sheet(page).evaluate((el) => el === document.activeElement)
+  )
+  await closed()
+  check(
+    'fermée, elle le rend au premier bouton',
+    (await focused()) === 'Écran de lecture : TV',
+    await focused()
+  )
+
+  await opener.click()
+  await sheet(page).waitFor()
+  await page.reload()
+  await sheet(page).waitFor()
+  await closed()
+  check('après un rechargement, il va au contenu', (await focused()) === 'MAIN', await focused())
+})
+
+scenario('deux doigts sur une feuille', {}, async ({ page }) => {
+  await button(page, 'Menu').click()
+  await sheet(page).waitFor()
+  await page.waitForTimeout(320)
+  const moved = await sheet(page).evaluate((panel) => {
+    const handle = panel.firstElementChild
+    handle.setPointerCapture = () => {}
+    const fire = (type, pointerId, clientY) =>
+      handle.dispatchEvent(new PointerEvent(type, { pointerId, clientY, bubbles: true }))
+    fire('pointerdown', 1, 100)
+    fire('pointermove', 1, 130)
+    fire('pointerdown', 2, 400)
+    fire('pointermove', 2, 600)
+    fire('pointerup', 2, 600)
+    const { transform } = panel.style
+    fire('pointerup', 1, 130)
+    return transform
+  })
+  check('seul le premier la déplace', moved === 'translateY(30px)', moved)
+  await page.waitForTimeout(100)
+  check('le second ne la ferme pas', await sheet(page).isVisible())
+})
+
+scenario('message pendant une feuille', {}, async ({ page, fixture }) => {
+  await button(page, 'Écran de lecture : TV').click()
+  await sheet(page).waitFor()
+  const row = sheet(page).getByRole('button', { name: /^PC/ })
+  await page.waitForTimeout(320)
+  const before = (await row.boundingBox()).y
+  await showToast(page, fixture)
+  await expectSoundLayout(page, 'message-feuille')
+  check('les lignes ne bougent pas', Math.abs((await row.boundingBox()).y - before) < 1)
+})
+
+scenario('programme en cours', { path: '/gallery', clock: true }, async ({ page }) => {
+  const bar = page.getByRole('button', { name: /^1 ?Chaîne Une/ }).locator('[style*="width"]')
+  const width = () => bar.evaluate((el) => parseFloat(el.style.width))
+  await bar.waitFor()
+  const before = await width()
+  await page.clock.runFor(10 * 60_000)
+  const after = await width()
+  check('la barre avance seule', before > 20 && after - before > 20, `${before} % puis ${after} %`)
+  const empty = page.getByRole('button', { name: /^3 ?Durée nulle/ })
+  check(
+    'sans durée, pas de barre',
+    (await empty.count()) === 1 && (await empty.locator('[style]').count()) === 0
+  )
+})
+
 scenario('choix de l’écran', { fixture: { tvOnline: false } }, async ({ page, fixture }) => {
   await button(page, 'Écran de lecture : PC').click()
   await sheet(page).waitFor()
@@ -402,8 +506,14 @@ const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',
   sheet: '[role="dialog"] button + button { margin-top: -50px }',
   targets: 'nav button { min-height: 30px }',
+  cutTargets: 'nav { height: 20px; overflow: hidden }',
   overflow: 'body { width: 120vw }',
-  hidden: 'nav { transform: translateX(60px) }'
+  wideContent: 'main p { min-width: 900px }',
+  wideHeader: 'nav { width: 600px }',
+  wideSheet: '[role="dialog"] button { min-width: 900px }',
+  hidden: 'nav { transform: translateX(60px) }',
+  covered: 'header::after { content: ""; position: fixed; inset: 0; z-index: 50 }',
+  toast: '[data-toast] { position: fixed; bottom: 100px; left: 60px }'
 }
 
 const TYPES = {
@@ -473,6 +583,7 @@ try {
     })
     const page = await context.newPage()
     page.setDefaultTimeout(8000)
+    if (s.clock) await page.clock.install()
     const errors = []
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     page.on('pageerror', (e) => errors.push(String(e)))

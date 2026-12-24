@@ -10,6 +10,26 @@ import { IconCheck, IconX } from '@renderer/components/ui/icons'
 import { cn } from '@renderer/components/ui/cn'
 import { useNav, type SheetName } from '../lib/nav'
 import { IconButton } from './Button'
+import { ToastMessage } from './Toast'
+
+/**
+ * Ce qui entoure la feuille ouverte, et reste en place quand une autre la
+ * remplace. À la fermeture, le focus revient à ce qui a ouvert la première, ou
+ * au contenu de la page si ce bouton n'existe plus.
+ */
+export function SheetLayer({ children }: { children: ReactNode }): ReactElement {
+  // Lu avant que la page derrière ne devienne inerte et ne perde son focus.
+  const [opener] = useState(() => document.activeElement)
+  useEffect(
+    () => () => {
+      const known = opener instanceof HTMLElement && opener !== document.body && opener.isConnected
+      const target = known ? opener : document.querySelector<HTMLElement>('main')
+      target?.focus({ preventScroll: true })
+    },
+    [opener]
+  )
+  return <>{children}</>
+}
 
 /** Au-delà, lâcher la feuille la ferme. */
 const DISMISS_PX = 90
@@ -29,16 +49,10 @@ export function Sheet({
 }): ReactElement {
   const { back } = useNav()
   const panel = useRef<HTMLDivElement>(null)
-  // Lu avant que la page derrière ne devienne inerte et ne perde son focus.
-  const [opener] = useState(() => document.activeElement)
-  const dragFrom = useRef<number | null>(null)
+  /** Le doigt qui tient la feuille ; les autres ne comptent pas. */
+  const drag = useRef<{ pointerId: number; from: number } | null>(null)
 
-  useEffect(() => {
-    panel.current?.focus({ preventScroll: true })
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
-    }
-  }, [opener])
+  useEffect(() => panel.current?.focus({ preventScroll: true }), [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -52,22 +66,23 @@ export function Sheet({
     panel.current!.style.transform = y > 0 ? `translateY(${y}px)` : ''
   }
   const onDown = (e: PointerEvent<HTMLElement>): void => {
-    if ((e.target as Element).closest('button')) return
-    dragFrom.current = e.clientY
+    if (drag.current || (e.target as Element).closest('button')) return
+    drag.current = { pointerId: e.pointerId, from: e.clientY }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   const onMove = (e: PointerEvent): void => {
-    if (dragFrom.current !== null) moveTo(e.clientY - dragFrom.current)
+    if (drag.current?.pointerId === e.pointerId) moveTo(e.clientY - drag.current.from)
   }
   const onUp = (e: PointerEvent): void => {
-    if (dragFrom.current === null) return
-    const distance = e.clientY - dragFrom.current
-    dragFrom.current = null
+    if (drag.current?.pointerId !== e.pointerId) return
+    const distance = e.clientY - drag.current.from
+    drag.current = null
     if (distance > DISMISS_PX) back()
     else moveTo(0)
   }
-  const onCancel = (): void => {
-    dragFrom.current = null
+  const onCancel = (e: PointerEvent): void => {
+    if (drag.current?.pointerId !== e.pointerId) return
+    drag.current = null
     moveTo(0)
   }
 
@@ -101,7 +116,11 @@ export function Sheet({
             <IconX size={22} strokeWidth={2} />
           </IconButton>
         </div>
-        <div className="no-scrollbar min-h-0 overflow-y-auto overscroll-contain pb-safe-26">
+        <ToastMessage className="px-5 pb-3" />
+        <div
+          data-sheet-body
+          className="no-scrollbar min-h-0 overflow-y-auto overscroll-contain pb-safe-26"
+        >
           {children}
         </div>
       </div>

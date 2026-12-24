@@ -6,6 +6,7 @@ import { Dock } from './ui/Dock'
 import { Frame } from './ui/Frame'
 import { Header } from './ui/Header'
 import { Sections } from './ui/Sections'
+import { SheetLayer } from './ui/Sheet'
 import { Toast } from './ui/Toast'
 
 /** Le contenu des rubriques, posé dans le cadre commun. */
@@ -64,12 +65,15 @@ export function App(): ReactElement {
         {/* D'une rubrique à l'autre, le cadre reste et garde le focus. */}
         <Page key={route.page === 'section' ? 'section' : pageId} route={route} />
       </div>
-      {sheet &&
-        (SheetContent ? (
-          <SheetContent key={sheet.name} data={sheet.data} />
-        ) : (
-          <NotReadySheet key={sheet.name} name={sheet.name} />
-        ))}
+      {sheet && (
+        <SheetLayer>
+          {SheetContent ? (
+            <SheetContent key={sheet.name} data={sheet.data} />
+          ) : (
+            <NotReadySheet key={sheet.name} name={sheet.name} />
+          )}
+        </SheetLayer>
+      )}
       <Toast />
     </>
   )

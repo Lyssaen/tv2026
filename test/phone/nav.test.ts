@@ -76,6 +76,19 @@ describe('navigation', () => {
     expect(nav.current()).toMatchObject({ pageId, scrollTop: 300 })
   })
 
+  it('garde la hauteur atteinte depuis, quand une feuille se rouvre puis se ferme', () => {
+    const history = memoryHistory()
+    const nav = createNav(history)
+    nav.setScroll(300)
+    nav.openSheet('menu')
+    nav.back()
+    nav.setScroll(900)
+    history.forward()
+    expect(nav.current()).toMatchObject({ sheet: { name: 'menu' }, scrollTop: 900 })
+    nav.back()
+    expect(nav.current()).toMatchObject({ sheet: null, scrollTop: 900 })
+  })
+
   it('changer de rubrique ne remplit pas l’historique', () => {
     const history = memoryHistory()
     const nav = createNav(history)

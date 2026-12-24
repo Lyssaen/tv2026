@@ -32,7 +32,10 @@ export function Block({
 /** Des `TitleCard` côte à côte, qui défilent de gauche à droite. */
 export function Rail({ children }: { children: ReactNode }): ReactElement {
   return (
-    <div className="no-scrollbar flex items-start gap-3 overflow-x-auto px-4 py-1 *:w-28 *:flex-none">
+    <div
+      data-scroll-x
+      className="no-scrollbar flex items-start gap-3 overflow-x-auto px-4 py-1 *:w-28 *:flex-none"
+    >
       {children}
     </div>
   )
