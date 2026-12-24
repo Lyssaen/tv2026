@@ -9,7 +9,14 @@ import { fmtLength } from '../lib/mine'
 import type { Route } from '../lib/nav'
 import { titleParams, usePageData } from '../lib/pageData'
 import { isBusy, patch, peek, useSending } from '../lib/resource'
-import { episodeName, episodeRequest, pickEpisode, pickSeason } from '../lib/series'
+import {
+  episodeName,
+  episodeRequest,
+  pickEpisode,
+  pickSeason,
+  settleTap,
+  type SeasonTap
+} from '../lib/series'
 import { usePhone } from '../lib/store'
 import { onScreen } from '../lib/target'
 import { Button, IconButton } from '../ui/Button'
@@ -21,8 +28,8 @@ import { BackHeader, TargetButton } from '../ui/Header'
 import { PageState } from '../ui/PageState'
 import { PlayBar } from '../ui/PlayBar'
 
-/** La saison touchée dans chaque série, gardée en quittant la page. */
-const tappedSeason = new Map<string, number>()
+/** La saison touchée dans chaque série, gardée en quittant la page : voir `settleTap`. */
+const tappedSeason = new Map<string, SeasonTap>()
 
 export function SeriesDetail({
   route: { id, sourceId }
@@ -43,10 +50,15 @@ export function SeriesDetail({
   // La saison proposée, tenue dès la première réponse de cette visite : une
   // relecture ne la change pas sous le doigt.
   const [held, setHeld] = useState<number>()
+  const [carried] = useState(() => tappedSeason.get(page))
   useEffect(() => {
-    if (data && read !== arrivedWith) setHeld((n) => n ?? pickSeason(data))
-  }, [data, read, arrivedWith])
-  const wanted = tappedSeason.get(page) ?? held ?? (data && pickSeason(data))
+    if (!data || read === arrivedWith || held !== undefined) return
+    const tap = settleTap(tappedSeason.get(page), carried, data)
+    if (tap) tappedSeason.set(page, tap)
+    else tappedSeason.delete(page)
+    setHeld(pickSeason(data))
+  }, [data, read, arrivedWith, held, carried, page])
+  const wanted = tappedSeason.get(page)?.season ?? held ?? (data && pickSeason(data))
   const season = data?.seasons.find((s) => s.seasonNumber === wanted)
   const shown = season ?? data?.seasons[0]
   const current = shown ? pickEpisode(shown) : null
@@ -86,7 +98,7 @@ export function SeriesDetail({
               seasons={series.seasons}
               value={shown.seasonNumber}
               onChange={(n) => {
-                tappedSeason.set(page, n)
+                tappedSeason.set(page, { season: n, auto: pickSeason(series) })
                 redraw((r) => r + 1)
               }}
             />

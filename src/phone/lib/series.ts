@@ -25,6 +25,28 @@ export function pickSeason({ seasons }: SeriesDetail): number {
   return (ongoing ?? partly ?? next ?? seasons[0])?.seasonNumber ?? 1
 }
 
+/** Une saison touchée, avec celle qui était proposée à ce moment-là. */
+export interface SeasonTap {
+  season: number
+  auto: number
+}
+
+/**
+ * Ce que devient un appui à la première lecture neuve d'une visite. Hérité d'une
+ * visite d'avant (`carried`), il tombe si la reprise proposée a changé depuis ;
+ * fait pendant celle-ci, il reste.
+ */
+export function settleTap(
+  tap: SeasonTap | undefined,
+  carried: SeasonTap | undefined,
+  series: SeriesDetail
+): SeasonTap | undefined {
+  if (!tap) return undefined
+  const auto = pickSeason(series)
+  if (tap === carried && tap.auto !== auto) return undefined
+  return { season: tap.season, auto }
+}
+
 /** L'épisode commencé, sinon le premier non vu, sinon le premier. */
 export function pickEpisode<E extends { resumeSecs: number; watched: boolean }>(season: {
   episodes: E[]

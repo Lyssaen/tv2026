@@ -149,6 +149,27 @@ describe('favoris retirés des listes', () => {
     expect(titles()).toEqual(['A', 'C'])
   })
 
+  it('refusé, un ajouté depuis revient à la fin, pas en tête', async () => {
+    await R.refresh(
+      'favorites',
+      () => Promise.resolve({ movies: [a, b], series: [], live: [] }),
+      new AbortController().signal
+    )
+    let refuseA!: () => void
+    post.mockImplementationOnce(
+      () => new Promise((_, reject) => (refuseA = () => reject(new Error('Refusé.'))))
+    )
+    const first = A.setListedFavorite(a, false)
+    post.mockResolvedValueOnce({ ok: true })
+    await A.setListedFavorite(c, true)
+    post.mockRejectedValueOnce(new Error('Refusé.'))
+    await A.setListedFavorite(c, false)
+    expect(titles()).toEqual(['B', 'C'])
+    refuseA()
+    await first
+    expect(titles()).toEqual(['A', 'B', 'C'])
+  })
+
   it('un ajout refusé ne laisse rien', async () => {
     await R.refresh(
       'favorites',

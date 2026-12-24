@@ -86,7 +86,9 @@ export async function setListedFavorite(entry: FavoriteEntry, favorite: boolean)
     return () =>
       editList(list, (entries) => {
         const rank = removal.order.indexOf(key)
-        const after = entries.findIndex((f) => removal.order.indexOf(titleKey(f)) > rank)
+        // Inconnue de cet ordre (ajoutée depuis) : à la fin.
+        const after =
+          rank < 0 ? -1 : entries.findIndex((f) => removal.order.indexOf(titleKey(f)) > rank)
         const next = others(entries)
         next.splice(after < 0 ? next.length : after, 0, entry)
         return next

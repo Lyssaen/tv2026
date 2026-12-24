@@ -14,6 +14,7 @@ import {
   openLibraryOther,
   pickEpisode,
   pickSeason,
+  settleTap,
   resumeRequest,
   resumeRoute
 } from '@phone/lib/series'
@@ -167,5 +168,28 @@ describe('nom d’épisode', () => {
     expect(episodeName('Titre S01E02', 'Titre', 2)).toBe('Épisode 2')
     expect(episodeName('Le col', 'Titre', 1)).toBe('Le col')
     expect(episodeName('Titres croisés', 'Titre', 1)).toBe('Titres croisés')
+  })
+})
+
+describe('la saison touchée', () => {
+  /** Une série dont la reprise est dans la saison `n`. */
+  const resumedIn = (n: number): SeriesDetail =>
+    serie([1, 2, 3].map((i) => season(i, [ep(i * 100 + 1, i === n ? { resumeSecs: 300 } : {})])))
+  const before = { season: 1, auto: 2 }
+
+  it('tient tant que la reprise proposée n’a pas changé', () => {
+    expect(settleTap(before, before, resumedIn(2))).toEqual(before)
+  })
+
+  it('tombe quand on a regardé ailleurs depuis', () => {
+    expect(settleTap(before, before, resumedIn(3))).toBeUndefined()
+  })
+
+  it('faite pendant cette visite, reste et se cale sur la lecture neuve', () => {
+    expect(settleTap(before, undefined, resumedIn(3))).toEqual({ season: 1, auto: 3 })
+  })
+
+  it('sans appui, rien', () => {
+    expect(settleTap(undefined, undefined, resumedIn(3))).toBeUndefined()
   })
 })

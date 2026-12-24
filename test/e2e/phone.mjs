@@ -1222,6 +1222,8 @@ scenario(
     await heading(page, 'Les Hauts Plateaux').waitFor()
     const season = (n) => button(page, `Saison ${n}`).getAttribute('aria-pressed')
     check('d’abord la saison 2', (await season(2)) === 'true')
+    // Un appui d’avant ne doit pas cacher ce qui a été regardé ensuite.
+    await button(page, 'Saison 2').click()
     await button(page, 'Retour').click()
     // Depuis, la saison 1 a été reprise sur la TV.
     await page.route('**/api/series?**', async (route) => {
