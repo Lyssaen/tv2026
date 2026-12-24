@@ -4062,6 +4062,32 @@ scenario(
 )
 
 scenario(
+  'PC en veille',
+  { ...idle, clock: true, allowErrors: /ERR_|Failed/ },
+  async ({ page, fixture }) => {
+    await page.getByRole('heading', { name: 'En direct' }).waitFor()
+    await page.evaluate(() => {
+      window.said = []
+      new window.MutationObserver(() => {
+        const toast = document.querySelector('[data-toast]')?.textContent
+        if (toast) window.said.push(toast)
+      }).observe(document.body, { childList: true, subtree: true, characterData: true })
+    })
+    await fixture.pause()
+    check('le bandeau s’affiche', await appears(connectionLost(page)))
+    for (let i = 0; i < 10; i++) {
+      await page.clock.runFor(10_000)
+      await page.waitForTimeout(50)
+    }
+    const said = await page.evaluate(() => window.said)
+    check('rien d’autre en 100 s', said.length === 0, said[0])
+    await button(page, 'Réessayer').click()
+    check('« Réessayer » dit pourquoi', await until(page, () => window.said.length > 0))
+    await fixture.resume()
+  }
+)
+
+scenario(
   'direct muet',
   { fixture: { tvPlaying: false, retryMs: 2000 }, clock: true },
   async ({ page, fixture }) => {
