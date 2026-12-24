@@ -105,10 +105,17 @@ function Programme({ programme }: { programme: ProgrammeNow }): ReactElement {
   }, [programme.title, until])
   return (
     <>
-      <span ref={line} className="flex text-[13px] text-gray-400">
+      {/* Sous 360 px, l'heure de fin passe à la ligne : le titre aurait trop peu de place. */}
+      <span
+        ref={line}
+        className="flex text-[13px] text-gray-400 max-[359px]:flex-col max-[359px]:leading-[1.3]"
+      >
         <span className="truncate">{programme.title}</span>
-        <span className="flex-none whitespace-pre">
-          <span hidden={cut}>,</span> {until}
+        <span className="flex-none whitespace-pre max-[359px]:whitespace-normal">
+          <span hidden={cut} className="max-[359px]:hidden">
+            ,
+          </span>{' '}
+          {until}
         </span>
       </span>
       {progress !== null && <ProgressBar value={progress} className="mt-1.5 h-1! bg-gray-800!" />}

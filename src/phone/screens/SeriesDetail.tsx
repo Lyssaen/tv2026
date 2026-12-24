@@ -6,17 +6,17 @@ import { downloadEpisode, downloadKey, downloadSeason } from '../lib/actions'
 import { titleKey } from '../lib/format'
 import { launch } from '../lib/launch'
 import { fmtLength } from '../lib/mine'
-import { nav, type Route } from '../lib/nav'
+import { nav, useNav, type Route } from '../lib/nav'
 import { titleParams, usePageData } from '../lib/pageData'
 import { isBusy, patch, peek, useSending } from '../lib/resource'
 import {
   episodeName,
   episodeRequest,
-  pickEpisode,
+  openSeries,
   pickSeason,
   proposeEpisode,
-  settleTap,
-  type SeasonTap
+  settleVisit,
+  type SeriesVisit
 } from '../lib/series'
 import { usePhone } from '../lib/store'
 import { onScreen } from '../lib/target'
@@ -29,15 +29,6 @@ import { BackHeader, TargetButton } from '../ui/Header'
 import { PageState } from '../ui/PageState'
 import { PlayBar } from '../ui/PlayBar'
 
-/**
- * La saison touchée dans chaque série, gardée en quittant la page : voir `settleTap`.
- * Ouverte sur un épisode, une fiche ne garde que les appuis faits pour lui : sinon
- * un appui d'avant cacherait l'épisode qu'on vient de toucher.
- */
-const tappedSeason = new Map<string, SeasonTap>()
-/** Le choix habituel à la première lecture d'une fiche ouverte sur un épisode : voir `proposeEpisode`. */
-const usualThen = new Map<string, number>()
-
 export function SeriesDetail({
   route: { id, sourceId, episodeId }
 }: {
@@ -49,35 +40,25 @@ export function SeriesDetail({
     '/api/series',
     titleParams(id, sourceId)
   )
-  const [, redraw] = useState(0)
   const screen = usePhone((s) => s.target.screen)
 
   // Ce qui était déjà lu en arrivant peut dater d'avant la dernière lecture.
   const [arrivedWith] = useState(() => peek(page).read)
-  // La saison proposée, tenue dès la première réponse de cette visite : une
+  /** Gardé avec l'entrée d'historique : une nouvelle visite repart de zéro. */
+  const kept = useNav().kept as SeriesVisit | undefined
+  const [carried] = useState(kept?.tap)
+  // La saison proposée, tenue dès la première réponse depuis qu'on est là : une
   // relecture ne la change pas sous le doigt.
   const [held, setHeld] = useState<number>()
-  /** La série, et l'épisode visé s'il y en a un. */
-  const visit = `${page}:${episodeId ?? ''}`
-  const [carried] = useState(() => tappedSeason.get(visit))
   useEffect(() => {
     if (!data || read === arrivedWith || held !== undefined) return
-    const tap = settleTap(tappedSeason.get(visit), carried, data)
-    if (tap) tappedSeason.set(visit, tap)
-    else tappedSeason.delete(visit)
-    const usual = proposeEpisode(data).episode
-    if (episodeId !== undefined && usual && !usualThen.has(visit)) usualThen.set(visit, usual.id)
-    setHeld(proposeEpisode(data, episodeId, usualThen.get(visit)).season)
-  }, [data, read, arrivedWith, held, carried, visit, episodeId])
-  const proposal = data && proposeEpisode(data, episodeId, usualThen.get(visit))
-  const wanted = tappedSeason.get(visit)?.season ?? held ?? proposal?.season
-  const season = data?.seasons.find((s) => s.seasonNumber === wanted)
-  const shown = season ?? data?.seasons[0]
-  const current = !shown
-    ? null
-    : proposal?.season === shown.seasonNumber
-      ? proposal.episode
-      : pickEpisode(shown)
+    const visit = settleVisit(kept ?? {}, carried, data)
+    nav.keep(visit)
+    setHeld(proposeEpisode(data, episodeId, visit).season)
+  }, [data, read, arrivedWith, held, carried, kept, episodeId])
+  const { season: shown, episode: current } = data
+    ? openSeries(data, episodeId, kept ?? {}, held)
+    : { season: undefined, episode: null }
   const series = data && { ...data, sourceId: data.sourceId ?? sourceId }
 
   return (
@@ -114,8 +95,7 @@ export function SeriesDetail({
               seasons={series.seasons}
               value={shown.seasonNumber}
               onChange={(n) => {
-                tappedSeason.set(visit, { season: n, auto: pickSeason(series) })
-                redraw((r) => r + 1)
+                nav.keep({ ...kept, tap: { season: n, auto: pickSeason(series) } })
               }}
             />
           )}

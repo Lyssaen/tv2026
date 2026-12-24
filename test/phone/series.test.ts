@@ -15,10 +15,13 @@ import {
   pickEpisode,
   pickSeason,
   proposeEpisode,
+  openSeries,
   settleTap,
+  settleVisit,
   isPlayableResume,
   resumeRequest,
-  resumeRoute
+  resumeRoute,
+  type SeriesVisit
 } from '@phone/lib/series'
 
 const ep = (id: number, over: Partial<EpisodeDetail> = {}): EpisodeDetail => ({
@@ -80,8 +83,8 @@ describe('choix de la saison et de l’épisode', () => {
 })
 
 describe('l’épisode demandé par une reprise', () => {
-  const pick = (series: SeriesDetail, asked?: number, first?: number) => {
-    const { season, episode } = proposeEpisode(series, asked, first)
+  const pick = (series: SeriesDetail, asked?: number, visit?: SeriesVisit) => {
+    const { season, episode } = proposeEpisode(series, asked, visit)
     return [season, episode?.id]
   }
   const range = (s: number, n: number, over: Record<number, Partial<EpisodeDetail>> = {}) =>
@@ -113,7 +116,7 @@ describe('l’épisode demandé par une reprise', () => {
   })
 
   it('fini depuis, passe au suivant non vu, saison suivante comprise', () => {
-    expect(pick(serie([range(1, 8, { 5: seen, 6: seen, 7: seen })]), 106, 101)).toEqual([1, 108])
+    expect(pick(serie([range(1, 8, { 5: seen, 6: seen, 7: seen })]), 106)).toEqual([1, 108])
     expect(pick(serie([range(1, 3), range(2, 3, { 3: seen }), range(3, 2)]), 203)).toEqual([3, 301])
     expect(pick(serie([range(1, 2, { 1: seen, 2: seen })]), 102)).toEqual([1, 101])
   })
@@ -123,14 +126,32 @@ describe('l’épisode demandé par une reprise', () => {
     expect(pick(serie([range(1, 3, { 2: again })]), 102)).toEqual([1, 102])
   })
 
-  it('cède à ce qui a été commencé ailleurs depuis, pas à ce qui l’était déjà', () => {
-    const series = serie([range(1, 6), range(2, 6), range(3, 2, { 1: { resumeSecs: 60 } })])
-    expect(pick(series, 205, 101)).toEqual([3, 301])
-    expect(pick(series, 205, 301)).toEqual([2, 205])
-    // En cours lui-même, il ne cède pas : c'est lui qu'on a touché.
-    const both = [range(1, 6, { 2: { resumeSecs: 90 } }), range(2, 6, { 5: { resumeSecs: 800 } })]
-    expect(pick(serie(both), 205, 205)).toEqual([2, 205])
-    expect(pick(serie([range(1, 6, { 4: { resumeSecs: 60 } })]), 104, 101)).toEqual([1, 104])
+  /** Ce que retient une fiche ouverte sur cette série-là. */
+  const visitOf = (series: SeriesDetail) => settleVisit({}, undefined, series)
+
+  it('cède à ce qui a été commencé depuis, pas à ce qui l’était déjà', () => {
+    const before = [range(1, 6), range(2, 6)]
+    const third = (over = {}) => range(3, 2, { 1: over })
+    const visit = visitOf(serie([...before, third()]))
+    const now = serie([...before, third({ resumeSecs: 60 })])
+    expect(pick(now, 205, visit)).toEqual([3, 301])
+    expect(pick(now, 205, visitOf(now))).toEqual([2, 205])
+    // Sa propre lecture n'est pas « ailleurs ».
+    expect(pick(serie([range(1, 6, { 5: { resumeSecs: 60 } }), third()]), 105, visit)).toEqual([
+      1, 105
+    ])
+  })
+
+  it('… même en cours, et même derrière un épisode abandonné', () => {
+    const at = { resumeSecs: 90 }
+    const visit = visitOf(serie([range(1, 6, { 2: at }), range(2, 6, { 5: at }), range(3, 2)]))
+    const now = serie([range(1, 6, { 2: at }), range(2, 6, { 5: at }), range(3, 2, { 1: at })])
+    expect(pick(now, 205, visit)).toEqual([3, 301])
+  })
+
+  it('suggéré, cède aussi à la suite d’un épisode fini depuis', () => {
+    const visit = visitOf(serie([range(1, 6)]))
+    expect(pick(serie([range(1, 6, { 1: seen })]), 104, visit)).toEqual([1, 102])
   })
 })
 
@@ -273,5 +294,67 @@ describe('la saison touchée', () => {
 
   it('sans appui, rien', () => {
     expect(settleTap(undefined, undefined, resumedIn(3))).toBeUndefined()
+  })
+})
+
+describe('ouvrir la fiche d’une série', () => {
+  const at = (secs: number) => ({ resumeSecs: secs })
+  const series = (over: Record<number, Partial<EpisodeDetail>> = {}) =>
+    serie(
+      [1, 2, 3].map((s) =>
+        season(
+          s,
+          [1, 2, 3].map((e) => ep(s * 100 + e, over[s * 100 + e]))
+        )
+      )
+    )
+  /** Une arrivée, avec ce que son entrée d'historique avait gardé. */
+  const arrive = (data: SeriesDetail, asked?: number, left: SeriesVisit = {}) => {
+    const visit = settleVisit(left, left.tap, data)
+    const { season, episode } = openSeries(data, asked, visit)
+    return { visit, shown: [season?.seasonNumber, episode?.id] }
+  }
+  const tapping = (visit: SeriesVisit, n: number, data: SeriesDetail): SeriesVisit => ({
+    ...visit,
+    tap: { season: n, auto: pickSeason(data) }
+  })
+  const both = series({ 102: at(90), 202: at(800) })
+
+  it('par un épisode commencé : lui, à chaque nouvel appui', () => {
+    const first = arrive(both, 202)
+    expect(first.shown).toEqual([2, 202])
+    expect(openSeries(both, 202, tapping(first.visit, 3, both)).season?.seasonNumber).toBe(3)
+    // Une nouvelle entrée ne garde rien de la précédente.
+    expect(arrive(both, 202).shown).toEqual([2, 202])
+  })
+
+  it('… sauf fini ou disparu', () => {
+    expect(arrive(series({ 202: seen }), 202).shown).toEqual([2, 203])
+    expect(arrive(both, 999).shown).toEqual([1, 102])
+  })
+
+  it('sans épisode : le choix habituel', () => {
+    expect(arrive(both).shown).toEqual([1, 102])
+    expect(arrive(series({ 201: seen })).shown).toEqual([2, 202])
+  })
+
+  it('en y revenant : la saison laissée', () => {
+    for (const asked of [undefined, 202]) {
+      const left = tapping(arrive(both, asked).visit, 3, both)
+      expect(arrive(both, asked, structuredClone(left)).shown).toEqual([3, 301])
+    }
+  })
+
+  it('… sauf si la reprise a changé depuis', () => {
+    const before = series({ 201: at(60) })
+    const now = series({ 201: seen, 301: at(60) })
+    for (const asked of [undefined, 201]) {
+      const left = tapping(arrive(before, asked).visit, 1, before)
+      expect(arrive(now, asked, structuredClone(left)).shown).toEqual([3, 301])
+    }
+  })
+
+  it('ne retient que les épisodes en cours', () => {
+    expect(arrive(both, 202).visit).toEqual({ usual: 102, started: [102, 202] })
   })
 })

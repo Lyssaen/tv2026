@@ -750,6 +750,10 @@ for (const size of SIZES) {
       )
 
       await button(page, 'Couper le son').click()
+      check(
+        'son nom suffit à dire son état',
+        (await button(page, 'Remettre le son').getAttribute('aria-pressed')) === null
+      )
       check('le son se coupe', (await video('muted')) === true)
       check('… et se rend', await appears(button(page, 'Remettre le son')))
       await slider(page, 'Volume').fill('40')
@@ -1311,7 +1315,8 @@ scenario('fiche d’une série', { fixture: { tvPlaying: false } }, async ({ pag
   )
 
   await button(page, 'Retour').click()
-  await card(page, /^Les Hauts Plateaux/).click()
+  await card(page, /^Les Hauts Plateaux/).waitFor()
+  await page.goForward()
   check(
     'en revenant, la saison choisie est gardée',
     (await seasonChip(page, 1).getAttribute('aria-pressed')) === 'true'
@@ -1394,7 +1399,7 @@ scenario(
       }
       await route.fulfill({ response: reply, json: data })
     })
-    await card(page, /^Les Hauts Plateaux/).click()
+    await page.goForward()
     check(
       'au retour, la saison et l’épisode repris',
       (await appears(button(page, 'Reprendre l’épisode 2 sur la TV'))) &&
@@ -3476,8 +3481,7 @@ scenario('reprise, l’épisode suggéré', idle, async ({ page }) => {
   check('… et tient au retour sur cette page', await pressedSeason(page, 2))
   await button(page, 'Retour').click()
   await card(page, /^Les Hauts Plateaux S01E06/).click()
-  await heading(page, 'Les Hauts Plateaux').waitFor()
-  check('touché de nouveau aussi, tant que rien n’a changé', await pressedSeason(page, 2))
+  check('touché de nouveau, l’épisode revient', await appears(six))
   await episodesAre(page, { 105: { watched: true }, 203: { resumeSecs: 120 } })
   await button(page, 'Retour').click()
   await page.goForward()
@@ -3487,7 +3491,7 @@ scenario('reprise, l’épisode suggéré', idle, async ({ page }) => {
   )
 })
 
-scenario('reprise, l’épisode en cours', idle, async ({ page, fixture }) => {
+scenario('reprise, l’épisode en cours', PLAYER, async ({ page, fixture }) => {
   const progress = { 102: { resumeSecs: 90 }, 205: { resumeSecs: 800 } }
   await episodesAre(page, progress)
   await resumeIs(page, { id: 205, title: 'Les Hauts Plateaux S02E05', positionSecs: 800 })
@@ -3500,6 +3504,26 @@ scenario('reprise, l’épisode en cours', idle, async ({ page, fixture }) => {
   )
   await five.click()
   check('le bouton le lance', await received(() => sentTo(fixture, '/api/play')[0]?.id === 205))
+  await seasonChip(page, 1).click()
+  await page.reload()
+  check(
+    'la saison touchée tient au rechargement',
+    (await appears(button(page, 'Reprendre l’épisode 2 sur la TV'))) &&
+      (await pressedSeason(page, 1))
+  )
+  await button(page, 'Retour').click()
+  await button(page, 'Ouvrir la fiche : Les Hauts Plateaux').click()
+  check(
+    'touché de nouveau, S2E5 et non la saison laissée',
+    (await appears(five)) && (await pressedSeason(page, 2))
+  )
+  await seasonChip(page, 1).click()
+  await page.getByRole('button', { name: /^2 Neige de juin/ }).waitFor()
+  await zapp(page, 'launch', EPISODE, 'phone')
+  await playing(page)
+  await button(page, 'Fermer').click()
+  await heading(page, 'Les Hauts Plateaux').waitFor()
+  check('au retour du lecteur, la saison laissée', await pressedSeason(page, 1))
   await button(page, 'Retour').click()
   await button(page, 'Séries').click()
   await card(page, /^Les Hauts Plateaux/).click()
@@ -3593,6 +3617,11 @@ for (const size of SIZES) {
       .first()
       .waitFor()
     await expectSoundLayout(page, 'direct-autre-ecran')
+    const whole = await page
+      .getByText('Le grand journal')
+      .first()
+      .evaluate((el) => el.scrollWidth <= el.clientWidth)
+    check('le programme en cours se lit en entier', whole)
     await page
       .getByRole('button', { name: /^Autre écran : / })
       .first()

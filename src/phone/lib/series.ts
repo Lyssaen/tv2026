@@ -32,9 +32,9 @@ export interface SeasonTap {
 }
 
 /**
- * Ce que devient un appui à la première lecture neuve d'une visite. Hérité d'une
- * visite d'avant (`carried`), il tombe si la reprise proposée a changé depuis ;
- * fait pendant celle-ci, il reste.
+ * Ce que devient un appui à la première lecture neuve. Trouvé en revenant sur la
+ * page (`carried`), il tombe si la reprise proposée a changé depuis ; fait depuis
+ * qu'on y est, il reste.
  */
 export function settleTap(
   tap: SeasonTap | undefined,
@@ -65,16 +65,23 @@ export interface EpisodeProposal {
   episode: EpisodeDetail | null
 }
 
+/** Ce que retient une visite de la fiche, avec son entrée d'historique. */
+export interface SeriesVisit {
+  tap?: SeasonTap
+  /** L'épisode du choix habituel, et ceux en cours, à la première lecture. */
+  usual?: number
+  started?: number[]
+}
+
 /**
  * L'épisode que propose la fiche, et sa saison. `asked` : celui d'une reprise,
- * préféré au choix habituel tant qu'il existe, et toujours s'il est en cours.
- * Fini, il laisse la place au prochain non vu. Seulement suggéré, il cède à un
- * épisode commencé ou fini depuis : `usualThen` est le choix habituel d'alors.
+ * préféré au choix habituel tant qu'il existe. Fini, il laisse la place au
+ * prochain non vu. Il cède à ce qui a été regardé depuis le début de la visite.
  */
 export function proposeEpisode(
   series: SeriesDetail,
   asked?: number,
-  usualThen?: number
+  { usual: usualThen, started }: SeriesVisit = {}
 ): EpisodeProposal {
   const season = pickSeason(series)
   const own = series.seasons.find((s) => s.seasonNumber === season)
@@ -85,14 +92,52 @@ export function proposeEpisode(
   const at = all.findIndex(({ episode }) => episode.id === asked)
   const found = all[at]
   if (!found) return usual
-  if (found.episode.resumeSecs > 0) return found
 
-  const elsewhere = usualThen !== undefined && usual.episode?.id !== usualThen
-  if (elsewhere && usual.episode!.resumeSecs > 0) return usual
+  const since = all.find(
+    ({ episode: { id, resumeSecs } }) =>
+      resumeSecs > 0 && id !== asked && started && !started.includes(id)
+  )
+  if (since) return since
+  if (found.episode.resumeSecs > 0) return found
   if (found.episode.watched) {
     return all.slice(at + 1).find(({ episode }) => !episode.watched) ?? usual
   }
-  return elsewhere ? usual : found
+  return usualThen !== undefined && usual.episode?.id !== usualThen ? usual : found
+}
+
+/** La visite, à sa première lecture neuve. `carried` : l'appui trouvé en arrivant, voir `settleTap`. */
+export function settleVisit(
+  visit: SeriesVisit,
+  carried: SeasonTap | undefined,
+  series: SeriesDetail
+): SeriesVisit {
+  const tap = settleTap(visit.tap, carried, series)
+  const usual = visit.usual ?? proposeEpisode(series).episode?.id
+  return {
+    ...(tap ? { tap } : {}),
+    ...(usual === undefined ? {} : { usual }),
+    started:
+      visit.started ??
+      series.seasons.flatMap((s) => s.episodes.filter((e) => e.resumeSecs > 0).map((e) => e.id))
+  }
+}
+
+/**
+ * La saison montrée, et l'épisode du grand bouton. Une saison touchée passe
+ * devant ; `held` : celle déjà montrée, qu'une relecture ne change pas.
+ */
+export function openSeries(
+  series: SeriesDetail,
+  asked: number | undefined,
+  visit: SeriesVisit,
+  held?: number
+): { season: SeasonDetail | undefined; episode: EpisodeDetail | null } {
+  const proposal = proposeEpisode(series, asked, visit)
+  const wanted = visit.tap?.season ?? held ?? proposal.season
+  const season = series.seasons.find((s) => s.seasonNumber === wanted) ?? series.seasons[0]
+  if (!season) return { season, episode: null }
+  const episode = proposal.season === season.seasonNumber ? proposal.episode : pickEpisode(season)
+  return { season, episode }
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')

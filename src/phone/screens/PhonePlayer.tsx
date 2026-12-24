@@ -191,7 +191,6 @@ function Sound({ modes }: { modes: VideoModes }): ReactElement | null {
     <div role="group" aria-label="Son" className="flex items-center gap-2">
       <IconButton
         label={volume.muted ? 'Remettre le son' : 'Couper le son'}
-        aria-pressed={volume.muted}
         onClick={modes.toggleMute}
       >
         <Speaker size={20} />

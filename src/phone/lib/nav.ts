@@ -39,6 +39,8 @@ export interface NavView {
   section: Section
   /** Change avec la page, pas quand une feuille s'ouvre ou se ferme. */
   pageId: string
+  /** Ce que la page retient d'une visite : voir `keep`. */
+  kept?: unknown
 }
 
 export interface Nav {
@@ -50,6 +52,11 @@ export interface Nav {
   back(): void
   current(): NavView
   subscribe(listener: () => void): () => void
+  /**
+   * Retient des valeurs copiables avec cette entrée de l'historique : la page les
+   * retrouve par Retour, Suivant ou un rechargement ; une nouvelle visite, non.
+   */
+  keep(kept: unknown): void
   /** Retient la hauteur de la page affichée, sans prévenir les abonnés. */
   setScroll(top: number): void
   /** Écrit la hauteur dans l'historique, avant que la page ne disparaisse. */
@@ -119,7 +126,11 @@ export function createNav(history: NavHistory): Nav {
   history.onPop((state) => {
     const next = readEntry(state) ?? rootEntry()
     // Une feuille s'ouvre ou se ferme : la page est restée où l'utilisateur l'a laissée.
-    entry = next.pageId === entry.pageId ? { ...next, scrollTop: entry.scrollTop } : next
+    if (next.pageId === entry.pageId) {
+      const { scrollTop, kept } = entry
+      entry = { ...next, scrollTop, kept }
+      history.replaceState(entry)
+    } else entry = next
     leaving = false
     notify()
     const waiting = queue
@@ -133,7 +144,10 @@ export function createNav(history: NavHistory): Nav {
     else run()
   }
 
-  const go = (next: Pick<Entry, 'route' | 'sheet' | 'scrollTop' | 'pageId'>, replace: boolean) => {
+  const go = (
+    next: Pick<Entry, 'route' | 'sheet' | 'scrollTop' | 'pageId' | 'kept'>,
+    replace: boolean
+  ) => {
     const section = next.route.page === 'section' ? next.route.section : entry.section
     if (!replace) history.replaceState(entry)
     entry = { zapp: 1, ...next, section, depth: entry.depth + (replace ? 0 : 1) }
@@ -151,9 +165,9 @@ export function createNav(history: NavHistory): Nav {
     },
     openSheet(name, data) {
       whenSettled(() => {
-        const { route, scrollTop, pageId } = entry
+        const { route, scrollTop, pageId, kept } = entry
         const sheet = data === undefined ? { name } : { name, data }
-        go({ route, scrollTop, pageId, sheet }, entry.sheet !== null)
+        go({ route, scrollTop, pageId, kept, sheet }, entry.sheet !== null)
       })
     },
     back() {
@@ -165,6 +179,13 @@ export function createNav(history: NavHistory): Nav {
     subscribe(listener) {
       listeners.add(listener)
       return () => void listeners.delete(listener)
+    },
+    keep(kept) {
+      // Un retour est en route : l'entrée affichée n'est déjà plus la bonne.
+      if (leaving) return
+      entry = { ...entry, kept }
+      history.replaceState(entry)
+      notify()
     },
     setScroll(scrollTop) {
       entry = { ...entry, scrollTop }

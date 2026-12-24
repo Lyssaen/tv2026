@@ -56,6 +56,47 @@ describe('navigation', () => {
     expect(nav.current().route).toEqual(home)
   })
 
+  it('garde ce que la page retient avec son entrée, et rien pour une autre visite', () => {
+    const history = memoryHistory()
+    const nav = createNav(history)
+    const heard = vi.fn()
+    nav.push(film)
+    nav.subscribe(heard)
+    nav.keep({ season: 1 })
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(createNav(history).current().kept).toEqual({ season: 1 })
+    nav.back()
+    expect(nav.current().kept).toBeUndefined()
+    history.forward()
+    expect(nav.current().kept).toEqual({ season: 1 })
+    nav.back()
+    nav.push(film)
+    expect(nav.current().kept).toBeUndefined()
+  })
+
+  it('… aussi écrit pendant qu’une feuille est ouverte', () => {
+    const history = memoryHistory()
+    const nav = createNav(history)
+    nav.push(film)
+    nav.keep({ season: 1 })
+    nav.openSheet('target')
+    expect(nav.current().kept).toEqual({ season: 1 })
+    nav.keep({ season: 2 })
+    nav.back()
+    expect(nav.current()).toMatchObject({ sheet: null, kept: { season: 2 } })
+    expect(createNav(history).current().kept).toEqual({ season: 2 })
+  })
+
+  it('… mais pas pendant un retour, qui viserait une autre page', () => {
+    const history = slowHistory()
+    const nav = createNav(history)
+    nav.push(film)
+    nav.back()
+    nav.keep({ season: 1 })
+    history.settle()
+    expect(nav.current().kept).toBeUndefined()
+  })
+
   it('rend la hauteur de défilement de la page précédente', () => {
     const nav = createNav(memoryHistory())
     nav.setScroll(840)
