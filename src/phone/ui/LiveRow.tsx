@@ -12,7 +12,8 @@ export function LiveRow({
   favorite
 }: {
   entry: FavoriteEntry
-  favorite: boolean
+  /** Absent : pas encore connu. */
+  favorite?: boolean
 }): ReactElement {
   useSending()
   const { title, image, available } = entry

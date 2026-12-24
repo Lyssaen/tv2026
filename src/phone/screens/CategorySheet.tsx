@@ -1,8 +1,9 @@
 /** La feuille des catégories d'une liste, avec une recherche quand elles sont nombreuses. */
 import { useState, useSyncExternalStore, type ReactElement } from 'react'
-import { catalogues, type BrowseKind } from '../lib/browse'
+import { catalogues, isChosen, type BrowseKind } from '../lib/browse'
 import { matches } from '../lib/format'
 import { useNav } from '../lib/nav'
+import { usePhone } from '../lib/store'
 import { Sheet, SheetRow } from '../ui/Sheet'
 import { Empty } from '../ui/States'
 import { ALL_CATEGORIES } from './Catalogue'
@@ -17,8 +18,13 @@ export function CategorySheet({ data }: { data?: unknown }): ReactElement {
   const [query, setQuery] = useState('')
   const searchable = categories.length >= SEARCH_FROM
   const found = categories.filter((c) => matches(c.name, query))
-  const choose = (categoryId: string): void => {
-    list.filter({ categoryId })
+  const connections = usePhone((s) => s.server?.connections ?? [])
+  // Plusieurs sources : chaque ligne dit la sienne.
+  const several = new Set(categories.map((c) => c.sourceId)).size > 1
+  const sourceName = (id?: string): string | undefined =>
+    several ? connections.find((c) => c.id === id)?.name : undefined
+  const choose = (categoryId: string, categorySource = ''): void => {
+    list.filter({ categoryId, categorySource })
     back()
   }
 
@@ -45,15 +51,19 @@ export function CategorySheet({ data }: { data?: unknown }): ReactElement {
             onSelect={() => choose('')}
           />
         )}
-        {found.map(({ id, name, count }) => (
-          <SheetRow
-            key={id}
-            title={name}
-            detail={count === null ? undefined : `${count} ${count > 1 ? 'titres' : 'titre'}`}
-            selected={id === filters.categoryId}
-            onSelect={() => choose(id)}
-          />
-        ))}
+        {found.map((category) => {
+          const { id, sourceId, name, count } = category
+          const size = count === null ? '' : `${count} ${count > 1 ? 'titres' : 'titre'}`
+          return (
+            <SheetRow
+              key={`${sourceId ?? ''}:${id}`}
+              title={name}
+              detail={[sourceName(sourceId), size].filter(Boolean).join(', ') || undefined}
+              selected={isChosen(category, filters)}
+              onSelect={() => choose(id, sourceId)}
+            />
+          )
+        })}
         {found.length === 0 && <Empty>Aucune catégorie à ce nom.</Empty>}
       </div>
     </Sheet>

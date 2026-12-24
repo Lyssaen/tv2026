@@ -22,7 +22,8 @@ export function ChannelRow({
   now?: ProgrammeNow
   /** Ce qui ne va pas avec cette chaîne. */
   note?: string
-  favorite: boolean
+  /** Absent : pas encore connu, l'étoile n'est pas montrée. */
+  favorite?: boolean
   onPlay: () => void
   onFavorite: () => void
 }): ReactElement {
@@ -40,15 +41,21 @@ export function ChannelRow({
           {now && <Programme programme={now} />}
         </span>
       </button>
-      <IconButton
-        label={
-          favorite ? `Retirer ${channel.title} des favoris` : `Ajouter ${channel.title} aux favoris`
-        }
-        onClick={onFavorite}
-        className={favorite ? 'text-amber-300' : 'text-gray-400'}
-      >
-        {favorite ? <IconStar size={22} /> : <IconStarOutline />}
-      </IconButton>
+      {favorite === undefined ? (
+        <span className="size-11 flex-none" />
+      ) : (
+        <IconButton
+          label={
+            favorite
+              ? `Retirer ${channel.title} des favoris`
+              : `Ajouter ${channel.title} aux favoris`
+          }
+          onClick={onFavorite}
+          className={favorite ? 'text-amber-300' : 'text-gray-400'}
+        >
+          {favorite ? <IconStar size={22} /> : <IconStarOutline />}
+        </IconButton>
+      )}
     </div>
   )
 }

@@ -210,6 +210,8 @@ export interface ChannelItem {
 
 export interface CategoryItem {
   id: string
+  /** Deux sources peuvent employer le même id : une catégorie est source + id. */
+  sourceId?: string
   name: string
   count: number | null
 }

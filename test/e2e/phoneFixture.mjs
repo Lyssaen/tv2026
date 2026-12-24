@@ -71,7 +71,8 @@ const CATEGORIES = [
 ]
 
 /**
- * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[] }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean }} [options]
+ *   `mix` : la page s'ouvre sur les deux sources.
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
 export async function startPhoneFixture({
@@ -81,7 +82,8 @@ export async function startPhoneFixture({
   empty = false,
   pcOnly = false,
   seasonStops = false,
-  failing = false
+  failing = false,
+  mix = false
 } = {}) {
   const bundle = loadPhoneBundle(PHONE_OUT)
   if (!bundle) throw new Error('out/phone est absent : lance « npm run build:phone ».')
@@ -125,7 +127,8 @@ export async function startPhoneFixture({
   })
   const movies = list([
     movie(7, 'a', 'La Marée haute', 3, { local: true }),
-    movie(7, 'b', 'Marée noire', 4),
+    // Même id de catégorie que dans « a », sous un autre nom.
+    movie(7, 'b', 'Marée noire', 4, { categoryName: 'Jeunesse' }),
     movie(8, 'a', 'Trois Sommets', 4, { rating: 8.1, categoryId: '2', categoryName: 'Drame' }),
     movie(9, 'a', 'Minuit rue Basse', 2, { lang: null }),
     // De quoi charger plusieurs pages : des catégories à chercher, des affiches
@@ -308,7 +311,7 @@ export async function startPhoneFixture({
       hlsAvailable: true,
       guideAvailable: true,
       connections,
-      defaultSourceScope: 'master',
+      defaultSourceScope: mix ? 'mix' : 'master',
       counts: {
         movies: movies.length,
         series: series.length,
@@ -488,9 +491,13 @@ export async function startPhoneFixture({
       const all = { movie: movies, series, live: channels }[kind]
       if (!all) throw new HttpError(400, 'Type de catalogue invalide.')
       const scoped = all.filter(inScope(query))
-      const names = new Map(scoped.map((i) => [i.categoryId, i.categoryName]))
+      // Une catégorie est source + id.
+      const keyOf = (i) => `${i.sourceId}:${i.categoryId}`
+      const groups = new Map(scoped.map((i) => [keyOf(i), i]))
       const items = scoped.filter(
-        (i) => !query.get('categoryId') || i.categoryId === query.get('categoryId')
+        (i) =>
+          (!query.get('categoryId') || i.categoryId === query.get('categoryId')) &&
+          (!query.get('categorySource') || i.sourceId === query.get('categorySource'))
       )
       const page = Number(query.get('page') || 1)
       const pageSize = Number(query.get('pageSize') || 30)
@@ -498,10 +505,11 @@ export async function startPhoneFixture({
         kind,
         sortBy: query.get('sortBy') || (kind === 'live' ? 'number' : 'addedAt'),
         sortDir: query.get('sortDir') || 'desc',
-        categories: [...names].map(([id, name]) => ({
-          id,
-          name,
-          count: scoped.filter((i) => i.categoryId === id).length
+        categories: [...groups].map(([key, i]) => ({
+          id: i.categoryId,
+          sourceId: i.sourceId,
+          name: i.categoryName,
+          count: scoped.filter((other) => keyOf(other) === key).length
         })),
         total: items.length,
         page,
@@ -903,6 +911,12 @@ export async function startPhoneFixture({
     calls,
     /** Fichiers servis en plus : chemin → `{ body, type }`. */
     extras,
+    /** Le catalogue gagne `count` films, en tête des « Récents ». */
+    addMovies(count) {
+      movies.unshift(
+        ...Array.from({ length: count }, (_, i) => movie(900 + i, 'a', `Nouveauté ${i + 1}`, 1))
+      )
+    },
     /** Envoie un événement du direct : `player`, `tizen` ou `refresh`. */
     sse,
     /** Le PC disparaît, puis revient à la même adresse. */

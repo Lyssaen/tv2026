@@ -2,7 +2,7 @@
 import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
 import type { CatalogItem } from '@shared/types/phoneApi'
 import { Spinner } from '@renderer/components/ui/Spinner'
-import { catalogues, SORTS, type BrowseFilters, type BrowseList } from '../lib/browse'
+import { catalogues, isChosen, SORTS, type BrowseFilters, type BrowseList } from '../lib/browse'
 import { titleKey } from '../lib/format'
 import { useNav } from '../lib/nav'
 import { usePhone } from '../lib/store'
@@ -24,8 +24,9 @@ export const ALL_CATEGORIES = 'Toutes les catégories'
 
 /** La liste d'une rubrique, ouverte sur la source choisie et le dernier catalogue. */
 export function useBrowseList(list: BrowseList) {
-  const source = usePhone((s) => s.sourceScope)
-  const updatedAt = usePhone((s) => s.refresh?.finishedAt ?? 0)
+  // Avant `/api/state`, la source n'est que supposée.
+  const source = usePhone((s) => (s.server ? s.sourceScope : null))
+  const updatedAt = usePhone((s) => s.refresh?.finishedAt ?? null)
   useEffect(() => list.open(source, updatedAt), [list, source, updatedAt])
   return useSyncExternalStore(list.subscribe, list.get, list.get)
 }
@@ -35,18 +36,18 @@ export function Catalogue({ kind }: { kind: 'movie' | 'series' }): ReactElement 
   const { filters, data, categories, loading, error } = useBrowseList(list)
   const { push, openSheet } = useNav()
   const items = (data?.items ?? []) as CatalogItem[]
-  const category = categories.find((c) => c.id === filters.categoryId)?.name ?? ALL_CATEGORIES
+  const category = categories.find((c) => isChosen(c, filters))?.name ?? ALL_CATEGORIES
   const filtered = Boolean(filters.categoryId || filters.audio || filters.subFr)
 
   return (
     <>
       <div className="short:flex short:items-start">
-        <div className="flex gap-2 px-4 pt-1 pb-2.5 short:min-w-0 short:flex-1 short:pr-0">
+        <div className="flex gap-2 px-4 pt-1 pb-2.5 max-[359px]:flex-wrap short:min-w-0 short:flex-1 short:pr-0">
           <button
             type="button"
             aria-label={`Catégorie : ${category}`}
             onClick={() => openSheet('category', { kind })}
-            className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-full border border-gray-700 px-4 text-left text-sm font-semibold"
+            className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-full border border-gray-700 px-4 text-left text-sm font-semibold max-[359px]:basis-full"
           >
             <span className="truncate">{category}</span>
             <IconChevronDown size={18} className="flex-none text-gray-400" />

@@ -7,7 +7,7 @@ import {
   windowRange,
   type BrowseFilters
 } from '@phone/lib/browse'
-import { homeLive, splitEpisode } from '@phone/lib/home'
+import { homeLive, isLiked, splitEpisode } from '@phone/lib/home'
 
 const item = (sourceId: string, id: number): CatalogItem => ({
   id,
@@ -24,13 +24,14 @@ function response(
   items: CatalogItem[],
   page = 1,
   total = 90,
-  categories: string[] = ['1', '2']
+  categories: string[] = ['1', '2'],
+  source = 'a'
 ): BrowseResponse {
   return {
     kind: 'movie',
     sortBy: 'addedAt',
     sortDir: 'desc',
-    categories: categories.map((id) => ({ id, name: `Cat ${id}`, count: 1 })),
+    categories: categories.map((id) => ({ id, sourceId: source, name: `Cat ${id}`, count: 1 })),
     total,
     page,
     pageSize: 30,
@@ -69,6 +70,7 @@ describe('browseParams', () => {
     const filters: BrowseFilters = {
       source: 'mix',
       categoryId: '12',
+      categorySource: 'b',
       sort: 'rating:desc',
       audio: 'fr',
       subFr: true
@@ -77,6 +79,7 @@ describe('browseParams', () => {
       kind: 'movie',
       source: 'mix',
       categoryId: '12',
+      categorySource: 'b',
       sortBy: 'rating',
       sortDir: 'desc',
       audio: 'fr',
@@ -175,12 +178,52 @@ describe('liste d’un catalogue', () => {
     expect(list.get().data).toBeNull()
   })
 
-  it('relit après une mise à jour du catalogue', async () => {
+  it('ne relit pas pendant une mise à jour du catalogue, puis une fois à la fin', async () => {
     const { list, calls } = fakePc()
-    list.open('master', 0)
+    list.open('master', 100)
     await calls[0].ok(response([item('a', 1)]))
-    list.open('master', 123)
+    // La mise à jour commence : le PC ne dit plus de date.
+    list.open('master', null)
+    list.open('master', 100)
+    expect(calls).toHaveLength(1)
+    list.open('master', null)
+    list.open('master', 200)
     expect(calls).toHaveLength(2)
+  })
+
+  it('après une mise à jour, garde tout à l’écran jusqu’à avoir relu autant de pages', async () => {
+    const { list, calls } = fakePc()
+    list.open('master', 100)
+    await calls[0].ok(response([item('a', 1)]))
+    list.more()
+    await calls[1].ok(response([item('a', 2)], 2))
+    list.open('master', 200)
+    expect(titles(list.get().data)).toEqual(['a1', 'a2'])
+    await calls[2].ok(response([item('a', 9)]))
+    expect(titles(list.get().data)).toEqual(['a1', 'a2'])
+    expect(calls[3].params.page).toBe('2')
+    await calls[3].ok(response([item('a', 1)], 2))
+    expect(titles(list.get().data)).toEqual(['a9', 'a1'])
+    expect(calls).toHaveLength(4)
+  })
+
+  it('une relecture en échec garde la liste, et « Réessayer » la recommence', async () => {
+    const { list, calls } = fakePc()
+    list.open('master', 100)
+    await calls[0].ok(response([item('a', 1)]))
+    list.open('master', 200)
+    await calls[1].fail('non')
+    expect(titles(list.get().data)).toEqual(['a1'])
+    list.retry()
+    expect(calls[2].params.page).toBe('1')
+    await calls[2].ok(response([item('a', 2)]))
+    expect(titles(list.get().data)).toEqual(['a2'])
+  })
+
+  it('ne demande rien tant que la source n’est pas connue', () => {
+    const { list, calls } = fakePc()
+    list.open(null)
+    expect(calls).toHaveLength(0)
   })
 
   it('redemande à la visite suivante quand rien n’a pu être lu', async () => {
@@ -191,18 +234,30 @@ describe('liste d’un catalogue', () => {
     expect(calls).toHaveLength(2)
   })
 
-  it('abandonne une catégorie que la source n’a pas', async () => {
+  it('oublie la catégorie dès que la source change', async () => {
     const { list, calls } = fakePc()
     list.open('master')
-    await calls[0].ok(response([], 1, 0))
-    list.filter({ categoryId: '2' })
+    await calls[0].ok(response([]))
+    list.filter({ categoryId: '2', categorySource: 'a' })
     await calls[1].ok(response([item('a', 1)]))
-    list.open('b')
-    await calls[2].ok(response([], 1, 0, ['9']))
+    list.open('mix')
+    expect(list.get().filters).toMatchObject({ categoryId: '', categorySource: '' })
+    expect(calls[2].params).not.toHaveProperty('categoryId')
+    expect(calls[2].params).not.toHaveProperty('categorySource')
+  })
+
+  it('abandonne une catégorie disparue du catalogue, même si son id sert ailleurs', async () => {
+    const { list, calls } = fakePc()
+    list.open('mix', 100)
+    await calls[0].ok(response([]))
+    list.filter({ categoryId: '2', categorySource: 'a' })
+    await calls[1].ok(response([item('a', 1)], 1, 1, ['2']))
+    list.open('mix', 200)
+    const other = response([], 1, 0)
+    other.categories = [{ id: '2', sourceId: 'b', name: 'Autre', count: 1 }]
+    await calls[2].ok(other)
     expect(list.get().filters.categoryId).toBe('')
     expect(calls[3].params).not.toHaveProperty('categoryId')
-    await calls[3].ok(response([item('b', 1)], 1, 1, ['9']))
-    expect(titles(list.get().data)).toEqual(['b1'])
   })
 
   it('trie par défaut selon le catalogue', () => {
@@ -270,6 +325,12 @@ describe('accueil', () => {
 
   it('ne sait pas encore tant que les favorites manquent', () => {
     expect(homeLive([], null)).toBeNull()
+  })
+
+  it('ne dit pas « pas favorite » tant que les favorites manquent', () => {
+    expect(isLiked(favorite(1), null)).toBeUndefined()
+    expect(isLiked(favorite(1), [favorite(1)])).toBe(true)
+    expect(isLiked(favorite(1), [{ ...favorite(1), sourceId: 'b' }])).toBe(false)
   })
 
   it('sépare la série de son épisode', () => {

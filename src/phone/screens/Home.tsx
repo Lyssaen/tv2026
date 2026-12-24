@@ -10,7 +10,7 @@ import { IconPlay } from '@renderer/components/ui/icons'
 import { Poster } from '@renderer/components/ui/Poster'
 import { ProgressBar } from '@renderer/components/ui/ProgressBar'
 import { titleKey } from '../lib/format'
-import { homeLive, splitEpisode } from '../lib/home'
+import { homeLive, isLiked, splitEpisode } from '../lib/home'
 import { launch } from '../lib/launch'
 import { resumeCaption } from '../lib/mine'
 import { useNav } from '../lib/nav'
@@ -76,11 +76,7 @@ export function Home(): ReactElement {
       {live && live.length > 0 && (
         <Block title="En direct">
           {live.map((entry) => (
-            <LiveRow
-              key={titleKey(entry)}
-              entry={entry}
-              favorite={liked?.some((f) => titleKey(f) === titleKey(entry)) ?? false}
-            />
+            <LiveRow key={titleKey(entry)} entry={entry} favorite={isLiked(entry, liked)} />
           ))}
         </Block>
       )}
@@ -107,7 +103,7 @@ function Resume({ item }: { item: ResumeItem }): ReactElement {
       <h2 className="sr-only">Reprendre</h2>
       <button
         type="button"
-        aria-label={`Ouvrir la fiche : ${title}`}
+        aria-label={route ? `Ouvrir la fiche : ${title}` : `Lire : ${title}`}
         onClick={route ? () => push(route) : play}
         className="w-[104px] flex-none self-start rounded-[10px]"
       >

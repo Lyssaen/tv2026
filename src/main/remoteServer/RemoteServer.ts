@@ -2159,6 +2159,12 @@ export class RemoteServer {
       const rawSortDir = url.searchParams.get('sortDir') ?? ''
       const browseSourceIds = resolveScopeIds(url.searchParams.get('source'))
       const lang = browseLangFilter(url.searchParams)
+      // Deux sources peuvent donner le même id à deux catégories : `categorySource` dit laquelle.
+      const categorySource = url.searchParams.get('categorySource')?.trim()
+      const itemSourceIds =
+        categoryId && categorySource ? resolveScopeIds(categorySource) : browseSourceIds
+      const categoryKey = (sourceId: string | undefined, id: string): string =>
+        `${sourceId ?? ''}:${id}`
 
       if (kind === 'movie') {
         const sortBy: 'name' | 'addedAt' | 'rating' | 'year' =
@@ -2175,10 +2181,13 @@ export class RemoteServer {
           browseSourceIds ? deps.listVodCategories(browseSourceIds) : deps.listVodCategories()
         ).map((c) => ({
           id: c.categoryId,
+          sourceId: c.sourceId,
           name: displayName(c.categoryName),
           count: c.streamCount ?? null
         }))
-        const catNames = new Map(categories.map((c) => [c.id, c.name]))
+        const catNames = new Map(
+          categories.map((c) => [categoryKey(c.sourceId, c.id), c.name])
+        )
         const completed = new Set(deps.listCompletedMovieIds())
         for (const libItem of deps.listLibrary()) {
           if (libItem.kind === 'movie' && libItem.streamId != null) completed.add(libItem.streamId)
@@ -2191,8 +2200,8 @@ export class RemoteServer {
           sortDir,
           lang
         }
-        const resPage = browseSourceIds
-          ? deps.listVodStreams(vodParams, browseSourceIds)
+        const resPage = itemSourceIds
+          ? deps.listVodStreams(vodParams, itemSourceIds)
           : deps.listVodStreams(vodParams)
         sendJson(res, 200, {
           kind: 'movie',
@@ -2208,7 +2217,7 @@ export class RemoteServer {
             sourceName: childSourceName(m.sourceId),
             title: displayName(m.name),
             categoryId: m.categoryId,
-            categoryName: catNames.get(m.categoryId) ?? '',
+            categoryName: catNames.get(categoryKey(m.sourceId, m.categoryId)) ?? '',
             image: img(m.streamIcon),
             rating: cleanRating(m.rating),
             year: m.year,
@@ -2238,10 +2247,13 @@ export class RemoteServer {
           browseSourceIds ? deps.listSeriesCategories(browseSourceIds) : deps.listSeriesCategories()
         ).map((c) => ({
           id: c.categoryId,
+          sourceId: c.sourceId,
           name: displayName(c.categoryName),
           count: c.seriesCount ?? null
         }))
-        const catNames = new Map(categories.map((c) => [c.id, c.name]))
+        const catNames = new Map(
+          categories.map((c) => [categoryKey(c.sourceId, c.id), c.name])
+        )
         const localSeriesEpCounts = new Map<number, number>()
         for (const libItem of deps.listLibrary()) {
           if (libItem.kind === 'episode' && libItem.seriesId != null) {
@@ -2259,8 +2271,8 @@ export class RemoteServer {
           sortDir,
           lang
         }
-        const resPage = browseSourceIds
-          ? deps.listSeries(seriesParams, browseSourceIds)
+        const resPage = itemSourceIds
+          ? deps.listSeries(seriesParams, itemSourceIds)
           : deps.listSeries(seriesParams)
         sendJson(res, 200, {
           kind: 'series',
@@ -2278,7 +2290,7 @@ export class RemoteServer {
               sourceName: childSourceName(s.sourceId),
               title: displayName(s.name),
               categoryId: s.categoryId,
-              categoryName: catNames.get(s.categoryId) ?? '',
+              categoryName: catNames.get(categoryKey(s.sourceId, s.categoryId)) ?? '',
               image: img(s.cover),
               rating: cleanRating(s.rating),
               year: s.year,
@@ -2301,10 +2313,13 @@ export class RemoteServer {
           browseSourceIds ? deps.listLiveCategories(browseSourceIds) : deps.listLiveCategories()
         ).map((c) => ({
           id: c.categoryId,
+          sourceId: c.sourceId,
           name: displayName(c.categoryName),
           count: c.channelCount ?? null
         }))
-        const catNames = new Map(categories.map((c) => [c.id, c.name]))
+        const catNames = new Map(
+          categories.map((c) => [categoryKey(c.sourceId, c.id), c.name])
+        )
         const liveParams = {
           categoryId,
           page,
@@ -2312,8 +2327,8 @@ export class RemoteServer {
           sortBy,
           sortDir
         }
-        const resPage = browseSourceIds
-          ? deps.listLiveChannels(liveParams, browseSourceIds)
+        const resPage = itemSourceIds
+          ? deps.listLiveChannels(liveParams, itemSourceIds)
           : deps.listLiveChannels(liveParams)
         sendJson(res, 200, {
           kind: 'live',
@@ -2329,7 +2344,7 @@ export class RemoteServer {
             sourceName: childSourceName(c.sourceId),
             title: displayName(c.name),
             categoryId: c.categoryId,
-            categoryName: catNames.get(c.categoryId) ?? '',
+            categoryName: catNames.get(categoryKey(c.sourceId, c.categoryId)) ?? '',
             image: img(c.icon),
             number: c.number
           }))

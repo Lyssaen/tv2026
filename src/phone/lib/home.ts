@@ -1,5 +1,6 @@
 /** L'accueil : les chaînes à proposer, et la légende du titre à reprendre. */
 import type { FavoriteEntry, ResumeItem } from '@shared/types/phoneApi'
+import { titleKey } from './format'
 
 const LIVE_COUNT = 3
 
@@ -19,6 +20,12 @@ export function homeLive(
   if (recent.length > 0) return recent.slice(0, LIVE_COUNT)
   return favorites && favorites.filter((f) => f.available).slice(0, LIVE_COUNT)
 }
+
+/** `undefined` : les favorites manquent, on ne sait pas. */
+export const isLiked = (
+  entry: FavoriteEntry,
+  favorites: FavoriteEntry[] | null
+): boolean | undefined => favorites?.some((f) => titleKey(f) === titleKey(entry))
 
 /** « Série S02E04 » devient le nom de la série et « Saison 2, épisode 4 ». */
 export function splitEpisode(name: string): { title: string; episode: string | null } {

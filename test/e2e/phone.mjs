@@ -1466,6 +1466,12 @@ for (const longTitles of [false, true]) {
       await page.locator('main .grid button').first().waitFor()
       const expected = { 320: 3, 390: 3, 430: 4, 844: 5 }[size.width]
       check(`${expected} colonnes`, (await columns(page)) === expected)
+      check(
+        'la catégorie se lit en entier',
+        await page
+          .getByText('Toutes les catégories')
+          .evaluate((el) => el.scrollWidth <= el.clientWidth)
+      )
       await expectSoundLayout(page, `films-${kind}`)
       await scrollDown(page, 1500)
       await button(page, 'Remonter en haut').waitFor()
@@ -1584,6 +1590,140 @@ scenario('films, filtres et catégorie', idle, async ({ page, fixture }) => {
   await button(page, 'Films').click()
   check('les films les retrouvent', await appears(button(page, 'Catégorie : Comédie')))
   check('… VF comprise', (await button(page, 'VF').getAttribute('aria-pressed')) === 'true')
+})
+
+/** Le titre de la première rangée visible, et l'écart entre son haut et celui du contenu. */
+const firstSeen = (page) =>
+  page.evaluate(() => {
+    const top = document.querySelector('main').getBoundingClientRect().top
+    const card = [...document.querySelectorAll('main .grid button')].find(
+      (b) => b.getBoundingClientRect().bottom > top
+    )
+    return card?.textContent ?? ''
+  })
+/** La rangée de `title` touche le haut du contenu. */
+const stillFirst = (page, title) =>
+  until(
+    page,
+    (wanted) => {
+      const top = document.querySelector('main').getBoundingClientRect().top
+      return [...document.querySelectorAll('main .grid button')].some((b) => {
+        const r = b.getBoundingClientRect()
+        return b.textContent === wanted && r.bottom > top - 14 && r.top <= top + 1
+      })
+    },
+    title
+  )
+
+/** Charge trois pages et s'arrête au milieu d'une rangée. */
+async function readFarDown(page, fixture) {
+  await button(page, 'Films').click()
+  await titles(page).first().waitFor()
+  await scrollToEnd(page, () => browsed(fixture).includes('3'))
+  await scrollDown(page, 2600)
+  await page.waitForTimeout(200)
+}
+
+scenario('films, rotation', idle, async ({ page, fixture }) => {
+  await readFarDown(page, fixture)
+  const title = await firstSeen(page)
+  await page.setViewportSize(SIZES[3])
+  check(
+    'couché, le premier titre visible reste',
+    await stillFirst(page, title),
+    `${title} puis ${await firstSeen(page)}`
+  )
+  await page.waitForTimeout(200)
+  await page.setViewportSize(PHONE)
+  check(
+    'debout de nouveau aussi',
+    await stillFirst(page, title),
+    `${title} puis ${await firstSeen(page)}`
+  )
+})
+
+scenario('films, mise à jour du catalogue', idle, async ({ page, fixture }) => {
+  await readFarDown(page, fixture)
+  const title = await firstSeen(page)
+  const asked = browsed(fixture)
+  const refresh = { target: 'movie', step: null, summary: null, error: null }
+  fixture.sse('refresh', { ...refresh, running: true, finishedAt: null })
+  await page.waitForTimeout(300)
+  check('rien pendant la mise à jour', browsed(fixture).length === asked.length)
+  fixture.addMovies(3)
+  fixture.sse('refresh', { ...refresh, running: false, finishedAt: Date.now() })
+  const again = asked.map((_, i) => String(i + 1)).join()
+  check(
+    'à la fin, autant de pages sont relues, une fois',
+    await received(() => browsed(fixture).slice(asked.length).join().startsWith(again)),
+    browsed(fixture).join()
+  )
+  await page.waitForTimeout(400)
+  check(
+    'le même titre reste à l’écran',
+    await stillFirst(page, title),
+    `${title} puis ${await firstSeen(page)}`
+  )
+})
+
+scenario(
+  'films, catégories de deux sources',
+  { fixture: { tvPlaying: false, mix: true } },
+  async ({ page, fixture }) => {
+    await button(page, 'Films').click()
+    await titles(page).first().waitFor()
+    const open = async (name) => {
+      await button(page, `Catégorie : ${name}`).click()
+      await sheet(page).waitFor()
+    }
+    await open('Toutes les catégories')
+    const row = (name) => sheet(page).getByRole('button', { name })
+    check(
+      'chaque ligne nomme sa source',
+      (await appears(row(/^Aventure.*Principale/))) && (await appears(row(/^Jeunesse.*Secondaire/)))
+    )
+    await row(/^Jeunesse/).click()
+    check(
+      'la demande dit la source de la catégorie',
+      await received(() => {
+        const q = gets(fixture, '/api/browse').at(-1)
+        return q?.categoryId === '1' && q.categorySource === 'b' && q.source === 'mix'
+      })
+    )
+    check(
+      'ses titres seuls',
+      (await appears(card(page, /^Marée noire/))) && (await titles(page).count()) === 1
+    )
+    await open('Jeunesse')
+    check(
+      'une seule ligne choisie',
+      (await sheet(page).locator('[aria-pressed="true"]').count()) === 1
+    )
+    await expectSoundLayout(page, 'films-categories-sources')
+  }
+)
+
+scenario(
+  'accueil, favorites en échec',
+  { fixture: { tvPlaying: false, failing: ['/api/favorites'] }, allowErrors: /500/ },
+  async ({ page }) => {
+    await page.getByRole('button', { name: /^Ciné Sept/ }).waitFor()
+    check('pas d’étoile vide', (await page.getByRole('button', { name: /favoris$/ }).count()) === 0)
+  }
+)
+
+scenario('accueil, reprise sans fiche', idle, async ({ page, fixture }) => {
+  await page.route('**/api/resume', async (route) => {
+    const data = await (await route.fetch()).json()
+    data.items[0].seriesId = null
+    await route.fulfill({ json: data })
+  })
+  await page.reload()
+  await button(page, 'Lire : Les Hauts Plateaux').click()
+  check(
+    'l’affiche dit qu’elle lit, et lit',
+    await received(() => posts(fixture)[0] === '/api/play')
+  )
 })
 
 const BROKEN = {
