@@ -16,7 +16,10 @@ export function pickSeason({ seasons }: SeriesDetail): number {
   const partly = seasons.find(
     (s) => s.episodes.some((e) => e.watched) && s.episodes.some((e) => !e.watched)
   )
-  const lastSeen = seasons.findLastIndex((s) => s.episodes.some((e) => e.watched))
+  const lastSeen = seasons.reduce(
+    (last, s, i) => (s.episodes.some((e) => e.watched) ? i : last),
+    -1
+  )
   const next = lastSeen >= 0 ? seasons[lastSeen + 1] : undefined
 
   return (ongoing ?? partly ?? next ?? seasons[0])?.seasonNumber ?? 1

@@ -156,23 +156,34 @@ export async function startPhoneFixture({
     ['Vivre en altitude', 20, 55]
   ]
 
+  /** Mis en file par la page. */
+  const queuedEpisodes = new Set()
+  const queuedMovies = new Set()
   const episodes = (season) =>
     ['Le col', 'Neige de juin', 'La bergerie', 'Refuge', 'Avalanche', 'Le retour'].map(
       (title, i) => ({
         id: season * 100 + i + 1,
         season,
         episodeNum: i + 1,
-        title: t(title),
+        // Plus long que le nom de la série, que la fiche ne répète pas.
+        title: longTitles ? `${title} : ${LONG_TITLE}` : title,
         durationSecs: 50 * MIN,
         resumeSecs: season === 2 && i === 3 ? 1752 : 0,
         watched: season === 1 || i < 3,
         local: season === 2 && i === 4,
-        queued: false
+        queued: (season === 2 && i === 2) || queuedEpisodes.has(season * 100 + i + 1)
       })
     )
 
   // --- État, modifié par les commandes reçues. ---
-  const favorites = new Set(['movie:a:7', 'series:a:3', ...channels.map((c) => `live:a:${c.id}`)])
+  const favorites = new Set([
+    'movie:a:7',
+    'movie:a:999',
+    'series:a:3',
+    ...channels.map((c) => `live:a:${c.id}`)
+  ])
+  /** Un favori que le fournisseur a retiré du catalogue. */
+  const gone = list([{ id: 999, sourceId: 'a', title: t('La Dernière Île'), image: null }])
   /** @type {import('../../src/shared/types/phoneApi').TvStatus} */
   const tv = {
     online: tvOnline,
@@ -275,7 +286,7 @@ export async function startPhoneFixture({
         movies: movies.length,
         series: series.length,
         live: channels.length,
-        library: empty ? 0 : 4
+        library: empty ? 0 : 6
       }
     }),
     '/api/resume': () => ({
@@ -363,6 +374,18 @@ export async function startPhoneFixture({
           sizeBytes: 1_500_000_000,
           progressPct: 0,
           resumeSecs: 0
+        },
+        {
+          libraryId: 5,
+          streamId: null,
+          // Comme l'ancienne page l'attend pour le NAS.
+          source: 'extra',
+          addedAt: Date.now() - 259_200_000,
+          title: t('Les Grèves'),
+          image: poster(2),
+          sizeBytes: 8_100_000_000,
+          progressPct: 0,
+          resumeSecs: 0
         }
       ]),
       series: list([
@@ -378,8 +401,18 @@ export async function startPhoneFixture({
               streamId: 205,
               season: 2,
               episode: 5,
-              title: t('Avalanche'),
+              title: longTitles ? `Avalanche : ${LONG_TITLE}` : 'Avalanche',
               sizeBytes: 900_000_000,
+              resumeSecs: 0,
+              watched: false
+            },
+            {
+              libraryId: 6,
+              streamId: 206,
+              season: 2,
+              episode: 6,
+              title: t('Le retour'),
+              sizeBytes: 800_000_000,
               resumeSecs: 0,
               watched: false
             }
@@ -410,10 +443,10 @@ export async function startPhoneFixture({
             ...sourceName(i.sourceId),
             title: i.title,
             image: i.image,
-            available: true
+            available: !gone.includes(i)
           }))
       return {
-        movies: pick('movie', movies),
+        movies: pick('movie', [...movies, ...gone]),
         series: pick('series', series),
         live: pick('live', channels)
       }
@@ -582,7 +615,7 @@ export async function startPhoneFixture({
         cast: 'Théo Marsan, Lou Kerbrat',
         durationSecs: 6720,
         local: m.local,
-        queued: false,
+        queued: queuedMovies.has(`${m.sourceId}:${m.id}`),
         resumeSecs: m.id === 7 ? 2285 : 0,
         watched: false,
         favorite: favorites.has(`movie:${m.sourceId}:${m.id}`)
@@ -689,8 +722,17 @@ export async function startPhoneFixture({
       else favorites.delete(key)
       return { ok: true, favorite: body.favorite === true }
     },
-    '/api/download': (body) =>
-      body.kind === 'season' ? { ok: true, added: 5, skipped: 1 } : { ok: true, id: 1 },
+    '/api/download': (body) => {
+      if (body.kind === 'movie') queuedMovies.add(`${body.sourceId || 'a'}:${body.id}`)
+      else if (body.kind === 'series') queuedEpisodes.add(body.id)
+      else {
+        const all = episodes(body.seasonNumber)
+        const added = all.filter((e) => !e.local && !e.queued)
+        added.forEach((e) => queuedEpisodes.add(e.id))
+        return { ok: true, added: added.length, skipped: all.length - added.length }
+      }
+      return { ok: true, id: 1 }
+    },
     '/api/refresh': (body) => {
       refresh = {
         running: true,

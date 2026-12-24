@@ -13,12 +13,15 @@ type ProgrammeNow = Pick<LiveNowItem, 'title' | 'startSecs' | 'endSecs'>
 export function ChannelRow({
   channel,
   now,
+  note,
   favorite,
   onPlay,
   onFavorite
 }: {
   channel: Pick<ChannelItem, 'title' | 'image' | 'number'>
   now?: ProgrammeNow
+  /** Ce qui ne va pas avec cette chaîne. */
+  note?: string
   favorite: boolean
   onPlay: () => void
   onFavorite: () => void
@@ -33,6 +36,7 @@ export function ChannelRow({
         <ChannelMark channel={channel} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-semibold">{channel.title}</span>
+          {note && <span className="block text-[13px] text-amber-300">{note}</span>}
           {now && <Programme programme={now} />}
         </span>
       </button>

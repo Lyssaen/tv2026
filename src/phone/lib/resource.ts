@@ -137,9 +137,12 @@ export function useResource<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, stamp, attempt])
 
+  /** Relit. Après un échec, l'attente s'affiche à nouveau. */
   const retry = useCallback(() => {
-    cache.delete(key)
-    notify()
+    if (peek(key).error !== undefined) {
+      cache.delete(key)
+      notify()
+    }
     setAttempt((n) => n + 1)
   }, [key])
   return { ...value, retry }

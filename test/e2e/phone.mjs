@@ -936,6 +936,342 @@ scenario('animations réduites', { reducedMotion: 'reduce' }, async ({ page }) =
 })
 
 // --- Déroulement. ---
+// --- Fiches et Mes titres. ---
+const openMine = async (page, tab) => {
+  await button(page, 'Mes titres').click()
+  if (tab) await button(page, tab).click()
+}
+const card = (page, name) => page.locator('main').getByRole('button', { name }).first()
+const heading = (page, name) => page.getByRole('heading', { level: 1, name, exact: true })
+const scrollTop = (page) => page.evaluate(() => document.querySelector('main').scrollTop)
+const scrollDown = (page, to) =>
+  page.evaluate((y) => {
+    const main = document.querySelector('main')
+    main.scrollTop = y ?? main.scrollHeight
+    return main.scrollTop
+  }, to)
+const gets = (fixture, path) => fixture.calls.filter((c) => c.path === path).map((c) => c.query)
+/** Retient les réponses de `url` jusqu'à l'appel de la fonction rendue. */
+async function hold(page, url) {
+  let release
+  const released = new Promise((done) => (release = done))
+  await page.route(url, async (route) => {
+    await released
+    await route.continue().catch(() => {})
+  })
+  return release
+}
+/** La page telle quelle, puis son bas. */
+async function shots(page, name) {
+  await noToast(page)
+  await expectSoundLayout(page, name)
+  const scrolls = await page.evaluate(() => {
+    const main = document.querySelector('main')
+    return main.scrollHeight > main.clientHeight + 1
+  })
+  if (!scrolls) return
+  await scrollDown(page)
+  report(`${nameOf(page)} : bas de page, aucun recouvrement`, await findOverlaps(page))
+  await capture(page, `${name}-bas`)
+  await scrollDown(page, 0)
+}
+
+for (const longTitles of [false, true]) {
+  const kind = longTitles ? 'longs' : 'courts'
+  for (const size of SIZES) {
+    const options = { size, fixture: { longTitles, tvPlaying: false } }
+    scenario(`fiches, titres ${kind}`, options, async ({ page }) => {
+      await openMine(page)
+      await page.getByText('Épisode suivant', { exact: true }).waitFor()
+      await shots(page, `mes-titres-en-cours-${kind}`)
+      // « Marée noire » n'est ni sur le PC ni en file : tous ses boutons sont là.
+      await card(page, longTitles ? /38:05|Reste 1 h 02/ : /^Marée noire/).click()
+      await button(page, 'Autre écran').waitFor()
+      await shots(page, `film-${kind}`)
+      await button(page, 'Retour').click()
+      await card(page, /Reste 23 min/).click()
+      await page.getByText('Saison 2').first().waitFor()
+      await shots(page, `serie-${kind}`)
+      await button(page, 'Saison 1').click()
+      await page.getByRole('button', { name: /Télécharger la saison 1/ }).click()
+      await page.getByText('Télécharger 6 épisodes ?').waitFor()
+      await shots(page, `serie-confirmation-${kind}`)
+      await button(page, 'Retour').click()
+      await button(page, 'Favoris').click()
+      await page.getByText('Indisponible').waitFor()
+      await shots(page, `mes-titres-favoris-${kind}`)
+      await button(page, 'Bibliothèque').click()
+      await page.getByText('Autres fichiers').waitFor()
+      await shots(page, `mes-titres-bibliotheque-${kind}`)
+      await card(page, /1,4 Go/).click()
+      await button(page, 'Autre écran').waitFor()
+      await shots(page, `fichier-film-${kind}`)
+      await button(page, 'Retour').click()
+      await card(page, /2 épisodes/).click()
+      await button(page, 'Autre écran').waitFor()
+      await shots(page, `fichier-serie-${kind}`)
+      await button(page, 'Retour').click()
+      await card(page, /Enregistrement/).click()
+      await sheet(page).waitFor()
+      await shots(page, `fichier-ecran-${kind}`)
+    })
+  }
+}
+
+scenario('deux films n° 7', { fixture: { tvPlaying: false } }, async ({ page, fixture }) => {
+  await openMine(page)
+  await card(page, /^Marée noire/).click()
+  check('la fiche est celle de « b »', await appears(heading(page, 'Marée noire')))
+  check(
+    'le PC est interrogé avec la source',
+    JSON.stringify(gets(fixture, '/api/movie')[0]) === '{"id":"7","sourceId":"b"}',
+    JSON.stringify(gets(fixture, '/api/movie'))
+  )
+  await button(page, 'Reprendre à 38:05 sur la TV').click()
+  check(
+    'le bon film part sur la TV',
+    await received(() => sentTo(fixture, '/api/play')[0]?.sourceId === 'b')
+  )
+  await button(page, 'Depuis le début').click()
+  check(
+    '« Depuis le début » le dit au PC',
+    await received(() => sentTo(fixture, '/api/play')[1]?.fromStart === true)
+  )
+})
+
+scenario('fiche d’un film', { fixture: { tvPlaying: false } }, async ({ page, fixture }) => {
+  await openMine(page, 'Favoris')
+  await card(page, /^La Marée haute/).click()
+  await heading(page, 'La Marée haute').waitFor()
+  check('déjà sur le PC, rien à télécharger', (await button(page, 'Télécharger').count()) === 0)
+  check('elle le dit', await appears(page.getByText('Sur le PC', { exact: true })))
+
+  const favorite = button(page, 'Favori')
+  check('déjà en favori', (await favorite.getAttribute('aria-pressed')) === 'true')
+  await favorite.click()
+  check(
+    'retiré, dans sa source',
+    (await until(page, () => document.querySelector('[aria-pressed="false"]'))) &&
+      (await received(() => sentTo(fixture, '/api/favorite')[0]?.sourceId === 'a'))
+  )
+
+  await button(page, 'Autre écran').click()
+  await sheet(page).getByRole('button', { name: /^PC/ }).click()
+  check('le grand bouton nomme le PC', await appears(button(page, 'Reprendre à 38:05 sur le PC')))
+})
+
+scenario(
+  'téléchargement d’un film',
+  { fixture: { tvPlaying: false } },
+  async ({ page, fixture }) => {
+    await openMine(page)
+    await card(page, /^Marée noire/).click()
+    const release = await hold(page, '**/api/download')
+    await button(page, 'Télécharger').click()
+    check('envoi en cours', await appears(button(page, 'Envoi…')))
+    release()
+    check('puis en file', await appears(page.getByText('En file', { exact: true })))
+    check(
+      'un film, dans sa source',
+      JSON.stringify(sentTo(fixture, '/api/download')) ===
+        '[{"kind":"movie","id":7,"sourceId":"b"}]'
+    )
+  }
+)
+
+scenario(
+  'favori refusé',
+  { fixture: { tvPlaying: false, failing: ['/api/favorite'] }, allowErrors: /500/ },
+  async ({ page }) => {
+    await openMine(page)
+    await card(page, /^Marée noire/).click()
+    await button(page, 'Favori').click()
+    check('le refus est dit', await appears(page.getByText('Erreur interne.')))
+    check(
+      'l’étoile revient',
+      (await button(page, 'Favori').getAttribute('aria-pressed')) === 'false'
+    )
+  }
+)
+
+scenario('fiche d’une série', { fixture: { tvPlaying: false } }, async ({ page, fixture }) => {
+  await openMine(page)
+  await card(page, /^Les Hauts Plateaux/).click()
+  await heading(page, 'Les Hauts Plateaux').waitFor()
+  check(
+    'ouverte sur la saison et l’épisode à reprendre',
+    (await appears(button(page, 'Reprendre l’épisode 4 sur la TV'))) &&
+      (await button(page, 'Saison 2').getAttribute('aria-pressed')) === 'true'
+  )
+  check(
+    'l’épisode sur le PC le dit',
+    (await page.getByText('Sur le PC : l’épisode 5').count()) === 1
+  )
+  check('l’épisode en file le dit', (await page.getByText('En file : l’épisode 3').count()) === 1)
+
+  const download = button(page, 'Télécharger l’épisode 2, Neige de juin')
+  const box = await download.boundingBox()
+  check('un bouton de 44 px par épisode', box.width >= 44 && box.height >= 44)
+  const release = await hold(page, '**/api/download')
+  await download.click()
+  check('envoi en cours', await appears(button(page, 'Envoi de l’épisode 2, Neige de juin')))
+  release()
+  check('puis en file', await appears(page.getByText('En file : l’épisode 2')))
+  check(
+    'cet épisode seul',
+    JSON.stringify(sentTo(fixture, '/api/download')) ===
+      '[{"kind":"series","id":202,"seriesId":3,"sourceId":"a"}]',
+    JSON.stringify(sentTo(fixture, '/api/download'))
+  )
+  await page.unroute('**/api/download')
+
+  await page.getByRole('button', { name: /^2 Neige de juin/ }).click()
+  check(
+    'la ligne lance l’épisode, avec la suite',
+    await received(() => {
+      const body = sentTo(fixture, '/api/play')[0]
+      return body?.id === 202 && body.nextEp?.payload.id === 203 && body.sourceId === 'a'
+    })
+  )
+
+  await button(page, 'Saison 1').click()
+  await page.getByRole('button', { name: /Télécharger la saison 1 \(6 épisodes\)/ }).click()
+  check('au-delà de trois, on confirme', await appears(page.getByText('Télécharger 6 épisodes ?')))
+  check('rien n’est parti', sentTo(fixture, '/api/download').length === 1)
+  await button(page, 'Annuler').click()
+  await page.getByRole('button', { name: /Télécharger la saison 1/ }).click()
+  await button(page, 'Télécharger').click()
+  check(
+    'le PC reçoit la saison',
+    await received(() => sentTo(fixture, '/api/download')[1]?.kind === 'season')
+  )
+  check('il dit combien', await appears(page.getByText('6 épisodes ajoutés à la file')))
+  check(
+    'la saison est en file',
+    await appears(page.getByText('Saison 1 : tout est sur le PC ou en file.'))
+  )
+
+  await button(page, 'Retour').click()
+  await card(page, /^Les Hauts Plateaux/).click()
+  check(
+    'en revenant, la saison choisie est gardée',
+    (await button(page, 'Saison 1').getAttribute('aria-pressed')) === 'true'
+  )
+})
+
+scenario('retour à Mes titres', { fixture: { tvPlaying: false } }, async ({ page, fixture }) => {
+  await openMine(page, 'Bibliothèque')
+  await page.getByText('Autres fichiers').waitFor()
+  await button(page, 'NAS').click()
+  check(
+    'le NAS seul',
+    (await appears(card(page, /^Les Grèves/))) && (await card(page, /^Le Phare/).count()) === 0
+  )
+  await button(page, 'Tous').click()
+  await button(page, 'A→Z').click()
+  const height = await scrollDown(page, 200)
+  await page.waitForTimeout(100)
+  const asked = gets(fixture, '/api/library').length
+  await card(page, /2 épisodes/).click()
+  await button(page, 'Autre écran').waitFor()
+  await button(page, 'Retour').click()
+  await page.getByText('Autres fichiers').waitFor()
+  check('même hauteur', Math.abs((await scrollTop(page)) - height) <= 1)
+  check('même tri', (await button(page, 'A→Z').getAttribute('aria-pressed')) === 'true')
+  check('relue', await received(() => gets(fixture, '/api/library').length > asked + 1))
+})
+
+scenario('relue après une lecture', {}, async ({ page, fixture }) => {
+  await openMine(page)
+  await card(page, /^Les Hauts Plateaux/).click()
+  await heading(page, 'Les Hauts Plateaux').waitFor()
+  const height = await scrollDown(page, 120)
+  await page.waitForTimeout(100)
+  const asked = gets(fixture, '/api/series').length
+  await page.evaluate(() =>
+    window.fetch('/api/player', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'stop', target: 'samsung' })
+    })
+  )
+  check('la fiche est relue', await received(() => gets(fixture, '/api/series').length > asked))
+  await page.waitForTimeout(200)
+  check('sans perdre la hauteur', Math.abs((await scrollTop(page)) - height) <= 1)
+})
+
+scenario('réponse en retard', { fixture: { tvPlaying: false } }, async ({ page }) => {
+  await openMine(page)
+  const release = await hold(page, '**/api/movie?id=7&sourceId=a')
+  await card(page, /^La Marée haute/).click()
+  await button(page, 'Retour').click()
+  await card(page, /^Marée noire/).click()
+  await heading(page, 'Marée noire').waitFor()
+  release()
+  await page.waitForTimeout(300)
+  check(
+    'la fiche ne change pas de film',
+    (await heading(page, 'Marée noire').count()) === 1 &&
+      (await heading(page, 'La Marée haute').count()) === 0
+  )
+})
+
+scenario(
+  'lancer depuis Mes titres',
+  { fixture: { tvPlaying: false } },
+  async ({ page, fixture }) => {
+    await openMine(page)
+    await page.getByRole('button', { name: /^Ciné Sept/ }).click()
+    check(
+      'une chaîne part directement',
+      await received(() => sentTo(fixture, '/api/play')[0]?.type === 'live')
+    )
+    await button(page, 'Bibliothèque').click()
+    await card(page, /^Souvenirs de juillet/).click()
+    await sheet(page).getByRole('button', { name: /^TV/ }).click()
+    check(
+      'un fichier demande l’écran, puis part',
+      await received(() => {
+        const body = sentTo(fixture, '/api/play')[1]
+        return body?.type === 'library' && body.id === 4 && body.target === 'samsung'
+      })
+    )
+    check('la feuille se ferme', await vanishes(sheet(page)))
+    await card(page, /2 épisodes/).click()
+    await button(page, 'Regarder S02E05 sur la TV').click()
+    check(
+      'un épisode de la bibliothèque part avec la suite',
+      await received(() => {
+        const body = sentTo(fixture, '/api/play')[2]
+        return body?.id === 3 && body.nextEp?.payload.id === 6
+      })
+    )
+  }
+)
+
+scenario('favori indisponible', { fixture: { tvPlaying: false } }, async ({ page, fixture }) => {
+  await openMine(page, 'Favoris')
+  await card(page, /^La Dernière Île/).click()
+  check('il le dit', await appears(page.getByText('Ce titre n’est plus dans le catalogue.')))
+  await button(page, 'Retirer La Dernière Île des favoris').click()
+  check('il se retire', await vanishes(page.getByText('La Dernière Île')))
+  await button(page, 'Retirer Chaîne Une des favoris').click()
+  check('la chaîne aussi', await vanishes(page.getByText('Chaîne Une', { exact: true })))
+  check(
+    'dans leur source',
+    await received(() => sentTo(fixture, '/api/favorite').every((b) => b.sourceId === 'a'))
+  )
+})
+
+scenario('rien à montrer', { fixture: { empty: true } }, async ({ page }) => {
+  await openMine(page)
+  check('en cours', await appears(page.getByText(/Rien à reprendre/)))
+  await button(page, 'Favoris').click()
+  check('favoris', await appears(page.getByText(/Aucun favori/)))
+  await button(page, 'Bibliothèque').click()
+  check('bibliothèque', await appears(page.getByText(/Aucun fichier/)))
+  await expectSoundLayout(page, 'mes-titres-vide')
+})
+
 const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',
   sheet: '[role="dialog"] button + button { margin-top: -50px }',

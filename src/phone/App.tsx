@@ -1,7 +1,12 @@
 import type { ComponentType, ReactElement } from 'react'
 import { useNav, type Route, type Section, type SheetName } from './lib/nav'
+import { LibraryMovie } from './screens/LibraryMovie'
+import { LibrarySeries } from './screens/LibrarySeries'
+import { Mine } from './screens/Mine'
+import { MovieDetail } from './screens/MovieDetail'
 import { NotReady, NotReadyPage, NotReadySheet } from './screens/NotReady'
 import { PhonePlayer } from './screens/PhonePlayer'
+import { SeriesDetail } from './screens/SeriesDetail'
 import { TargetSheet } from './screens/TargetSheet'
 import { Dock } from './ui/Dock'
 import { Frame } from './ui/Frame'
@@ -17,16 +22,16 @@ const SECTIONS: Record<Section, ComponentType> = {
   movies: NotReady,
   series: NotReady,
   live: NotReady,
-  mine: NotReady
+  mine: Mine
 }
 
 /** Les pages. Chacune pose son propre `Frame`. */
 const PAGES: { [P in Route['page']]: ComponentType<{ route: Extract<Route, { page: P }> }> } = {
   section: SectionPage,
-  movie: NotReadyPage,
-  series: NotReadyPage,
-  libraryMovie: NotReadyPage,
-  librarySeries: NotReadyPage,
+  movie: MovieDetail,
+  series: SeriesDetail,
+  libraryMovie: LibraryMovie,
+  librarySeries: LibrarySeries,
   search: NotReadyPage,
   remote: NotReadyPage,
   player: PhonePlayer

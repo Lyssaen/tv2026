@@ -9,14 +9,19 @@ export type LibrarySort = 'recent' | 'name' | 'size'
 export const fmtLength = (secs: number | null | undefined): string =>
   fmtDur(secs).replace('h', ' h ')
 
+/**
+ * La source `extra` désigne le NAS, comme sur l'ancienne page. Le type partagé ne
+ * la connaît pas : le serveur ne l'envoie pas encore.
+ */
+export const isNas = (source: string): boolean => source === 'extra'
+
 export function libraryView(
   { movies, series, others }: LibraryResponse,
   filter: LibraryFilter,
   sort: LibrarySort
 ): LibraryResponse {
-  // La source `extra` est le NAS.
   const kept = ({ source }: { source: string }): boolean =>
-    filter === 'all' || (source === 'extra') === (filter === 'nas')
+    filter === 'all' || isNas(source) === (filter === 'nas')
   const sorted = <T extends { title: string; addedAt?: number }>(
     items: T[],
     size: (item: T) => number | null

@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { launch, type PlayRequest } from '../lib/launch'
 import { useNav } from '../lib/nav'
 import { chooseScreen, screenStatus } from '../lib/screens'
 import { usePhone } from '../lib/store'
@@ -12,13 +13,18 @@ const SCREENS: { screen: Screen; title: string }[] = [
   { screen: 'phone', title: 'Ce téléphone' }
 ]
 
-/** Le choix de l'écran de lecture. Une TV éteinte reste là, et dit quoi faire. */
-export function TargetSheet(): ReactElement {
+/**
+ * Le choix de l'écran de lecture. Une TV éteinte reste là, et dit quoi faire.
+ * `data.play` : un fichier sans fiche, à lancer sur l'écran touché.
+ */
+export function TargetSheet({ data }: { data?: unknown }): ReactElement {
+  const play = (data as { play?: PlayRequest } | undefined)?.play
   const { back } = useNav()
   const target = usePhone((s) => s.target.screen)
   const status = usePhone((s) => SCREENS.map(({ screen }) => screenStatus(screen, s)))
   return (
     <Sheet name="target" title="Regarder sur">
+      {play && <p className="px-5 pb-2 text-sm wrap-anywhere text-gray-300">{play.title}</p>}
       {SCREENS.map(({ screen, title }, i) => (
         <SheetRow
           key={screen}
@@ -29,6 +35,8 @@ export function TargetSheet(): ReactElement {
           onSelect={() => {
             chooseScreen(screen)
             back()
+            // Dans le geste : iOS refuse `play()` plus tard.
+            if (play) void launch(play, screen)
           }}
         />
       ))}
