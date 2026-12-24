@@ -78,6 +78,7 @@ import {
 import { HlsTranscodeManager, needsTizenAudioTranscode, probeLocalMedia } from './hlsSession'
 import { loadTvOtaBundle, signTizenOtaBundle } from './tizenBundle'
 import { APPLE_TOUCH_ICON_180_PNG, PWA_ICON_512_PNG } from './iconPng'
+import { PHONE_CSP, type PhoneBundle } from './phoneBundle'
 import { proxyUpstreamMedia, safeUrlMediaFilename, serveLocalMediaFile } from './mediaStream'
 import { VodBufferManager } from './vodBuffer'
 import { renderMobileAppHtml, renderUnpairedHtml } from './mobileAppHtml'
@@ -402,6 +403,9 @@ export interface RemoteServerDeps {
 
   /** Optional voluntary user feedback submission (used by iPhone Remote PWA & Samsung TV). */
   sendFeedback?: (req: SendFeedbackRequest) => Promise<SendFeedbackResponse>
+
+  /** Page « Zapp » construite ; `null` si `out/phone` est absent. */
+  phoneBundle?: PhoneBundle | null
 }
 
 interface ResolvedMediaDescriptor {
@@ -529,7 +533,7 @@ function buildHtmlCsp(nonce: string): string {
 function sendHtml(
   res: ServerResponse,
   status: number,
-  html: string,
+  html: string | Buffer,
   extraHeaders?: Record<string, string>,
   cspNonce?: string
 ): void {
@@ -1487,6 +1491,23 @@ export class RemoteServer {
       return
     }
 
+    // Public Zapp files: looked up by name in memory, never resolved on disk.
+    if (method === 'GET' && path.startsWith('/phone-assets/')) {
+      const asset = deps.phoneBundle?.assets.get(path.slice('/phone-assets/'.length))
+      if (!asset) {
+        sendJson(res, 404, { error: 'Fichier introuvable.' })
+        return
+      }
+      res.writeHead(200, {
+        'Content-Type': asset.type,
+        'Content-Length': String(asset.body.length),
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff'
+      })
+      res.end(asset.body)
+      return
+    }
+
     // 1b. Public pairing route (validates QR token → sets 365-day HttpOnly cookie → redirects to /)
     if (method === 'GET' && path === '/pair') {
       const provided = url.searchParams.get('t') ?? ''
@@ -1588,45 +1609,25 @@ export class RemoteServer {
       return
     }
 
-    // 2. Root page: supports direct 200 OK pairing via `/?pair=<launchToken>` (for iOS PWA start_url)
-    //    and refreshes the 365-day sliding cookie on every authenticated visit.
+    // 2. Phone pages: `/` and `/zapp` share pairing and sliding cookie.
     if (method === 'GET' && path === '/') {
-      const nonce = randomBytes(16).toString('base64url')
-      const pairParam = url.searchParams.get('pair')
-      if (pairParam !== null) {
-        if (isValidLaunchToken(pairParam, token) || authed) {
-          sendHtml(
-            res,
-            200,
-            renderMobileAppHtml(nonce),
-            { 'Set-Cookie': buildSessionSetCookie(token) },
-            nonce
-          )
-          return
-        }
+      this.servePairedPage(res, url, token, authed, (headers) => {
+        const nonce = randomBytes(16).toString('base64url')
+        sendHtml(res, 200, renderMobileAppHtml(nonce), headers, nonce)
+      })
+      return
+    }
+    if (method === 'GET' && path === '/zapp') {
+      this.servePairedPage(res, url, token, authed, (headers) => {
+        const bundle = deps.phoneBundle
         sendHtml(
           res,
-          200,
-          renderUnpairedHtml(
-            'Le QR code a changé dans TV2026. Saisissez le nouveau code à 6 chiffres affiché dans Réglages → Application.',
-            nonce
-          ),
-          undefined,
-          nonce
+          bundle ? 200 : 503,
+          bundle?.indexHtml ??
+            'La page Zapp n’est pas construite. Lance « npm run build:phone », puis relance TV2026.',
+          { ...headers, 'Content-Security-Policy': PHONE_CSP }
         )
-        return
-      }
-      if (authed) {
-        sendHtml(
-          res,
-          200,
-          renderMobileAppHtml(nonce),
-          { 'Set-Cookie': buildSessionSetCookie(token) },
-          nonce
-        )
-      } else {
-        sendHtml(res, 200, renderUnpairedHtml(undefined, nonce), undefined, nonce)
-      }
+      })
       return
     }
 
@@ -1689,6 +1690,31 @@ export class RemoteServer {
         sendJson(res, 500, { error: 'Erreur interne.' })
       }
     }
+  }
+
+  /**
+   * Serves a phone page to paired devices only. Accepts direct 200 pairing via
+   * `?pair=<launchToken>` (for iOS PWA start_url) and refreshes the 365-day
+   * sliding cookie on every authenticated visit.
+   */
+  private servePairedPage(
+    res: ServerResponse,
+    url: URL,
+    token: string,
+    authed: boolean,
+    sendPage: (headers: Record<string, string>) => void
+  ): void {
+    const pairParam = url.searchParams.get('pair')
+    if (authed || (pairParam !== null && isValidLaunchToken(pairParam, token))) {
+      sendPage({ 'Set-Cookie': buildSessionSetCookie(token) })
+      return
+    }
+    const nonce = randomBytes(16).toString('base64url')
+    const reason =
+      pairParam === null
+        ? undefined
+        : 'Le QR code a changé dans TV2026. Saisissez le nouveau code à 6 chiffres affiché dans Réglages → Application.'
+    sendHtml(res, 200, renderUnpairedHtml(reason, nonce), undefined, nonce)
   }
 
   private handleSse(req: IncomingMessage, res: ServerResponse, deps: RemoteServerDeps): void {

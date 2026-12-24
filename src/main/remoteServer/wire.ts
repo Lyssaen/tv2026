@@ -32,6 +32,7 @@ import {
 import { getVodInfo, refreshCatalog } from '../xtream/catalogService'
 import { refreshGuide, refreshLive, searchGuide } from '../xtream/liveService'
 import { getSeriesInfo, refreshSeries } from '../xtream/seriesService'
+import { loadPhoneBundle } from './phoneBundle'
 import { remoteServer } from './RemoteServer'
 
 export function wireRemoteServer(emit: EventEmitterFn): void {
@@ -39,6 +40,7 @@ export function wireRemoteServer(emit: EventEmitterFn): void {
   remoteServer.attach({
     platform: process.platform,
     emit,
+    phoneBundle: loadPhoneBundle(),
     getForbiddenUrlTokens: () => connectionsStore.getAllForbiddenTokens(),
     log: (level, message) => appLog[level]('remote', message),
 

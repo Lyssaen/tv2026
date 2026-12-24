@@ -1,0 +1,21 @@
+/* Seuls les fichiers listés par la config sont analysés : source(none). */
+@import 'tailwindcss' source(none);
+@import '../renderer/src/assets/fonts.css';
+@config './tailwind.config.cjs';
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  font-family:
+    'Inter Variable',
+    system-ui,
+    -apple-system,
+    Roboto,
+    sans-serif;
+  background-color: #100d18;
+  color: #f5f2fb;
+  -webkit-font-smoothing: antialiased;
+}
