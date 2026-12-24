@@ -101,6 +101,10 @@ export function openLibraryOther({ libraryId, title }: LibraryOther): PlayReques
   return { title, payload: { type: 'library', id: libraryId } }
 }
 
+/** Le PC ne résout un épisode que par sa série : sans elle, rien à proposer. */
+export const isPlayableResume = (item: ResumeItem): boolean =>
+  item.kind !== 'series' || item.seriesId != null
+
 /** La page d'une reprise ; `null` pour ce qui se lance directement, voir `resumeRequest`. */
 export function resumeRoute({ kind, id, seriesId, sourceId }: ResumeItem): Route | null {
   if (kind === 'movie') return { page: 'movie', id, sourceId }
@@ -108,7 +112,7 @@ export function resumeRoute({ kind, id, seriesId, sourceId }: ResumeItem): Route
   return null
 }
 
-/** Lancer une reprise sans page : une chaîne, ou un épisode dont on ne connaît pas la série. */
+/** Lancer une reprise sans page : une chaîne. */
 export function resumeRequest(item: ResumeItem): PlayRequest {
   const { kind, id, seriesId, sourceId, title, positionSecs } = item
   return {

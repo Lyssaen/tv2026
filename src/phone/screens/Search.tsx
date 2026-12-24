@@ -37,7 +37,7 @@ import {
   type SearchView,
   type Visit
 } from '../lib/search'
-import { episodeCode, resumeRequest, resumeRoute } from '../lib/series'
+import { episodeCode, isPlayableResume, resumeRequest, resumeRoute } from '../lib/series'
 import { loadState, phoneStore, usePhone } from '../lib/store'
 import { browserStorage } from '../lib/target'
 import { Button, IconButton } from '../ui/Button'
@@ -284,7 +284,11 @@ function Mine({
   const favorites = usePageData<FavoritesResponse>('favorites', '/api/favorites')
   const resume = usePageData<ResumeResponse>('resume', '/api/resume')
   const { push } = useNav()
-  const found = localMatches(q, favorites.data ?? null, resume.data?.items ?? null)
+  const found = localMatches(
+    q,
+    favorites.data ?? null,
+    resume.data?.items.filter(isPlayableResume) ?? null
+  )
   const liked = favorites.data?.live ?? null
   const pending = !(favorites.data || favorites.error) || !(resume.data || resume.error)
   const failed = !favorites.data && favorites.error ? favorites : !resume.data ? resume : null

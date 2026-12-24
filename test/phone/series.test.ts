@@ -15,6 +15,7 @@ import {
   pickEpisode,
   pickSeason,
   settleTap,
+  isPlayableResume,
   resumeRequest,
   resumeRoute
 } from '@phone/lib/series'
@@ -151,14 +152,19 @@ describe('reprises', () => {
     expect(resumeRoute(item({ kind: 'series', id: 9, seriesId: null }))).toBeNull()
   })
 
-  it('les lance alors tels quels, à la position', () => {
+  it('lance alors le direct tel quel', () => {
     expect(resumeRequest(item({ kind: 'live', id: 7, sourceId: 'b' }))).toEqual({
       title: 'T',
       payload: { type: 'live', id: 7, sourceId: 'b' }
     })
-    expect(
-      resumeRequest(item({ kind: 'series', id: 9, seriesId: null, positionSecs: 40 }))
-    ).toEqual({ title: 'T', startSecs: 40, payload: { type: 'episode', id: 9 } })
+  })
+
+  // Le PC refuse un épisode sans sa série (« Identifiant de série requis. »).
+  it('ne propose pas un épisode dont on ne connaît pas la série', () => {
+    expect(isPlayableResume(item({ kind: 'series', id: 9, seriesId: null }))).toBe(false)
+    expect(isPlayableResume(item({ kind: 'series', id: 9, seriesId: 3 }))).toBe(true)
+    expect(isPlayableResume(item({ kind: 'movie', id: 9, seriesId: null }))).toBe(true)
+    expect(isPlayableResume(item({ kind: 'live', id: 9, seriesId: null }))).toBe(true)
   })
 })
 

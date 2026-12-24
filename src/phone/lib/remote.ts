@@ -1,6 +1,7 @@
 /** La télécommande : écran piloté, commandes proposées, répétition du pavé. */
 import { useSyncExternalStore } from 'react'
 import type { PlayerStatus } from '@shared/types/player'
+import type { TvPlayerState } from '@shared/types/phoneApi'
 import type { RemoteNavAction } from '@shared/types/remoteServer'
 import { api } from './api'
 import { nav } from './nav'
@@ -16,6 +17,8 @@ const REPEAT_DELAY_MS = 360
 const REPEAT_EVERY_MS = 130
 /** Appuis gardés pendant qu'une demande est en route. */
 const QUEUE_MAX = 3
+/** Au-delà, un appui en attente ne part plus : un OK tardif validerait autre chose. */
+const QUEUE_STALE_MS = 1500
 const REPEATED: ReadonlySet<NavAction> = new Set(['up', 'down', 'left', 'right'])
 
 export interface Repeat {
@@ -41,7 +44,7 @@ export function createRepeat<Timer>({
 }): Repeat {
   let timer: { id: Timer } | null = null
   let busy = false
-  let queue: NavAction[] = []
+  let queue: { action: NavAction; at: number }[] = []
 
   const up = (): void => {
     if (timer) clearTimer(timer.id)
@@ -58,8 +61,9 @@ export function createRepeat<Timer>({
     sent.then(
       () => {
         busy = false
+        queue = queue.filter((tap) => Date.now() - tap.at <= QUEUE_STALE_MS)
         const next = queue.shift()
-        if (next) run(next)
+        if (next) run(next.action)
       },
       () => {
         busy = false
@@ -82,7 +86,7 @@ export function createRepeat<Timer>({
       // La première répétition est armée avant l'envoi, qui peut tout annuler.
       if (REPEATED.has(action)) wait(action, REPEAT_DELAY_MS)
       if (!busy) run(action)
-      else if (queue.length < QUEUE_MAX) queue.push(action)
+      else if (queue.length < QUEUE_MAX) queue.push({ action, at: Date.now() })
     },
     up,
     cancel
@@ -190,25 +194,51 @@ export function stillHeld(
 
 /** Choisi sur la télécommande ; gardé d'une ouverture à l'autre. */
 let pilot: RemoteScreen | null = null
+/** Celui qu'une commande vient de viser : il ne change plus sous le doigt. */
+let held: RemoteScreen | null = null
 const listeners = new Set<() => void>()
 
-export function choosePilot(screen: RemoteScreen | null): void {
-  if (screen === pilot) return
-  pilot = screen
+function setScreens(nextChoice: RemoteScreen | null, nextHeld: RemoteScreen | null): void {
+  if (nextChoice === pilot && nextHeld === held) return
+  pilot = nextChoice
+  held = nextHeld
   listeners.forEach((listener) => listener())
 }
 
-/** Le choix fait ici, sinon l'écran qui lit, sinon celui où l'on lance. */
-export function drivenScreen(state: PhoneStoreState, chosen = pilot): RemoteScreen {
+/** Le choix de l'utilisateur, qui lâche aussi l'écran tenu. */
+export function choosePilot(screen: RemoteScreen | null): void {
+  setScreens(screen, null)
+}
+
+/** Une commande part vers `screen` : il reste montré tant qu'on reste sur la télécommande. */
+export function holdScreen(screen: RemoteScreen): void {
+  setScreens(pilot, screen)
+}
+
+/** L'écran tenu, sinon le choix fait ici, sinon celui qui lit, sinon celui où l'on lance. */
+export function drivenScreen(state: PhoneStoreState, chosen = held ?? pilot): RemoteScreen {
   if (chosen) return chosen
   const active = activeScreens(state)
   return active.length === 1 ? active[0]! : remoteScreen(state)
 }
 
+/** Ce que lit `screen`, ou rien. */
+export function playingOnScreen(
+  state: PhoneStoreState,
+  screen: RemoteScreen
+): TvPlayerState | PlayerStatus | null {
+  if (!activeScreens(state).includes(screen)) return null
+  return screen === 'samsung' ? state.tv!.player : state.player!
+}
+
+const stopped = (screen: RemoteScreen, before: PhoneStoreState, after: PhoneStoreState): boolean =>
+  activeScreens(before).includes(screen) && !activeScreens(after).includes(screen)
+
 /**
  * Ce que devient le choix quand l'état change : il suit un écran choisi dans la
  * feuille ouverte depuis la télécommande, tombe quand un écran de lecture est
- * choisi ailleurs, et quand le sien cesse de lire.
+ * choisi ailleurs, quand le sien cesse de lire, et quand le sien ne lit rien
+ * alors que l'autre s'y met.
  */
 export function nextPilot(
   chosen: RemoteScreen | null,
@@ -220,16 +250,27 @@ export function nextPilot(
   if (target !== before.target && target.explicit) {
     return onRemote && target.screen !== 'phone' ? target.screen : null
   }
-  const stopped =
-    chosen && activeScreens(before).includes(chosen) && !activeScreens(after).includes(chosen)
-  return stopped ? null : chosen
+  if (!chosen || stopped(chosen, before, after)) return null
+  const other = chosen === 'pc' ? 'samsung' : 'pc'
+  const overtaken =
+    !activeScreens(after).includes(chosen) &&
+    !activeScreens(before).includes(other) &&
+    activeScreens(after).includes(other)
+  return overtaken ? null : chosen
 }
 
 let seen = phoneStore.get()
 phoneStore.subscribe(() => {
   const before = seen
   seen = phoneStore.get()
-  choosePilot(nextPilot(pilot, before, seen, nav.current().route.page === 'remote'))
+  const chose = seen.target !== before.target && seen.target.explicit
+  setScreens(
+    nextPilot(pilot, before, seen, nav.current().route.page === 'remote'),
+    held && !chose && !stopped(held, before, seen) ? held : null
+  )
+})
+nav.subscribe(() => {
+  if (nav.current().route.page !== 'remote') setScreens(pilot, null)
 })
 
 function subscribePilot(listener: () => void): () => void {
@@ -237,13 +278,11 @@ function subscribePilot(listener: () => void): () => void {
   return () => void listeners.delete(listener)
 }
 
+const shownChoice = (): RemoteScreen | null => held ?? pilot
+
 /** L'écran que la télécommande affiche, et donc celui qui reçoit ses commandes. */
 export function useDrivenScreen(): RemoteScreen {
-  const chosen = useSyncExternalStore(
-    subscribePilot,
-    () => pilot,
-    () => pilot
-  )
+  const chosen = useSyncExternalStore(subscribePilot, shownChoice, shownChoice)
   return usePhone((state) => drivenScreen(state, chosen))
 }
 
@@ -265,6 +304,7 @@ export async function sendPlayer(
   action: string,
   value?: number
 ): Promise<boolean> {
+  holdScreen(screen)
   try {
     const { player } = await api.post<{ player?: PlayerStatus }>('/api/player', {
       action,
@@ -282,6 +322,7 @@ export async function sendPlayer(
 
 /** Une touche du pavé. Rejette après le message, pour arrêter la répétition. */
 export async function sendNav(screen: RemoteScreen, action: NavAction): Promise<void> {
+  holdScreen(screen)
   navigator.vibrate?.(12)
   try {
     await api.post('/api/nav', { action, target: screen }, { timeoutMs: NAV_TIMEOUT_MS })

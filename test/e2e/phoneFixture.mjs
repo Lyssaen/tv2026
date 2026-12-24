@@ -348,7 +348,11 @@ export async function startPhoneFixture({
   const titleOf = ({ type, id, seriesId, sourceId }) => {
     if (type === 'movie') return find(movies, id, sourceId, 'Film introuvable.').title
     if (type === 'live') return find(channels, id, sourceId, 'Chaîne introuvable.').title
-    if (type === 'episode') return find(series, seriesId, sourceId, 'Série introuvable.').title
+    if (type === 'episode') {
+      // Comme `resolveMediaDescriptor` : un épisode ne se résout que par sa série.
+      if (!seriesId) throw new HttpError(400, 'Identifiant de série requis.')
+      return find(series, seriesId, sourceId, 'Série introuvable.').title
+    }
     return t('Souvenirs de juillet')
   }
 

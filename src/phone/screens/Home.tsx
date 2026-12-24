@@ -15,7 +15,7 @@ import { launch } from '../lib/launch'
 import { resumeCaption } from '../lib/mine'
 import { useNav } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
-import { resumeRequest, resumeRoute } from '../lib/series'
+import { isPlayableResume, resumeRequest, resumeRoute } from '../lib/series'
 import { loadState, usePhone } from '../lib/store'
 import { channelKey, useLiveNow, useVisibleChannels } from '../lib/useLiveNow'
 import { Button } from '../ui/Button'
@@ -40,7 +40,7 @@ export function Home(): ReactElement {
   const [channels, visible] = useVisibleChannels()
   const programmes = useLiveNow(visible)
 
-  const current = resume.data?.items.find((item) => item.kind !== 'live')
+  const current = resume.data?.items.find((item) => item.kind !== 'live' && isPlayableResume(item))
   const suggestions = forYou.data?.items ?? []
   const liked = favorites.data?.live ?? null
   const resumeSettled = Boolean(resume.data || resume.error)
@@ -115,7 +115,8 @@ export function Home(): ReactElement {
 function Resume({ item }: { item: ResumeItem }): ReactElement {
   const { push } = useNav()
   const { title, episode } = splitEpisode(item.title)
-  const route = resumeRoute(item)
+  /** Jamais `null` : ni direct, ni épisode sans série. */
+  const route = resumeRoute(item)!
   const play = (): void => void launch({ ...resumeRequest(item), startSecs: item.positionSecs })
   const progress = item.durationSecs ? item.positionSecs / item.durationSecs : 0
 
@@ -124,8 +125,8 @@ function Resume({ item }: { item: ResumeItem }): ReactElement {
       <h2 className="sr-only">Reprendre</h2>
       <button
         type="button"
-        aria-label={route ? `Ouvrir la fiche : ${title}` : `Lire : ${title}`}
-        onClick={route ? () => push(route) : play}
+        aria-label={`Ouvrir la fiche : ${title}`}
+        onClick={() => push(route)}
         className="w-[104px] flex-none self-start rounded-[10px]"
       >
         <Poster src={item.image} alt="" className="aspect-[2/3] w-full rounded-[10px]" />

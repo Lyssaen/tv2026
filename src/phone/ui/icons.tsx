@@ -105,3 +105,10 @@ export const IconKeyboard = (p: IconProps): ReactElement => (
     <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
   </svg>
 )
+
+/** Passer de la TV au PC, et retour. */
+export const IconSwap = (p: IconProps): ReactElement => (
+  <svg {...base(p)}>
+    <path d="M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7" />
+  </svg>
+)

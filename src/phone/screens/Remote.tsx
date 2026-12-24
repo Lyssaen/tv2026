@@ -1,11 +1,9 @@
 import {
   useEffect,
+  useRef,
   useState,
-  type Dispatch,
-  type FormEvent,
   type ReactElement,
   type ReactNode,
-  type SetStateAction,
   type SVGProps
 } from 'react'
 import {
@@ -15,19 +13,16 @@ import {
   IconPause,
   IconPlay,
   IconStop,
-  IconVolume,
-  IconVolumeMute,
   IconX
 } from '@renderer/components/ui/icons'
 import { cn } from '@renderer/components/ui/cn'
 import { Spinner } from '@renderer/components/ui/Spinner'
-import { api } from '../lib/api'
 import { fmtTime } from '../lib/format'
 import { canPlayHere, continuePayload, continueOnPhone } from '../lib/launch'
 import { useNav } from '../lib/nav'
 import {
   choosePilot,
-  createLatest,
+  playingOnScreen,
   reachable,
   remoteActions,
   sendPlayer,
@@ -38,20 +33,22 @@ import {
   type RemoteScreen
 } from '../lib/remote'
 import { playingOn } from '../lib/screens'
-import { applyPlayer, phoneStore, usePhone } from '../lib/store'
+import { usePhone } from '../lib/store'
 import { activeScreens, onScreen, screenLabel } from '../lib/target'
 import { IconButton } from '../ui/Button'
 import { Frame } from '../ui/Frame'
-import { IconBack, IconKeyboard, IconMore, IconPhone } from '../ui/icons'
+import { IconBack, IconKeyboard, IconMore, IconPhone, IconSwap } from '../ui/icons'
 import { Pad } from '../ui/Pad'
 import { ScreenIcon } from '../ui/ScreenIcon'
 import { Slider } from '../ui/Slider'
+import { useAsked } from '../ui/useAsked'
 import { useNavKeys } from '../ui/useNavKeys'
+import { RemoteKeyboard } from './RemoteKeyboard'
+import { RemoteVolume } from './RemoteVolume'
 import type { PlayerStatus } from '@shared/types/player'
 import type { TvPlayerState } from '@shared/types/phoneApi'
 
 const STOP_ARMED_MS = 3000
-const VOLUME_HELD_MS = 1500
 
 type Playing = TvPlayerState | PlayerStatus
 
@@ -59,11 +56,7 @@ type Playing = TvPlayerState | PlayerStatus
 export function Remote(): ReactElement {
   const screen = useDrivenScreen()
   const enabled = usePhone((s) => reachable(s, screen))
-  const playing = usePhone((s): Playing | null =>
-    activeScreens(s).includes(screen)
-      ? ((screen === 'samsung' ? s.tv!.player : s.player) as Playing)
-      : null
-  )
+  const playing = usePhone((s) => playingOnScreen(s, screen))
   const actions = remoteActions(screen, playing)
   const has = (action: (typeof actions)[number]): boolean => actions.includes(action)
   const { openSheet } = useNav()
@@ -78,7 +71,7 @@ export function Remote(): ReactElement {
       <div className="mx-auto flex w-full max-w-[560px] flex-1 flex-col justify-evenly gap-2.5 px-5 short:grid short:max-w-[860px] short:grid-cols-2 short:content-start short:gap-x-5">
         <div className="flex flex-col gap-2.5 short:col-start-1">
           {typing ? (
-            <Keyboard screen={screen} disabled={!enabled} onDone={() => setTyping(false)} />
+            <RemoteKeyboard screen={screen} disabled={!enabled} onDone={() => setTyping(false)} />
           ) : (
             <NowPlaying screen={screen} playing={playing} />
           )}
@@ -130,7 +123,7 @@ export function Remote(): ReactElement {
           </div>
         </div>
         <div className="flex flex-col gap-2 short:col-start-1">
-          {has('volume') && <Volume disabled={!enabled} />}
+          {has('volume') && <RemoteVolume disabled={!enabled} />}
           {playing && (
             <div className="flex gap-2">
               <ContinueHere screen={screen} disabled={!enabled} />
@@ -150,13 +143,15 @@ function RemoteHeader({ screen }: { screen: RemoteScreen }): ReactElement {
   const enabled = usePhone((s) => reachable(s, screen))
   const other = screen === 'samsung' ? 'pc' : 'samsung'
   return (
-    <header className="flex h-14 items-center gap-2.5 pr-1.5 pl-4">
-      <h1 className="min-w-0 flex-1 truncate text-[21px] font-extrabold">Télécommande</h1>
+    <header className="flex h-14 items-center gap-2 pr-1.5 pl-4">
+      <h1 className="min-w-0 flex-1 truncate text-[21px] font-extrabold max-[359px]:text-lg">
+        Télécommande
+      </h1>
       <button
         type="button"
         aria-label={`Pilotage : ${screenLabel(screen)}. ${both ? `Passer ${other === 'pc' ? 'au PC' : 'à la TV'}` : 'Choisir l’écran'}`}
         onClick={() => (both ? choosePilot(other) : openSheet('target'))}
-        className="flex h-11 flex-none items-center gap-2 rounded-full bg-surface-overlay px-3.5 text-sm font-semibold active:bg-gray-700"
+        className="flex h-11 flex-none items-center gap-1.5 rounded-full bg-surface-overlay px-3 text-sm font-semibold active:bg-gray-700"
       >
         <ScreenIcon
           screen={screen}
@@ -164,6 +159,11 @@ function RemoteHeader({ screen }: { screen: RemoteScreen }): ReactElement {
           className={enabled ? 'text-emerald-400' : 'text-gray-400'}
         />
         {screenLabel(screen)}
+        {both && (
+          <span data-swap aria-hidden>
+            <IconSwap size={16} />
+          </span>
+        )}
       </button>
       <IconButton label="Fermer" onClick={back}>
         <IconX size={22} strokeWidth={2} />
@@ -230,32 +230,6 @@ function NowPlaying({
   )
 }
 
-interface Asked {
-  to: number
-  at: number
-}
-
-/**
- * Une valeur demandée, montrée à la place de celle annoncée tant que `keep` le
- * dit, et `ms` au plus.
- */
-function useAsked(
-  announced: number,
-  keep: (asked: Asked, announced: number, now: number) => boolean,
-  ms: number
-): [number, Dispatch<SetStateAction<Asked | null>>] {
-  const [asked, setAsked] = useState<Asked | null>(null)
-  useEffect(() => {
-    if (asked && !keep(asked, announced, Date.now())) setAsked(null)
-  }, [asked, announced, keep])
-  useEffect(() => {
-    if (!asked) return
-    const timer = setTimeout(() => setAsked(null), ms)
-    return () => clearTimeout(timer)
-  }, [asked, ms])
-  return [asked ? asked.to : announced, setAsked]
-}
-
 const ROUND =
   'grid size-[60px] flex-none place-items-center rounded-full bg-surface-raised text-[13px] font-bold active:bg-surface-overlay disabled:opacity-50'
 
@@ -283,10 +257,22 @@ function Controls({
       {label}
     </button>
   )
-  /** Un saut déplace aussi la position qu'on attend encore. */
+  /** Numéro du dernier saut demandé : le refus d'un ancien ne défait pas le suivant. */
+  const latest = useRef(0)
+  const order = (action: 'seek' | 'seekDelta', value: number): void => {
+    const mine = ++latest.current
+    void sendPlayer(screen, action, value).then((sent) => {
+      if (!sent && mine === latest.current) ask(null)
+    })
+  }
+  /** Un saut déplace aussi la position qu'on attend encore, sans dépasser la fin. */
   const skip = (by: number): void => {
-    ask((asked) => asked && { to: Math.max(0, asked.to + by), at: Date.now() })
-    void sendPlayer(screen, 'seekDelta', by)
+    ask((asked) => {
+      if (!asked) return null
+      const to = Math.max(0, asked.to + by)
+      return { to: duration ? Math.min(duration, to) : to, at: Date.now() }
+    })
+    order('seekDelta', by)
   }
   const zap = (action: 'previous' | 'next'): void => void sendPlayer(screen, action)
   const [before, after] = skipSteps(playing)
@@ -301,7 +287,7 @@ function Controls({
           valueText={(at) => `${fmtTime(at)} sur ${fmtTime(duration)}`}
           onCommit={(to) => {
             ask({ to, at: Date.now() })
-            void sendPlayer(screen, 'seek', to).then((sent) => sent || ask(null))
+            order('seek', to)
           }}
         >
           {(at) => (
@@ -362,128 +348,6 @@ function Key({
       {icon}
       {children}
     </button>
-  )
-}
-
-/** Le texte à chercher sur l'écran piloté, saisi avec le clavier du téléphone. */
-function Keyboard({
-  screen,
-  disabled,
-  onDone
-}: {
-  screen: RemoteScreen
-  disabled: boolean
-  onDone: () => void
-}): ReactElement {
-  const [query, setQuery] = useState('')
-  const [busy, setBusy] = useState(false)
-  const submit = async (e: FormEvent): Promise<void> => {
-    e.preventDefault()
-    const text = query.trim()
-    if (!text || busy || disabled) return
-    setBusy(true)
-    try {
-      await api.post('/api/tv-search', { query: text, target: screen })
-      phoneStore.set({
-        toast: `Recherche envoyée ${screen === 'samsung' ? 'à la TV' : 'au PC'}`
-      })
-      onDone()
-    } catch (error) {
-      setBusy(false)
-      phoneStore.set({ toast: (error as Error).message })
-    }
-  }
-  return (
-    <form onSubmit={(e) => void submit(e)} className="flex min-h-[66px] items-center gap-2">
-      {/* 16 px : en dessous, iOS zoome sur la page. */}
-      <input
-        autoFocus
-        type="search"
-        enterKeyHint="send"
-        autoComplete="off"
-        maxLength={120}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        aria-label={`Texte à chercher ${onScreen(screen)}`}
-        placeholder={`Chercher ${onScreen(screen)}…`}
-        className="h-12 min-w-0 flex-1 rounded-xl bg-surface-overlay px-3.5 text-base"
-      />
-      <button
-        type="submit"
-        disabled={busy || disabled || !query.trim()}
-        className="h-12 flex-none rounded-xl bg-accent px-4 font-bold text-accent-fg active:bg-accent-hover disabled:opacity-60"
-      >
-        Envoyer
-      </button>
-    </form>
-  )
-}
-
-const keepVolume = (asked: { to: number }, announced: number): boolean => asked.to !== announced
-
-/** Le volume du PC : la TV se règle avec sa télécommande. */
-function Volume({ disabled }: { disabled: boolean }): ReactElement {
-  const volume = usePhone((s) => Math.round(s.player?.volume ?? 100))
-  const muted = usePhone((s) => s.player?.muted === true)
-  const [shownVolume, ask] = useAsked(volume, keepVolume, VOLUME_HELD_MS)
-  /** Pendant le glissement et au lâcher, dans l'ordre. */
-  const [push] = useState(() =>
-    createLatest(async (value: number) => {
-      try {
-        const reply = await api.post<{ player?: PlayerStatus }>('/api/player', {
-          action: 'volume',
-          value,
-          target: 'pc'
-        })
-        if (reply.player) applyPlayer(reply.player)
-      } catch (e) {
-        phoneStore.set({ toast: (e as Error).message })
-      }
-    })
-  )
-  const step = (label: string, sign: string, by: number): ReactElement => (
-    <IconButton
-      label={label}
-      disabled={disabled}
-      onClick={() => {
-        ask(null)
-        void sendPlayer('pc', 'volumeDelta', by)
-      }}
-      className="bg-surface-raised text-xl font-bold"
-    >
-      {sign}
-    </IconButton>
-  )
-  const Speaker = muted ? IconVolumeMute : IconVolume
-  return (
-    <div role="group" aria-label="Volume du PC" className="flex items-center gap-2">
-      <IconButton
-        label={muted ? 'Remettre le son' : 'Couper le son'}
-        aria-pressed={muted}
-        disabled={disabled}
-        onClick={() => void sendPlayer('pc', 'mute')}
-        className="bg-surface-raised"
-      >
-        <Speaker size={20} />
-      </IconButton>
-      {step('Baisser le volume', '−', -5)}
-      <Slider
-        label="Volume"
-        value={shownVolume}
-        max={100}
-        disabled={disabled}
-        valueText={(v) => `${v} %`}
-        onDrag={push}
-        onCommit={(to) => {
-          ask({ to, at: Date.now() })
-          push(to)
-        }}
-      />
-      <span aria-hidden className="w-10 flex-none text-right text-xs text-gray-400 tabular-nums">
-        {shownVolume} %
-      </span>
-      {step('Monter le volume', '+', 5)}
-    </div>
   )
 }
 

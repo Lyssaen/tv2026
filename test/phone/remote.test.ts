@@ -6,13 +6,19 @@ import {
   createLatest,
   createRepeat,
   drivenScreen,
+  holdScreen,
   nextPilot,
   playbackKind,
+  playingOnScreen,
   remoteActions,
+  sendNav,
+  sendPlayer,
   skipSteps,
   stillHeld,
   type NavAction
 } from '@phone/lib/remote'
+import { api } from '@phone/lib/api'
+import { nav } from '@phone/lib/nav'
 import { initialState, phoneStore, type PhoneStoreState } from '@phone/lib/store'
 import type { Screen } from '@phone/lib/target'
 
@@ -160,6 +166,22 @@ describe('pavé : la répétition', () => {
     expect(pc.sent).toHaveLength(4)
   })
 
+  it('un appui qui a trop attendu est jeté : un OK tardif validerait autre chose', async () => {
+    const pc = slow()
+    const repeat = make(pc.send)
+    repeat.down('down')
+    repeat.up()
+    repeat.down('ok')
+    repeat.up()
+    await pass(1000)
+    repeat.down('back')
+    repeat.up()
+    await pass(600)
+    await pc.settle()
+    // « ok » attend depuis 1,6 s, « back » depuis 0,6 s.
+    expect(pc.sent).toEqual(['down', 'back'])
+  })
+
   it('après un échec, ni répétition ni appui en attente', async () => {
     const pc = slow()
     const repeat = make(pc.send)
@@ -289,6 +311,75 @@ describe('l’écran piloté', () => {
     phoneStore.set({ player: pcStatus('idle') })
     phoneStore.set({ player: pcStatus('playing') })
     expect(drivenScreen(phoneStore.get())).toBe('samsung')
+  })
+})
+
+describe('le choix et l’écran tenu', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'post').mockResolvedValue({})
+    nav.push({ page: 'remote' })
+    phoneStore.set(state(false, false))
+    choosePilot(null)
+  })
+  afterEach(() => vi.restoreAllMocks())
+  const shown = () => drivenScreen(phoneStore.get())
+  const pcStarts = () =>
+    phoneStore.set({ player: pcStatus('playing'), target: { screen: 'pc', explicit: false } })
+
+  it('un choix sur un écran sans lecture tombe quand l’autre se met à lire', () => {
+    const idle = state(false, false)
+    expect(nextPilot('samsung', idle, state(false, true))).toBeNull()
+    expect(nextPilot('pc', idle, state(true, false))).toBeNull()
+    // L'autre lisait déjà au moment du choix : le choix tient.
+    expect(nextPilot('pc', state(true, false), state(true, false))).toBe('pc')
+    // Le sien se met à lire : il tient.
+    expect(nextPilot('pc', idle, state(false, true))).toBe('pc')
+  })
+
+  it('sans commande, l’écran montré suit la lecture', () => {
+    pcStarts()
+    expect(shown()).toBe('pc')
+  })
+
+  it.each([
+    ['une touche du pavé', () => sendNav('samsung', 'ok')],
+    ['un ordre de lecture', () => sendPlayer('samsung', 'toggle')]
+  ])('après %s, l’écran montré ne change plus sous le doigt', async (_, command) => {
+    await command()
+    pcStarts()
+    expect(shown()).toBe('samsung')
+  })
+
+  it('l’écran tenu est lâché quand il cesse de lire', () => {
+    phoneStore.set(state(true, false))
+    holdScreen('samsung')
+    pcStarts()
+    expect(shown()).toBe('samsung')
+    phoneStore.set({ tv: tvStatus(false) })
+    expect(shown()).toBe('pc')
+  })
+
+  it('l’écran tenu est lâché quand on en choisit un autre', () => {
+    holdScreen('samsung')
+    choosePilot('pc')
+    expect(shown()).toBe('pc')
+    holdScreen('pc')
+    phoneStore.set({ target: { screen: 'samsung', explicit: true } })
+    expect(shown()).toBe('samsung')
+  })
+
+  it('l’écran tenu est lâché quand on quitte la télécommande', () => {
+    holdScreen('samsung')
+    pcStarts()
+    nav.push({ page: 'search' })
+    expect(shown()).toBe('pc')
+  })
+
+  it('ce qu’un écran lit, ou rien', () => {
+    const both = state(true, false)
+    expect(playingOnScreen(both, 'samsung')).toBe(both.tv!.player)
+    expect(playingOnScreen(both, 'pc')).toBeNull()
+    expect(playingOnScreen(state(false, true), 'pc')?.title).toBe('Trois Sommets')
   })
 })
 

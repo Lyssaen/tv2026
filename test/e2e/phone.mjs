@@ -518,6 +518,16 @@ async function received(test) {
 const posts = (fixture) => fixture.calls.filter((c) => c.method === 'POST').map((c) => c.path)
 const noToast = (page) => vanishes(page.locator('[data-toast]'))
 const PLAYER = { path: '/gallery-app', video: 'ok', fixture: { tvPlaying: false } }
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+const slider = (page, name) => page.getByRole('slider', { name })
+/** Tient le curseur à la part `at` de sa largeur. */
+async function grab(page, name, at) {
+  const box = await slider(page, name).boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * at, box.y + box.height / 2, { steps: 4 })
+}
+const valueOf = (page, name) => slider(page, name).evaluate((el) => Number(el.value))
 
 for (const longTitles of [false, true]) {
   const kind = longTitles ? 'longs' : 'courts'
@@ -645,6 +655,23 @@ scenario('lecture sur le téléphone', PLAYER, async ({ page, fixture }) => {
   await phoneBack(page)
   check('Retour quitte le lecteur', await appears(button(page, 'Menu')))
   check('… et arrête la lecture', await received(() => posts(fixture).at(-1) === '/api/hls/stop'))
+})
+
+scenario('lecteur, curseur tenu quand le titre change', PLAYER, async ({ page, fixture }) => {
+  await zapp(page, 'launch', EPISODE, 'phone')
+  await playing(page)
+  const starts = () => sentTo(fixture, '/api/hls/start')
+  await grab(page, 'Position dans la vidéo', 0.9)
+  await button(page, 'Suivant : S01E02 · Les Hauts Plateaux').evaluate((el) => el.click())
+  await received(() => starts().at(-1).id === 102)
+  await playing(page)
+  await page.mouse.up()
+  await sleep(500)
+  check(
+    'rien ne part pour le nouveau titre',
+    starts().length === 2 && !starts()[1].startSecs,
+    JSON.stringify(starts().slice(1))
+  )
 })
 
 scenario('départ bloqué', { ...PLAYER, video: 'blocked' }, async ({ page }) => {
@@ -1713,18 +1740,26 @@ scenario(
   }
 )
 
-scenario('accueil, reprise sans fiche', idle, async ({ page, fixture }) => {
+// Le PC ne sait pas lancer un épisode sans sa série : la page ne le propose pas.
+scenario('accueil, reprise d’un épisode sans série', idle, async ({ page, fixture }) => {
   await page.route('**/api/resume', async (route) => {
     const data = await (await route.fetch()).json()
     data.items[0].seriesId = null
     await route.fulfill({ json: data })
   })
   await page.reload()
-  await button(page, 'Lire : Les Hauts Plateaux').click()
   check(
-    'l’affiche dit qu’elle lit, et lit',
-    await received(() => posts(fixture)[0] === '/api/play')
+    'le titre suivant prend sa place',
+    await appears(button(page, 'Ouvrir la fiche : Marée noire'))
   )
+  check('rien ne propose de le lire', !(await page.getByText('Les Hauts Plateaux').count()))
+  await button(page, 'Mes titres').click()
+  await page.getByRole('button', { name: /^Marée noire/ }).waitFor()
+  check(
+    '… ni dans Mes titres',
+    !(await page.getByRole('button', { name: /^Les Hauts Plateaux S02E04/ }).count())
+  )
+  check('aucune lecture demandée', !posts(fixture).includes('/api/play'))
 })
 
 scenario(
@@ -2145,7 +2180,6 @@ const openRemote = async (page) => {
 const navs = (fixture) => sentTo(fixture, '/api/nav').map((b) => `${b.action}:${b.target}`)
 const orders = (fixture) => sentTo(fixture, '/api/player')
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 /** Pose la souris sur un bouton et le tient. */
 async function press(page, name) {
   const box = await button(page, name).boundingBox()
@@ -2201,6 +2235,10 @@ for (const longTitles of [false, true]) {
         await openRemote(page)
         await button(page, 'OK').waitFor()
         await expectSoundLayout(page, `telecommande-${state.replaceAll(' ', '-')}-${kind}`)
+        const cut = await heading(page, 'Télécommande').evaluate(
+          (el) => el.scrollWidth - el.clientWidth
+        )
+        check('le titre de la page n’est pas coupé', cut <= 0, `${cut} px de trop`)
         if (size !== PHONE) return
         await expectFits(page)
         // Les encoches de la maquette : la barre d'état et celle d'accueil.
@@ -2378,16 +2416,6 @@ scenario('télécommande, lecture sur la TV', {}, async ({ page, fixture }) => {
   await expectSoundLayout(page, 'telecommande-plus-tv')
 })
 
-const slider = (page, name) => page.getByRole('slider', { name })
-/** Tient le curseur à la part `at` de sa largeur. */
-async function grab(page, name, at) {
-  const box = await slider(page, name).boundingBox()
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(box.x + box.width * at, box.y + box.height / 2, { steps: 4 })
-}
-const valueOf = (page, name) => slider(page, name).evaluate((el) => Number(el.value))
-
 scenario('télécommande, la position', {}, async ({ page, fixture }) => {
   const name = 'Position dans la vidéo'
   await openRemote(page)
@@ -2433,6 +2461,138 @@ scenario('télécommande, la position', {}, async ({ page, fixture }) => {
     orders(fixture).length === sent,
     JSON.stringify(orders(fixture).slice(sent))
   )
+})
+
+scenario(
+  'télécommande, la position refusée ou au bout',
+  { allowErrors: /400/ },
+  async ({ page, fixture }) => {
+    const name = 'Position dans la vidéo'
+    const at = (positionSecs) => fixture.sse('tizen', tvPlayer({ positionSecs }))
+    const shows = (value) =>
+      until(page, (v) => Number(document.querySelector('.seek').value) === v, value)
+    let refuse = () => false
+    await page.route('**/api/player', async (route) => {
+      const order = route.request().postDataJSON()
+      const wait = refuse(order)
+      if (wait === false) return route.fulfill({ json: { ok: true } })
+      await sleep(wait)
+      await route.fulfill({ status: 400, json: { error: 'Commande refusée.' } })
+    })
+    await openRemote(page)
+
+    await grab(page, name, 0.5)
+    await page.mouse.up()
+    refuse = (order) => order.action === 'seekDelta' && 0
+    await button(page, '+30 s').tap()
+    check('un saut refusé rend la position annoncée', await shows(1752))
+
+    let seeks = 0
+    refuse = (order) => order.action === 'seek' && ++seeks === 1 && 800
+    await grab(page, name, 0.9)
+    await page.mouse.up()
+    await grab(page, name, 0.3)
+    const latest = await valueOf(page, name)
+    await page.mouse.up()
+    await sleep(1200)
+    check(
+      'un ancien saut refusé ne défait pas le suivant',
+      (await valueOf(page, name)) === latest,
+      `${await valueOf(page, name)} / ${latest}`
+    )
+
+    refuse = () => false
+    await grab(page, name, 1)
+    await page.mouse.up()
+    await button(page, '+30 s').tap()
+    await sleep(200)
+    at(3135)
+    check('au bout, on n’attend pas au-delà de la durée', await shows(3135))
+  }
+)
+
+scenario(
+  'télécommande, le toucher',
+  { fixture: { pcPlaying: true }, allowErrors: /409/ },
+  async ({ page, fixture }) => {
+    await openRemote(page)
+    const count = () => navs(fixture).length
+    const readerClick = () => button(page, 'Haut').evaluate((el) => el.click())
+
+    // Un navigateur qui n'envoie pas le clic après un appui.
+    await page.evaluate(() =>
+      window.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true })
+    )
+    await button(page, 'OK').tap()
+    await sleep(600)
+    let from = count()
+    await readerClick()
+    await sleep(300)
+    check('un clic de lecteur d’écran passe après un appui sans clic', count() - from === 1)
+
+    const cdp = await page.context().newCDPSession(page)
+    const finger = async (name, id) => {
+      const box = await button(page, name).boundingBox()
+      return { id, x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    const first = await finger('Droite', 1)
+    const second = await finger('OK', 2)
+    await touch('touchStart', [first])
+    await sleep(700)
+    await touch('touchStart', [first, second])
+    await sleep(100)
+    from = count()
+    await sleep(600)
+    check('un second doigt arrête la répétition', count() === from, `${count() - from} de plus`)
+    check(
+      '… et n’envoie que sa touche',
+      navs(fixture).at(-1) === 'ok:samsung',
+      navs(fixture).at(-1)
+    )
+    await touch('touchEnd', [])
+    check('au lâcher, plus rien', await stopped(fixture))
+    check('… pas même un clic en retard', count() === from, `${count() - from} de plus`)
+    await sleep(400)
+    await readerClick()
+    await sleep(300)
+    check('… et le lecteur d’écran sert encore', count() - from === 1, `${count() - from}`)
+
+    // La TV s'arrête sous le doigt : l'écran montré change.
+    await press(page, 'Droite')
+    await sleep(700)
+    fixture.sse('tizen', tvPlayer({ active: false, state: 'idle', title: '', payload: undefined }))
+    await page.getByRole('heading', { name: 'Trois Sommets' }).waitFor()
+    check('un écran qui change arrête la répétition', await stopped(fixture))
+    await page.mouse.up()
+    await sleep(300)
+    check(
+      '… et rien ne part vers l’autre',
+      navs(fixture).every((n) => n.endsWith(':samsung')),
+      navs(fixture).join(' ')
+    )
+  }
+)
+
+scenario('télécommande, l’écran tenu', {}, async ({ page, fixture }) => {
+  await openRemote(page)
+  const swap = page.getByRole('button', { name: /^Pilotage/ }).locator('[data-swap]')
+  check('un seul écran lit : pas de signe de bascule', !(await swap.count()))
+  await button(page, 'Plus').tap()
+  await sheet(page).waitFor()
+  fixture.sse('player', { state: 'playing', title: 'Trois Sommets', durationSecs: 6720 })
+  fixture.sse('tizen', tvPlayer({ active: false, state: 'idle', title: '', payload: undefined }))
+  check('l’écran change : la feuille « Plus » se ferme', await vanishes(sheet(page)))
+  await page.getByRole('heading', { name: 'Trois Sommets' }).waitFor()
+
+  await button(page, 'OK').tap()
+  fixture.sse('tizen', tvPlayer())
+  check('deux écrans lisent : le signe de bascule', await appears(swap))
+  check(
+    'l’écran commandé reste montré',
+    await appears(page.getByRole('heading', { name: 'Trois Sommets' }))
+  )
+  await expectSoundLayout(page, 'telecommande-bascule')
 })
 
 scenario('télécommande, arrêter', {}, async ({ page, fixture }) => {

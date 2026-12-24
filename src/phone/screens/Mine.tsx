@@ -22,7 +22,7 @@ import {
 import { useNav } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
 import { isBusy, useSending } from '../lib/resource'
-import { openLibraryOther, resumeRequest, resumeRoute } from '../lib/series'
+import { isPlayableResume, openLibraryOther, resumeRequest, resumeRoute } from '../lib/series'
 import { phoneStore } from '../lib/store'
 import { Chips } from '../ui/Chips'
 import { LiveRow } from '../ui/LiveRow'
@@ -87,11 +87,12 @@ function Resume(): ReactElement {
   const favorites = useFavorites().data?.live ?? null
   const { push } = useNav()
   if (!data) return <PageState error={error} onRetry={retry} />
-  if (data.items.length === 0) {
+  const items = data.items.filter(isPlayableResume)
+  if (items.length === 0) {
     return <Empty>Rien à reprendre pour l’instant. Choisis un film ou une série.</Empty>
   }
-  const titles = data.items.filter((i) => i.kind !== 'live')
-  const channels = data.items.filter((i) => i.kind === 'live')
+  const titles = items.filter((i) => i.kind !== 'live')
+  const channels = items.filter((i) => i.kind === 'live')
   const open = (item: ResumeItem): void => {
     const route = resumeRoute(item)
     if (route) push(route)

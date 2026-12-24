@@ -11,6 +11,7 @@ import { onScreen } from '../lib/target'
 import { Button, IconButton } from '../ui/Button'
 import { Frame } from '../ui/Frame'
 import { ScreenIcon } from '../ui/ScreenIcon'
+import { Slider } from '../ui/Slider'
 import { Empty } from '../ui/States'
 
 /** La lecture dans la page. La quitter l'arrête, position enregistrée. */
@@ -190,44 +191,24 @@ function Progress({
 }: {
   playback: PhonePlayback
 }): ReactElement {
-  /** Où le doigt tient le curseur, avant de le lâcher. */
-  const [held, setHeld] = useState<number | null>(null)
-  const input = useRef<HTMLInputElement>(null)
-  // `onChange` de React suit chaque mouvement ; l'événement natif ne vient qu'une fois lâché.
-  useEffect(() => {
-    const el = input.current
-    if (!el) return
-    const commit = (): void => {
-      setHeld(null)
-      void phonePlayer.seek(Number(el.value))
-    }
-    el.addEventListener('change', commit)
-    return () => el.removeEventListener('change', commit)
-  }, [durationSecs])
-
   if (!durationSecs) {
     return <p className="text-center text-sm text-gray-400 tabular-nums">{fmtTime(positionSecs)}</p>
   }
-  const at = Math.min(held ?? positionSecs, durationSecs)
   return (
-    <div>
-      <input
-        ref={input}
-        type="range"
-        className="seek"
-        min={0}
-        max={Math.floor(durationSecs)}
-        value={at}
-        aria-label="Position dans la vidéo"
-        aria-valuetext={`${fmtTime(at)} sur ${fmtTime(durationSecs)}`}
-        style={{ '--at': `${(at / durationSecs) * 100}%` } as React.CSSProperties}
-        onChange={(e) => setHeld(Number(e.target.value))}
-      />
-      <p className="-mt-2 flex justify-between text-xs text-gray-400 tabular-nums">
-        <span>{fmtTime(at)}</span>
-        <span>−{fmtTime(durationSecs - at)}</span>
-      </p>
-    </div>
+    <Slider
+      label="Position dans la vidéo"
+      value={positionSecs}
+      max={Math.floor(durationSecs)}
+      valueText={(at) => `${fmtTime(at)} sur ${fmtTime(durationSecs)}`}
+      onCommit={(to) => void phonePlayer.seek(to)}
+    >
+      {(at) => (
+        <p className="-mt-2 flex justify-between text-xs text-gray-400 tabular-nums">
+          <span>{fmtTime(at)}</span>
+          <span>−{fmtTime(durationSecs - at)}</span>
+        </p>
+      )}
+    </Slider>
   )
 }
 

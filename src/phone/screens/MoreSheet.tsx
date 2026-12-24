@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react'
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import {
   IconAudioTrack,
   IconBroadcast,
@@ -8,18 +8,29 @@ import {
   IconRefresh,
   IconSubtitles
 } from '@renderer/components/ui/icons'
-import { remoteActions, sendPlayer, useDrivenScreen, type RemoteAction } from '../lib/remote'
+import { useNav } from '../lib/nav'
+import {
+  playingOnScreen,
+  remoteActions,
+  sendPlayer,
+  useDrivenScreen,
+  type RemoteAction
+} from '../lib/remote'
 import { phoneStore, usePhone } from '../lib/store'
-import { activeScreens, screenLabel } from '../lib/target'
+import { screenLabel } from '../lib/target'
 import { Sheet, SheetRow } from '../ui/Sheet'
 import { Empty } from '../ui/States'
 
 /** Les commandes dont on se sert peu. La feuille reste ouverte pour les répéter. */
 export function MoreSheet(): ReactElement {
-  const screen = useDrivenScreen()
-  const playing = usePhone((s) =>
-    activeScreens(s).includes(screen) ? (screen === 'samsung' ? s.tv!.player : s.player!) : null
-  )
+  const driven = useDrivenScreen()
+  /** La feuille garde l'écran de son titre, et se ferme quand la télécommande en change. */
+  const [screen] = useState(driven)
+  const { back } = useNav()
+  useEffect(() => {
+    if (driven !== screen) back()
+  }, [driven, screen, back])
+  const playing = usePhone((s) => playingOnScreen(s, screen))
   const actions = remoteActions(screen, playing)
 
   const row = (
