@@ -195,6 +195,11 @@ async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   }
 }
 
+afterAll(() => {
+  closeDatabase()
+  rmSync(dir, { recursive: true, force: true })
+})
+
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.stop()
 })
@@ -412,10 +417,6 @@ const orphanRow = (sourceId: string, positionSecs = 120): void =>
 
 describe('fichier de la Bibliothèque : la progression suit sa source', () => {
   beforeAll(() => void initDatabase())
-  afterAll(() => {
-    closeDatabase()
-    rmSync(dir, { recursive: true, force: true })
-  })
   beforeEach(() => {
     for (const table of ['watch_progress', 'library_items', 'download_queue', 'download_history']) {
       getDb().prepare(`DELETE FROM ${table}`).run()
@@ -522,6 +523,106 @@ describe('fichier de la Bibliothèque : la progression suit sa source', () => {
     )
     expect(read()).toBe(700)
     expect(progressRepo.getProgress('series', 901)!.positionSecs).toBe(300)
+  })
+})
+
+describe('lignes laissées par le défaut : la source du fichier et « default »', () => {
+  beforeAll(() => void initDatabase())
+  beforeEach(() => {
+    for (const table of ['watch_progress', 'library_items', 'download_queue', 'download_history']) {
+      getDb().prepare(`DELETE FROM ${table}`).run()
+    }
+  })
+
+  const save = (
+    sourceId: string,
+    positionSecs: number,
+    updatedAt: number,
+    over: Partial<WatchProgress> = {}
+  ): void => {
+    progressRepo.saveProgress({
+      ...progress({ kind: 'series', itemId: 901, name: 'E1', durationSecs: 1500 }),
+      sourceId,
+      positionSecs,
+      ...over
+    })
+    getDb()
+      .prepare('UPDATE watch_progress SET updated_at = ? WHERE source_id = ? AND item_id = 901')
+      .run(updatedAt, sourceId)
+  }
+  const sources = (): (string | undefined)[] =>
+    progressRepo
+      .listProgress()
+      .map((p) => p.sourceId)
+      .sort()
+
+  it('montre une entrée, à la position la plus récente, et la relance là', async () => {
+    const libraryId = addFile('b.mkv', 901, 'b')
+    save('b', 120, 1)
+    save('default', 600, 2)
+    const emit = vi.fn()
+    const api = await start({ ...storeDeps, emit: emit as unknown as RemoteServerDeps['emit'] })
+    expect(await api.resume()).toMatchObject([{ sourceId: 'b', positionSecs: 600, libraryId }])
+    await api.post('/api/play', { type: 'library', id: libraryId, target: 'pc' })
+    expect(emit.mock.calls.at(-1)![1]).toMatchObject({ sourceId: 'b', startSecs: 595 })
+    expect(progressRepo.getProgress('series', 901, 'b')!.positionSecs).toBe(600)
+    expect(sources()).toEqual(['b', 'default'])
+  })
+
+  it('la fiche de la série et la Bibliothèque lisent la même position', async () => {
+    addFile('b.mkv', 301, 'b')
+    for (const [sourceId, positionSecs, updatedAt] of [
+      ['b', 120, 1],
+      ['default', 600, 2]
+    ] as const) {
+      progressRepo.saveProgress({
+        ...progress({ kind: 'series', itemId: 301, seriesId: 3, name: 'E1' }),
+        sourceId,
+        positionSecs
+      })
+      getDb()
+        .prepare('UPDATE watch_progress SET updated_at = ? WHERE source_id = ?')
+        .run(updatedAt, sourceId)
+    }
+    const api = await start(storeDeps)
+    const series = JSON.stringify(await api.get('/api/series?id=3&sourceId=b'))
+    expect(series).toContain('"resumeSecs":595')
+    expect(JSON.stringify(await api.get('/api/library'))).toContain('"resumeSecs":595')
+  })
+
+  it('un épisode fini depuis ne revient pas', async () => {
+    addFile('b.mkv', 901, 'b')
+    save('b', 120, 1)
+    save('default', 0, 2, { watched: true })
+    const api = await start(storeDeps)
+    expect(await api.resume()).toEqual([])
+    expect(progressRepo.getProgress('series', 901, 'b')!.watched).toBe(true)
+  })
+
+  it('retirer l’entrée ne fait pas reparaître l’ancienne', async () => {
+    addFile('b.mkv', 901, 'b')
+    save('b', 120, 1)
+    save('default', 600, 2)
+    await handlers[InvokeChannels.PROGRESS_CLEAR]({ kind: 'series', itemId: 901, sourceId: 'b' })
+    expect(sources()).toEqual([])
+  })
+
+  it('retirer l’entrée laisse un autre titre de même id', async () => {
+    addFile('b.mkv', 901, 'b')
+    save('b', 120, 1)
+    save('default', 600, 2, { name: 'Autre' })
+    const api = await start(storeDeps)
+    expect(await api.resume()).toHaveLength(2)
+    progressRepo.removeProgress('series', 901, 'b')
+    expect(sources()).toEqual(['default'])
+  })
+
+  it('sans fichier de cette source, ne touche à rien d’autre', () => {
+    save('b', 120, 1)
+    save('default', 600, 2)
+    expect(progressRepo.getProgress('series', 901, 'b')!.positionSecs).toBe(120)
+    progressRepo.removeProgress('series', 901, 'b')
+    expect(sources()).toEqual(['default'])
   })
 })
 

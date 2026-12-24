@@ -5,6 +5,8 @@
 
 import type { Episode, SeriesInfo } from './types/series'
 import type { WatchProgress } from './types/progress'
+import { DEFAULT_SOURCE_ID } from './types/settings'
+import { displayName } from './displayName'
 
 /** Under one minute there is nothing worth resuming. */
 export const RESUME_MIN_SECS = 60
@@ -29,15 +31,61 @@ export function progressUpdate(
   return { positionSecs: Math.floor(positionSecs), watched: false }
 }
 
+type ReadProgress = (sourceId?: string) => WatchProgress | null | undefined
+
 /**
- * Progress of a library file: under its source, else the row stored without
- * one (files of unknown source, and positions saved before the source was kept).
+ * Ids collide between sources: a row stored without one ('default') is the same
+ * title only with the same series, or else the same name. Both rows are already
+ * of the same kind and item id.
  */
-export function fileProgress(
-  read: (sourceId?: string) => WatchProgress | null | undefined,
-  sourceId?: string
-): WatchProgress | undefined {
-  return (sourceId ? read(sourceId) : null) ?? read(undefined) ?? undefined
+export function sameTitle(a: WatchProgress, b: WatchProgress): boolean {
+  if (a.seriesId != null && b.seriesId != null) return a.seriesId === b.seriesId
+  const name = (p: WatchProgress): string => displayName(p.name).trim().toLowerCase()
+  return name(a) === name(b)
+}
+
+/**
+ * Progress of a library file: under its source, or in the row stored without one
+ * (files of unknown source, and positions saved before the source was kept).
+ * With both, the most recent wins if it is the same title.
+ */
+export function fileProgress(read: ReadProgress, sourceId?: string): WatchProgress | undefined {
+  const unsourced = read(undefined) ?? undefined
+  if (!sourceId || sourceId === DEFAULT_SOURCE_ID) return unsourced
+  const own = read(sourceId)
+  if (!own) return unsourced
+  if (!unsourced || unsourced.updatedAt <= own.updatedAt || !sameTitle(own, unsourced)) return own
+  return {
+    ...unsourced,
+    sourceId,
+    image: unsourced.image ?? own.image,
+    seriesId: unsourced.seriesId ?? own.seriesId,
+    fromFile: own.fromFile
+  }
+}
+
+/** Progress under a source; a title downloaded from it is read as its file is. */
+export function sourceProgress(read: ReadProgress, sourceId?: string): WatchProgress | undefined {
+  const own = read(sourceId) ?? undefined
+  return own?.fromFile ? fileProgress(read, sourceId) : own
+}
+
+/**
+ * The rows of « Reprendre »: one per file, where an unsourced row and a source's
+ * row stand for the same one. Nothing is deleted.
+ */
+export function resumeRows(rows: WatchProgress[]): WatchProgress[] {
+  const key = (p: WatchProgress, sourceId = p.sourceId ?? DEFAULT_SOURCE_ID): string =>
+    `${sourceId}:${p.kind}:${p.itemId}`
+  const byKey = new Map(rows.map((r) => [key(r), r]))
+  const shown = new Set<string>()
+  const merged = rows.map((r) => {
+    if (!r.fromFile) return r
+    const twin = byKey.get(key(r, DEFAULT_SOURCE_ID))
+    if (twin && sameTitle(r, twin)) shown.add(key(twin))
+    return fileProgress((s) => byKey.get(key(r, s ?? DEFAULT_SOURCE_ID)), r.sourceId)!
+  })
+  return merged.filter((r) => !shown.has(key(r))).sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /** Position to resume from, or null to start from the beginning. */

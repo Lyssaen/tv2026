@@ -7,6 +7,7 @@
 import path from 'path'
 import type { LibraryItem, LibraryKind, LibrarySource, MediaTracks } from '@shared/index'
 import { languageTagsFor, languagesFromTracks } from '@shared/languages'
+import { pathKey } from '../library/libraryLogic'
 import { getDb } from './db'
 import { listCompletedSources } from './downloadsRepo'
 
@@ -120,12 +121,6 @@ export function upsertLibraryItem(item: NewLibraryItem): LibraryItem {
       item.addedAt ?? Date.now()
     )
   return getLibraryItem(Number(info.lastInsertRowid))!
-}
-
-/** Comparable form of a path, as findLibraryItemByPath compares them. */
-function pathKey(filePath: string): string {
-  const resolved = path.resolve(filePath)
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
 /** Adds to each entry the source its file was downloaded from, when recorded. */

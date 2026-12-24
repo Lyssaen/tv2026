@@ -21,9 +21,11 @@ import { scrubSecrets } from '../log/scrub'
 import { normalizeForSearch } from '../store/searchText'
 import type { StreamTarget } from '../m3u/m3uService'
 import {
+  DEFAULT_SOURCE_ID,
   displayName,
   EventChannels,
   fileProgress,
+  resumeRows,
   isRelayState,
   languageBadgeLabel,
   MPV_KEY_FOR_ACTION,
@@ -1964,13 +1966,17 @@ export class RemoteServer {
       const bySource = new Map<string, WatchProgress>()
       for (const p of deps.listProgress()) {
         progressMap.set(`${p.kind}:${p.itemId}`, p)
-        bySource.set(`${p.kind}:${p.itemId}:${p.sourceId}`, p)
+        bySource.set(`${p.kind}:${p.itemId}:${p.sourceId ?? DEFAULT_SOURCE_ID}`, p)
       }
       const fileRow = (kind: ProgressKind, i: LibraryItem): WatchProgress | undefined =>
         i.streamId == null
           ? undefined
-          : ((i.sourceId ? bySource.get(`${kind}:${i.streamId}:${i.sourceId}`) : undefined) ??
-            progressMap.get(`${kind}:${i.streamId}`))
+          : ((i.sourceId
+              ? fileProgress(
+                  (s) => bySource.get(`${kind}:${i.streamId}:${s ?? DEFAULT_SOURCE_ID}`),
+                  i.sourceId
+                )
+              : undefined) ?? progressMap.get(`${kind}:${i.streamId}`))
 
       const movies: LibraryMovie[] = items
         .filter((i) => i.kind === 'movie')
@@ -2060,7 +2066,8 @@ export class RemoteServer {
 
     // GET /api/resume — in-progress movies/episodes + smart "À suivre" next episode for recently finished episodes
     if (method === 'GET' && path === '/api/resume') {
-      const allProgress = deps.listProgress()
+      // Une entrée par fichier, à sa position la plus récente.
+      const allProgress = resumeRows(deps.listProgress())
       // Sans sourceId, une reprise est celle de la source principale.
       const sourceOf = (p: WatchProgress): string | undefined =>
         p.sourceId || deps.getMasterConnectionId?.()
@@ -2704,7 +2711,9 @@ export class RemoteServer {
       const progressMap = new Map<number, WatchProgress>()
       for (const p of deps.listProgress()) {
         if (p.kind === 'series' && (!sourceId || !p.sourceId || p.sourceId === sourceId)) {
-          progressMap.set(p.itemId, p)
+          // Un titre téléchargé de sa source se lit comme son fichier.
+          const read = p.fromFile ? deps.getProgress('series', p.itemId, p.sourceId) : null
+          progressMap.set(p.itemId, read ?? p)
         }
       }
       const isFav = deps

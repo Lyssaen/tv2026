@@ -242,6 +242,8 @@ function AppShell(): ReactElement {
         containerExtension: string
         image: string | null
         seriesId?: number
+        /** Reached from a library file: its progress is read as the file's is. */
+        fromFile?: boolean
       },
       fromStart = false
     ) => {
@@ -261,7 +263,11 @@ function AppShell(): ReactElement {
       if (fromStart) await progress.clear(item.mediaKind, item.id, item.sourceId)
       const startSecs = fromStart
         ? undefined
-        : (resumeStart(progress.get(item.mediaKind, item.id, item.sourceId)) ?? undefined)
+        : (resumeStart(
+            item.fromFile
+              ? progress.ofFile(item.mediaKind, { streamId: item.id, sourceId: item.sourceId })
+              : progress.get(item.mediaKind, item.id, item.sourceId)
+          ) ?? undefined)
 
       setPlayRequest({
         sourceId: item.sourceId,
@@ -464,6 +470,7 @@ function AppShell(): ReactElement {
   const playingId = playRequest?.streamId
   const playingSeriesId = playRequest?.seriesId
   const playingSourceId = playRequest?.sourceId
+  const playingFile = playRequest?.libraryId != null
   useEffect(() => {
     let cancelled = false
     const none = { previous: null, next: null }
@@ -493,7 +500,8 @@ function AppShell(): ReactElement {
                     title: `${n.seriesName} S${pad(e.season)}E${pad(e.episodeNum)}`,
                     containerExtension: e.containerExtension,
                     image: e.image ?? n.cover,
-                    seriesId: playingSeriesId
+                    seriesId: playingSeriesId,
+                    fromFile: playingFile
                   })
               }
             : null
@@ -509,7 +517,7 @@ function AppShell(): ReactElement {
     return () => {
       cancelled = true
     }
-  }, [playingKind, playingId, playingSeriesId, playingSourceId, handlePlayChannel])
+  }, [playingKind, playingId, playingSeriesId, playingSourceId, playingFile, handlePlayChannel])
   // Read by the "file ended" callback, which must see the latest lookup.
   const nextRef = useRef(neighbors.next)
   nextRef.current = neighbors.next

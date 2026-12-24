@@ -87,8 +87,8 @@ export function FeedbackSheet(): ReactElement {
           </span>
         </label>
         <p className="text-[13px] text-gray-400">
-          Ton retour, avec la version de TV2026 et du système, sera publié dans un ticket GitHub du
-          projet.
+          Ton retour, avec la version de TV2026 et du système et l’état de lecture, sera publié dans
+          un ticket GitHub du projet.
         </p>
         {result && <Result result={result} />}
         <Button type="submit" disabled={sending} className="flex-none">
