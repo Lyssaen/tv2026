@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveNowItem } from '@shared/types/phoneApi'
-import { createProgrammes } from '@phone/lib/useLiveNow'
+import { phoneStore } from '@phone/lib/store'
+import { createProgrammes, wakeOnReconnect } from '@phone/lib/useLiveNow'
 
 const START = 1_800_000_000
 const nowSecs = (): number => Math.floor(Date.now() / 1000)
@@ -156,6 +157,93 @@ describe('programme en cours', () => {
     await wait(30)
     expect(calls).toBeGreaterThan(1)
     expect(calls).toBeLessThan(6)
+    watch.stop()
+  })
+
+  it('ne compte pas une panne comme « sans programme », et redemande au réveil', async () => {
+    let down = true
+    const asked: number[] = []
+    const programmes = createProgrammes({
+      load: async (keys) => {
+        asked.push(nowSecs() - START)
+        if (down) throw new Error('PC injoignable')
+        return new Map(keys.map((k) => [k, programme(3600)]))
+      },
+      isHidden: () => false
+    })
+    const watch = programmes.watch()
+    watch.want(['a:1'])
+    await wait(200)
+    const failed = asked.length
+    down = false
+    watch.wake()
+    await wait(1)
+    expect(asked).toHaveLength(failed + 1)
+    expect(programmes.get().size).toBe(1)
+    watch.stop()
+  })
+
+  it('après des pannes, une chaîne sans programme repart du délai le plus court', async () => {
+    let down = true
+    let calls = 0
+    const programmes = createProgrammes({
+      load: async () => {
+        calls++
+        if (down) throw new Error('PC injoignable')
+        return new Map()
+      },
+      isHidden: () => false
+    })
+    const watch = programmes.watch()
+    watch.want(['a:1'])
+    await wait(200)
+    down = false
+    watch.wake()
+    await wait(1)
+    const answered = calls
+    await wait(4)
+    expect(calls).toBe(answered + 1)
+    watch.stop()
+  })
+
+  it('redemande à la reconnexion, une seule fois', () => {
+    const wake = vi.fn()
+    phoneStore.set({ connected: true })
+    const stop = wakeOnReconnect(wake)
+    phoneStore.set({ toast: 'x' })
+    phoneStore.set({ connected: false })
+    expect(wake).not.toHaveBeenCalled()
+    phoneStore.set({ connected: true })
+    phoneStore.set({ connected: true })
+    expect(wake).toHaveBeenCalledTimes(1)
+    stop()
+    phoneStore.set({ connected: false })
+    phoneStore.set({ connected: true })
+    expect(wake).toHaveBeenCalledTimes(1)
+    phoneStore.set({ toast: null })
+  })
+
+  it.each([
+    ['en avance', 90],
+    ['en retard', -90]
+  ])('avec un téléphone %s sur le PC, ne boucle pas', async (_, offset) => {
+    let calls = 0
+    const programmes = createProgrammes({
+      load: async (keys) => {
+        calls++
+        // Les heures du PC, pour un programme d'une minute à chaque fois.
+        const pc = nowSecs() - offset
+        const start = pc - (pc % 60)
+        const item = { id: 1, sourceId: 'a', title: 'Flash', startSecs: start, endSecs: start + 60 }
+        return new Map(keys.map((k) => [k, item]))
+      },
+      isHidden: () => false
+    })
+    const watch = programmes.watch()
+    watch.want(['a:1'])
+    await wait(600)
+    expect(calls).toBeGreaterThan(0)
+    expect(calls).toBeLessThan(25)
     watch.stop()
   })
 })

@@ -22,6 +22,17 @@ const MAX_CHANNELS = 20
 const SETTLE_MS = 200
 /** Après chaque réponse sans le programme ; le dernier se répète. */
 const RETRY_MS = [3_000, 10_000, 30_000, 60_000, 300_000]
+/** Après une demande perdue : le PC n'a rien dit de ces chaînes. */
+const FAILURE_MS = [3_000, 10_000, 30_000, 60_000]
+const after = (delays: number[], count: number): number =>
+  delays[Math.min(count, delays.length) - 1]!
+
+/*
+ * Horloges : les heures d'un programme sont celles du PC, et on les compare à
+ * l'heure du téléphone, sans corriger l'écart. Quelques secondes ou minutes
+ * d'écart effacent ou gardent un programme un peu tôt ou tard ; un programme reçu
+ * déjà fini compte comme une chaîne sans programme, donc sans redemande en boucle.
+ */
 
 type Load = (keys: string[], signal: AbortSignal) => Promise<Map<string, LiveNowItem>>
 
@@ -29,8 +40,11 @@ export function createProgrammes({ load, isHidden }: { load: Load; isHidden: () 
   const listeners = new Set<() => void>()
   /** Les programmes connus, gardés d'une page à l'autre. */
   let known: ReadonlyMap<string, LiveNowItem> = new Map()
-  /** Les chaînes sans réponse : combien de fois, et quand redemander. */
-  const missing = new Map<string, { tries: number; at: number }>()
+  /**
+   * Les chaînes sans programme : quand redemander, après combien de réponses sans
+   * lui (`tries`) ou de demandes perdues depuis (`failures`).
+   */
+  const missing = new Map<string, { tries: number; failures: number; at: number }>()
 
   const ended = (item: LiveNowItem): boolean => item.endSecs * 1000 <= Date.now()
 
@@ -80,27 +94,37 @@ export function createProgrammes({ load, isHidden }: { load: Load; isHidden: () 
       if (!due.length) return later()
       const controller = new AbortController()
       request = controller
-      void load(due, controller.signal)
-        .catch(() => new Map<string, LiveNowItem>())
-        .then((found) => {
-          if (controller.signal.aborted) return
-          request = null
-          update((next) => {
-            for (const key of due) {
-              const item = found.get(key)
-              if (item && !ended(item)) {
-                next.set(key, item)
-                missing.delete(key)
-              } else {
-                const tries = (missing.get(key)?.tries ?? 0) + 1
-                const wait = RETRY_MS[Math.min(tries, RETRY_MS.length) - 1]!
-                missing.set(key, { tries, at: Date.now() + wait })
-              }
+      const answered = (found: Map<string, LiveNowItem>): void =>
+        update((next) => {
+          for (const key of due) {
+            const item = found.get(key)
+            if (item && !ended(item)) {
+              next.set(key, item)
+              missing.delete(key)
+            } else {
+              const tries = (missing.get(key)?.tries ?? 0) + 1
+              missing.set(key, { tries, failures: 0, at: Date.now() + after(RETRY_MS, tries) })
             }
-          })
-          // Le reste de l'écran tout de suite, le reste du temps à son heure.
-          tick()
+          }
         })
+      const lost = (): void => {
+        for (const key of due) {
+          const tries = missing.get(key)?.tries ?? 0
+          const failures = (missing.get(key)?.failures ?? 0) + 1
+          missing.set(key, { tries, failures, at: Date.now() + after(FAILURE_MS, failures) })
+        }
+      }
+      const settle = (apply: () => void): void => {
+        if (controller.signal.aborted) return
+        request = null
+        apply()
+        // Le reste de l'écran tout de suite, le reste du temps à son heure.
+        tick()
+      }
+      void load(due, controller.signal).then(
+        (found) => settle(() => answered(found)),
+        () => settle(lost)
+      )
     }
 
     const halt = (): void => {
@@ -114,11 +138,15 @@ export function createProgrammes({ load, isHidden }: { load: Load; isHidden: () 
         wanted = [...keys]
         if (!stopped) schedule(SETTLE_MS)
       },
-      /** La page est cachée ou revient. */
+      /** La page est cachée ou revient, ou le PC répond à nouveau. */
       wake(): void {
         if (stopped) return
-        if (isHidden()) halt()
-        else tick()
+        // Une demande partie avant est sans doute morte.
+        halt()
+        if (isHidden()) return
+        // Ce qui s'est perdu se redemande tout de suite.
+        missing.forEach((m) => m.failures && (m.at = 0))
+        tick()
       },
       stop(): void {
         stopped = true
@@ -143,9 +171,10 @@ async function loadFromPc(keys: string[], signal: AbortSignal) {
   const asked = new Map<string, string>()
   for (const key of keys) {
     const ref = key.startsWith(':') ? master && master + key : key
-    if (ref) asked.set(ref, key)
+    // L'état n'est pas encore lu : à redemander, et non « sans programme ».
+    if (!ref) throw new Error('Source principale inconnue.')
+    asked.set(ref, key)
   }
-  if (!asked.size) return new Map<string, LiveNowItem>()
   const { items } = await api.get<LiveNowResponse>(
     '/api/live/now',
     { ch: [...asked.keys()] },
@@ -159,6 +188,17 @@ async function loadFromPc(keys: string[], signal: AbortSignal) {
   )
 }
 
+/** Appelle `wake` quand le PC, perdu, répond à nouveau. */
+export function wakeOnReconnect(wake: () => void): () => void {
+  let connected = phoneStore.get().connected
+  return phoneStore.subscribe(() => {
+    const now = phoneStore.get().connected
+    const back = now && !connected
+    connected = now
+    if (back) wake()
+  })
+}
+
 const programmes = createProgrammes({ load: loadFromPc, isHidden: () => document.hidden })
 
 /** Par `channelKey`, le programme en cours des chaînes `refs`, celles à l'écran. */
@@ -170,8 +210,10 @@ export function useLiveNow(refs: ChannelRef[]): ReadonlyMap<string, LiveNowItem>
     const next = programmes.watch()
     const wake = (): void => next.wake()
     document.addEventListener('visibilitychange', wake)
+    const offReconnect = wakeOnReconnect(wake)
     setWatcher(next)
     return () => {
+      offReconnect()
       document.removeEventListener('visibilitychange', wake)
       next.stop()
     }
@@ -192,9 +234,9 @@ export function useVisibleChannels(): [(el: HTMLElement | null) => void, Channel
 
   useEffect(() => {
     if (!root) return
+    const observed = new Set<Element>()
     const shown = new Set<Element>()
     const publish = (): void => {
-      shown.forEach((el) => !el.isConnected && shown.delete(el))
       setKeys([...shown].map((el) => el.getAttribute('data-ch')).join('\n'))
     }
     const seen = new IntersectionObserver(
@@ -207,9 +249,19 @@ export function useVisibleChannels(): [(el: HTMLElement | null) => void, Channel
       },
       { root: root.closest('main') }
     )
-    const observe = (): void => root.querySelectorAll('[data-ch]').forEach((el) => seen.observe(el))
+    const observe = (): void =>
+      root.querySelectorAll('[data-ch]').forEach((el) => {
+        observed.add(el)
+        seen.observe(el)
+      })
     // Des lignes arrivent et partent avec le défilement d'une longue liste.
     const changed = new MutationObserver(() => {
+      observed.forEach((el) => {
+        if (el.isConnected) return
+        seen.unobserve(el)
+        observed.delete(el)
+        shown.delete(el)
+      })
       observe()
       publish()
     })

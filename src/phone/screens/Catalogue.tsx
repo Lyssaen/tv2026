@@ -2,23 +2,16 @@
 import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
 import type { CatalogItem } from '@shared/types/phoneApi'
 import { Spinner } from '@renderer/components/ui/Spinner'
-import { catalogues, isChosen, SORTS, type BrowseFilters, type BrowseList } from '../lib/browse'
+import { catalogues, isChosen, SORTS, type BrowseList } from '../lib/browse'
 import { titleKey } from '../lib/format'
 import { useNav } from '../lib/nav'
 import { loadState, usePhone } from '../lib/store'
 import { BackToTop } from '../ui/BackToTop'
 import { CategoryButton, SortSelect } from '../ui/CategoryButton'
-import { Chip, Chips } from '../ui/Chips'
+import { LanguageChips } from '../ui/LanguageChips'
 import { Empty, ErrorState, PosterSkeletons } from '../ui/States'
 import { TITLE_GRID, TitleCard } from '../ui/TitleCard'
 import { WindowedGrid } from '../ui/WindowedGrid'
-
-const AUDIO: readonly { value: BrowseFilters['audio']; label: string }[] = [
-  { value: '', label: 'Toutes' },
-  { value: 'fr', label: 'VF' },
-  { value: 'vo', label: 'VO' },
-  { value: 'multi', label: 'Multi' }
-]
 
 export const ALL_CATEGORIES = 'Toutes les catégories'
 
@@ -52,16 +45,11 @@ export function Catalogue({ kind }: { kind: 'movie' | 'series' }): ReactElement 
             onChange={(sort) => list.filter({ sort })}
           />
         </div>
-        <Chips
-          label="Langue"
-          options={AUDIO}
-          value={filters.audio}
-          onChange={(audio) => list.filter({ audio })}
-        >
-          <Chip pressed={filters.subFr} onClick={() => list.filter({ subFr: !filters.subFr })}>
-            ST FR
-          </Chip>
-        </Chips>
+        <LanguageChips
+          audio={filters.audio}
+          subFr={filters.subFr}
+          onChange={(patch) => list.filter(patch)}
+        />
       </div>
 
       {!data ? (

@@ -7,29 +7,44 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type ReactElement
+  type ReactElement,
+  type ReactNode
 } from 'react'
 import type {
   CatalogItem,
   ChannelItem,
   FavoriteEntry,
   FavoritesResponse,
-  SearchLibraryHit,
-  SearchResponse
+  ResumeResponse,
+  SearchLibraryHit
 } from '@shared/types/phoneApi'
 import { IconSearch, IconX } from '@renderer/components/ui/icons'
 import { fmtSize, titleKey } from '../lib/format'
 import { isLiked } from '../lib/home'
 import { useNav } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
-import { pageSearch, recentSearches, scopeFor, type Scope } from '../lib/search'
-import { episodeCode } from '../lib/series'
-import { loadState, usePhone } from '../lib/store'
+import { launch } from '../lib/launch'
+import { resumeCaption } from '../lib/mine'
+import {
+  hasLanguage,
+  localMatches,
+  recentSearches,
+  scopeFor,
+  searchVisit,
+  splitTotals,
+  type Scope,
+  type Search as SearchStore,
+  type SearchView,
+  type Visit
+} from '../lib/search'
+import { episodeCode, resumeRequest, resumeRoute } from '../lib/series'
+import { loadState, phoneStore, usePhone } from '../lib/store'
 import { browserStorage } from '../lib/target'
 import { Button, IconButton } from '../ui/Button'
 import { Chips } from '../ui/Chips'
 import { Frame } from '../ui/Frame'
 import { IconChevronLeft } from '../ui/icons'
+import { LanguageChips } from '../ui/LanguageChips'
 import { LiveRow } from '../ui/LiveRow'
 import { PageState } from '../ui/PageState'
 import { Block, Rail } from '../ui/Rail'
@@ -54,14 +69,6 @@ const recent = recentSearches({
   removeItem: (key) => localStorage.removeItem(key)
 })
 
-/** La recherche ouverte : une nouvelle page repart d'un champ vide. */
-const visit: { pageId: string; text: string; scope: Scope; allSources: boolean } = {
-  pageId: '',
-  text: '',
-  scope: 'all',
-  allSources: false
-}
-
 /** La partie de l'écran que le clavier laisse : iOS ne réduit pas la page. */
 function useAboveKeyboard(): CSSProperties | undefined {
   const [style, setStyle] = useState<CSSProperties>()
@@ -84,22 +91,21 @@ function useAboveKeyboard(): CSSProperties | undefined {
   return style
 }
 
+type Change = (patch: Partial<Omit<Visit, 'search'>>) => void
+
 export function Search(): ReactElement {
   const { pageId, section, back } = useNav()
-  if (visit.pageId !== pageId) {
-    Object.assign(visit, { pageId, text: '', scope: scopeFor(section), allSources: false })
-    pageSearch.clear()
-  }
-  const [{ text, scope, allSources }, setState] = useState({ ...visit })
-  const change = (patch: Partial<typeof visit>): void => {
+  const visit = searchVisit(pageId, scopeFor(section))
+  const [{ search, text, scope, allSources, audio, subFr }, setState] = useState({ ...visit })
+  const change: Change = (patch) => {
     Object.assign(visit, patch)
     setState({ ...visit })
   }
   const chosen = usePhone((s) => (s.server ? s.sourceScope : null))
   const source = chosen !== null && allSources ? 'mix' : chosen
   useEffect(() => {
-    if (source !== null) pageSearch.set(text, scope, source)
-  }, [text, scope, source])
+    if (source !== null) search.set(text, scope, source, { audio, subFr })
+  }, [search, text, scope, source, audio, subFr])
   const style = useAboveKeyboard()
 
   return (
@@ -153,7 +159,14 @@ export function Search(): ReactElement {
         </form>
       }
     >
-      {text.trim() ? <Results change={change} /> : <Recent onChoose={(q) => change({ text: q })} />}
+      {text.trim() ? (
+        <>
+          {hasLanguage(scope) && <LanguageChips audio={audio} subFr={subFr} onChange={change} />}
+          <Results search={search} change={change} />
+        </>
+      ) : (
+        <Recent onChoose={(q) => change({ text: q })} />
+      )}
     </Frame>
   )
 }
@@ -189,59 +202,155 @@ function Recent({ onChoose }: { onChoose: (q: string) => void }): ReactElement {
 
 const count = (n: number): string => `${n} ${n > 1 ? 'résultats' : 'résultat'}`
 
-function Results({ change }: { change: (patch: Partial<typeof visit>) => void }): ReactElement {
-  const { data, loading, error, q, scope, source } = useSyncExternalStore(
-    pageSearch.subscribe,
-    pageSearch.get,
-    pageSearch.get
-  )
+/** Ce qu'on ne trouve pas, par portée. */
+const NOWHERE: Record<Exclude<Scope, 'all'>, string> = {
+  movie: 'les films',
+  series: 'les séries',
+  live: 'les chaînes',
+  library: 'la bibliothèque'
+}
+
+function Results({ search, change }: { search: SearchStore; change: Change }): ReactElement {
+  const view = useSyncExternalStore(search.subscribe, search.get, search.get)
+  const { data, loading, error, q, scope } = view
   const stateError = usePhone((s) => (s.server ? null : s.stateError))
 
   if (stateError) return <ErrorState message={stateError} onRetry={() => void loadState()} />
-  if (!data) return <PageState error={error ?? undefined} onRetry={pageSearch.retry} />
-  const { totals } = data
-  const nothing = !totals.movies && !totals.series && !totals.live && !totals.library
+  if (!data) return <PageState error={error ?? undefined} onRetry={search.retry} />
+  const { here } = splitTotals(data.totals, scope)
+  const remember = (): void => recent.add(q)
+  const nothing = !loading && !error && here === 0 && <Nothing view={view} change={change} />
   return (
     <div>
-      {nothing && !loading && !error && (
-        <Nothing q={q} scope={scope} source={source} change={change} />
-      )}
-      <Found data={data} change={change} />
-      {error && <ErrorState message={error} onRetry={pageSearch.retry} />}
-      {loading && <PageState onRetry={pageSearch.retry} />}
-      {scope === 'live' && !nothing && <ToGuide q={q} />}
+      {/* « Mes titres » : ses reprises et ses favoris aussi, comme avant. */}
+      {scope === 'library' ? <Mine q={q} empty={nothing} remember={remember} /> : nothing}
+      <Found view={view} search={search} change={change} remember={remember} />
+      {error && <ErrorState message={error} onRetry={search.retry} />}
+      {loading && <PageState onRetry={search.retry} />}
+      {scope === 'live' && here > 0 && <ToGuide q={q} />}
     </div>
   )
 }
 
-function Nothing({
-  q,
-  scope,
-  source,
-  change
-}: {
-  q: string
-  scope: Scope
-  source: string
-  change: (patch: Partial<typeof visit>) => void
-}): ReactElement {
+function Nothing({ view, change }: { view: SearchView; change: Change }): ReactElement {
+  const { q, scope, source, audio, subFr, data } = view
   const several = usePhone((s) => (s.server?.connections.length ?? 0) > 1)
+  const { elsewhere } = splitTotals(data!.totals, scope)
+  const filtered = Boolean(audio || subFr)
   return (
     <>
-      <Empty>Rien trouvé pour « {q} ».</Empty>
+      <Empty>
+        {filtered
+          ? 'Aucun titre avec ces filtres.'
+          : scope !== 'all' && elsewhere > 0
+            ? `Rien dans ${NOWHERE[scope]} pour « ${q} ».`
+            : `Rien trouvé pour « ${q} ».`}
+      </Empty>
       <div className="flex flex-col items-center gap-2 px-4">
+        {elsewhere > 0 && (
+          <>
+            <p className="text-sm text-gray-400">{count(elsewhere)} ailleurs.</p>
+            <Button tone="secondary" onClick={() => change({ scope: 'all' })}>
+              Chercher partout
+            </Button>
+          </>
+        )}
+        {filtered && (
+          <Button tone="secondary" onClick={() => change({ audio: '', subFr: false })}>
+            Retirer les filtres
+          </Button>
+        )}
         {several && source !== 'mix' && (
           <Button tone="secondary" onClick={() => change({ allSources: true })}>
             Chercher dans toutes les sources
           </Button>
         )}
-        {scope !== 'all' && (
-          <Button tone="secondary" onClick={() => change({ scope: 'all' })}>
-            Chercher partout
-          </Button>
-        )}
         {(scope === 'all' || scope === 'live') && <ToGuide q={q} />}
       </div>
+    </>
+  )
+}
+
+/** Les reprises et favoris trouvés ; `empty` : à montrer si eux aussi manquent. */
+function Mine({
+  q,
+  empty,
+  remember
+}: {
+  q: string
+  empty: ReactNode
+  remember: () => void
+}): ReactElement {
+  const favorites = usePageData<FavoritesResponse>('favorites', '/api/favorites')
+  const resume = usePageData<ResumeResponse>('resume', '/api/resume')
+  const { push } = useNav()
+  const found = localMatches(q, favorites.data ?? null, resume.data?.items ?? null)
+  const liked = favorites.data?.live ?? null
+  const pending = !(favorites.data || favorites.error) || !(resume.data || resume.error)
+  const failed = !favorites.data && favorites.error ? favorites : !resume.data ? resume : null
+
+  return (
+    <>
+      {found.started.length === 0 && found.favorites.length === 0 && !pending && !failed && empty}
+      {found.started.length > 0 && (
+        <Block title="En cours">
+          {found.started.map((item) => {
+            const { kind, id, sourceId, title, image } = item
+            if (kind === 'live') {
+              const entry: FavoriteEntry = { kind, id, sourceId, title, image, available: true }
+              return (
+                <LiveRow
+                  key={titleKey(item)}
+                  entry={entry}
+                  favorite={isLiked(entry, liked)}
+                  onLaunch={remember}
+                />
+              )
+            }
+            return (
+              <TitleRow
+                key={titleKey(item)}
+                title={title}
+                image={image}
+                caption={resumeCaption(item)}
+                onOpen={() => {
+                  remember()
+                  const route = resumeRoute(item)
+                  if (route) push(route)
+                  else void launch(resumeRequest(item))
+                }}
+              />
+            )
+          })}
+        </Block>
+      )}
+      {found.favorites.length > 0 && (
+        <Block title="Favoris">
+          {found.favorites.map((entry) => {
+            const { kind, id, sourceId, title, image, available } = entry
+            if (kind === 'live') {
+              return <LiveRow key={titleKey(entry)} entry={entry} favorite onLaunch={remember} />
+            }
+            return (
+              <TitleRow
+                key={titleKey(entry)}
+                title={title}
+                image={image}
+                caption={available ? (kind === 'movie' ? 'Film' : 'Série') : 'Indisponible'}
+                onOpen={() => {
+                  if (!available) {
+                    return phoneStore.set({ toast: 'Ce titre n’est plus dans le catalogue.' })
+                  }
+                  remember()
+                  push({ page: kind, id, sourceId })
+                }}
+              />
+            )
+          })}
+        </Block>
+      )}
+      {failed?.error && <ErrorState message={failed.error} onRetry={failed.retry} />}
+      {pending && <PageState onRetry={resume.retry} />}
     </>
   )
 }
@@ -269,13 +378,18 @@ function ToGuide({ q }: { q: string }): ReactElement | null {
 
 /** Les résultats par type, avec leur total. */
 function Found({
-  data,
-  change
+  view,
+  search,
+  change,
+  remember
 }: {
-  data: SearchResponse
-  change: (patch: Partial<typeof visit>) => void
+  view: SearchView
+  search: SearchStore
+  change: Change
+  remember: () => void
 }): ReactElement {
-  const { movies, series, live, library, totals, scope } = data
+  // La portée est celle de la question : les résultats sont les siens.
+  const { movies, series, live, library, totals, scope } = view.data!
   const favorites = usePageData<FavoritesResponse>('favorites', '/api/favorites')
   const all = scope === 'all'
 
@@ -299,9 +413,9 @@ function Found({
           <p className="-mt-2 px-4 pb-2 text-[13px] text-gray-400">{count(total)}</p>
         )}
         {children}
-        {more && !all && (
+        {more && !all && !view.done && (
           <div className="flex justify-center px-4 pt-3">
-            <Button tone="secondary" onClick={pageSearch.more}>
+            <Button tone="secondary" onClick={search.more}>
               Voir plus
             </Button>
           </div>
@@ -317,14 +431,14 @@ function Found({
         'Films',
         totals.movies,
         movies.length,
-        <Posters kind="movie" items={movies} grid={!all} />
+        <Posters kind="movie" items={movies} grid={!all} remember={remember} />
       )}
       {section(
         'series',
         'Séries',
         totals.series,
         series.length,
-        <Posters kind="series" items={series} grid={!all} />
+        <Posters kind="series" items={series} grid={!all} remember={remember} />
       )}
       {section(
         'live',
@@ -334,6 +448,7 @@ function Found({
         <Channels
           items={all ? live.slice(0, ROWS) : live}
           favorites={favorites.data?.live ?? null}
+          remember={remember}
         />
       )}
       {section(
@@ -341,22 +456,22 @@ function Found({
         'Bibliothèque',
         totals.library,
         all ? Math.min(library.length, ROWS) : library.length,
-        <Files items={all ? library.slice(0, ROWS) : library} />
+        <Files items={all ? library.slice(0, ROWS) : library} remember={remember} />
       )}
     </>
   )
 }
 
-const remember = (): void => recent.add(visit.text)
-
 function Posters({
   kind,
   items,
-  grid
+  grid,
+  remember
 }: {
   kind: 'movie' | 'series'
   items: CatalogItem[]
   grid: boolean
+  remember: () => void
 }): ReactElement {
   const { push } = useNav()
   const Layout = grid ? TitleGrid : Rail
@@ -380,10 +495,12 @@ function Posters({
 
 function Channels({
   items,
-  favorites
+  favorites,
+  remember
 }: {
   items: ChannelItem[]
   favorites: FavoriteEntry[] | null
+  remember: () => void
 }): ReactElement {
   return (
     <>
@@ -411,7 +528,13 @@ function Channels({
 }
 
 /** Un film a sa fiche ; un autre fichier demande l'écran puis part. */
-function Files({ items }: { items: SearchLibraryHit[] }): ReactElement {
+function Files({
+  items,
+  remember
+}: {
+  items: SearchLibraryHit[]
+  remember: () => void
+}): ReactElement {
   const { push, openSheet } = useNav()
   return (
     <>

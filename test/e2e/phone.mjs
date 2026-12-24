@@ -1931,6 +1931,163 @@ scenario('recherche, pages suivantes', idle, async ({ page, fixture }) => {
   )
 })
 
+scenario('recherche, résultats d’un autre type', idle, async ({ page }) => {
+  await button(page, 'Films').click()
+  await openSearch(page)
+  await field(page).fill('Sport')
+  check('il le dit', await appears(page.getByText('Rien dans les films pour « Sport ».')))
+  check('… et ce qu’il y a ailleurs', await appears(page.getByText('1 résultat ailleurs.')))
+  await expectSoundLayout(page, 'recherche-ailleurs')
+  await button(page, 'Chercher partout').click()
+  check('on élargit', await appears(page.getByRole('button', { name: /^Sport Douze/ })))
+})
+
+scenario('recherche, langue', idle, async ({ page, fixture }) => {
+  const sent = () => gets(fixture, '/api/search').at(-1)
+  await button(page, 'Films').click()
+  await openSearch(page)
+  await field(page).fill('marée')
+  await button(page, 'VO').click()
+  await button(page, 'ST FR').click()
+  check(
+    'la langue et les sous-titres partent au PC',
+    await received(() => sent()?.audio === 'vo' && sent()?.subFr === '1')
+  )
+  await until(page, () => !document.querySelector('main')?.textContent.includes('La Marée haute'))
+  await card(page, /^Contre-marée/).click()
+  await button(page, 'Retour').click()
+  check(
+    'au retour, le filtre reste',
+    (await button(page, 'VO').getAttribute('aria-pressed')) === 'true'
+  )
+  await button(page, 'Chaînes').click()
+  check('pas de langue pour les chaînes', (await button(page, 'VO').count()) === 0)
+  check('ni au PC', await received(() => sent()?.scope === 'live' && !sent()?.audio))
+  await button(page, 'Films').last().click()
+  await field(page).fill('Sommets')
+  check(
+    'rien avec ces filtres, et comment s’en défaire',
+    await appears(page.getByText('Aucun titre avec ces filtres.'))
+  )
+  await button(page, 'Retirer les filtres').click()
+  check('le titre revient', await appears(card(page, /^Trois Sommets/)))
+})
+
+scenario('recherche dans mes titres', idle, async ({ page }) => {
+  await button(page, 'Mes titres').click()
+  await openSearch(page)
+  await field(page).fill('maree')
+  check('les titres commencés', await appears(page.getByRole('heading', { name: 'En cours' })))
+  check(
+    'sans les répéter dans les favoris',
+    (await card(page, /^La Marée haute/).count()) === 1 &&
+      (await page
+        .locator('main')
+        .getByRole('button', { name: /^La Marée haute/ })
+        .count()) === 1
+  )
+  await field(page).fill('Sport')
+  check('les chaînes favorites', await appears(page.getByRole('heading', { name: 'Favoris' })))
+  check('sans dire « rien »', (await page.getByText(/^Rien/).count()) === 0)
+  await field(page).fill('hauts')
+  await card(page, /^Les Hauts Plateaux S02E04/).click()
+  check('une reprise ouvre sa fiche', await appears(heading(page, 'Les Hauts Plateaux')))
+})
+
+scenario('recherche, puis guide, puis recherche', idle, async ({ page }) => {
+  await openSearch(page)
+  await field(page).fill('Sport')
+  await button(page, 'Chaînes').click()
+  await button(page, 'Chercher dans le Guide TV').click()
+  await page.getByRole('heading', { name: 'En cours' }).waitFor()
+  await openSearch(page)
+  await field(page).fill('Quatre')
+  await page.getByRole('button', { name: /^Quatre Docs/ }).waitFor()
+  await phoneBack(page)
+  await page.getByRole('heading', { name: 'En cours' }).waitFor()
+  await phoneBack(page)
+  check(
+    'la première recherche est retrouvée',
+    await until(page, () => document.querySelector('input[type="search"]')?.value === 'Sport')
+  )
+  check('avec ses résultats', await appears(page.getByRole('button', { name: /^Sport Douze/ })))
+})
+
+scenario(
+  'direct, défilement de « Toutes »',
+  { fixture: { tvPlaying: false, extraChannels: 60 } },
+  async ({ page, fixture }) => {
+    await button(page, 'Direct').click()
+    await button(page, 'Toutes').click()
+    await page
+      .getByText(/jusqu’à/)
+      .first()
+      .waitFor()
+    await page.waitForTimeout(600)
+    const first = refsAsked(fixture).flat()
+    check(
+      'seules les chaînes à l’écran',
+      first.length > 0 && first.length < 16,
+      String(first.length)
+    )
+    const from = refsAsked(fixture).length
+    // Jusqu'en bas, la seconde page de la liste comprise.
+    const last = page.getByRole('button', { name: /Chaîne 79/ }).first()
+    for (let i = 0; i < 10 && !(await last.isVisible()); i++) {
+      await scrollDown(page)
+      await page.waitForTimeout(100)
+    }
+    await last.waitFor()
+    await scrollDown(page)
+    await page.waitForTimeout(800)
+    const later = refsAsked(fixture).slice(from).flat()
+    check(
+      'en bas, celles du bas, sans celles sautées',
+      later.includes('a:359') && later.length < 45 && !later.includes('a:320'),
+      later.join()
+    )
+  }
+)
+
+scenario(
+  'guide mis à jour',
+  { fixture: { tvPlaying: false, noGuide: true } },
+  async ({ page, fixture }) => {
+    await button(page, 'Direct').click()
+    await button(page, 'Guide TV').click()
+    await button(page, 'Ce soir').click()
+    await button(page, 'Mettre à jour le guide').click()
+    await button(page, 'Mise à jour en cours…').waitFor()
+    fixture.endGuideRefresh()
+    check('les programmes arrivent', await appears(page.getByRole('heading', { name: 'En cours' })))
+  }
+)
+
+scenario(
+  'direct, titres coupés',
+  { size: SIZES[0], fixture: { tvPlaying: false, longTitles: true } },
+  async ({ page }) => {
+    await button(page, 'Direct').click()
+    await page
+      .getByText(/jusqu’à/)
+      .first()
+      .waitFor()
+    const texts = await page.locator('main [data-ch] button').first().innerText()
+    check(
+      'pas de virgule détachée',
+      !texts.includes(', jusqu’à') && texts.includes('jusqu’à'),
+      texts
+    )
+    await page.setViewportSize({ width: 1400, height: 640 })
+    check(
+      'elle revient quand le titre tient',
+      await until(page, () =>
+        document.querySelector('main [data-ch]').innerText.includes(', jusqu’à')
+      )
+    )
+  }
+)
+
 scenario('recherche, clavier ouvert', idle, async ({ page }) => {
   await openSearch(page)
   await field(page).fill('marée')

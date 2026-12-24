@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CatalogItem, SearchResponse } from '@shared/types/phoneApi'
-import { createSearch, recentSearches, scopeFor, type SearchParams } from '@phone/lib/search'
+import {
+  createSearch,
+  createVisits,
+  localMatches,
+  recentSearches,
+  scopeFor,
+  splitTotals,
+  type SearchParams
+} from '@phone/lib/search'
 
 const movie = (id: number, title = `film ${id}`, sourceId = 'a'): CatalogItem => ({
   id,
@@ -198,6 +206,126 @@ describe('recherche', () => {
     expect(search.get().data?.movies).toHaveLength(2)
     search.retry()
     expect(calls[3]!.params.page).toBe('2')
+  })
+})
+
+describe('langue et sous-titres', () => {
+  const vo = { audio: 'vo', subFr: true } as const
+
+  it('les envoie pour les films, les séries et tout, pas ailleurs', async () => {
+    for (const scope of ['movie', 'series', 'all', 'live', 'library'] as const) {
+      const { search, calls } = setup()
+      search.set('film', scope, 'master', vo)
+      await wait()
+      const sent = scope === 'live' || scope === 'library' ? undefined : 'vo'
+      expect(calls[0]!.params.audio).toBe(sent)
+      expect(calls[0]!.params.subFr).toBe(sent && '1')
+    }
+  })
+
+  it('un autre filtre est une autre question, le même n’en est pas une', async () => {
+    const { search, calls } = setup()
+    search.set('film', 'movie', 'master')
+    await wait()
+    await calls[0]!.ok(response([movie(1)], 9))
+    expect(calls[0]!.params).not.toHaveProperty('audio')
+    search.set('film', 'movie', 'master', vo)
+    expect(search.get().data).toBeNull()
+    await wait()
+    await calls[1]!.ok(response([movie(2)], 9))
+    search.set('film', 'movie', 'master', { ...vo })
+    await wait()
+    expect(calls).toHaveLength(2)
+    search.more()
+    expect(calls[2]!.params).toMatchObject({ page: '2', audio: 'vo', subFr: '1' })
+  })
+})
+
+describe('totaux et fin de liste', () => {
+  const totals = { movies: 0, series: 2, live: 1, library: 4 }
+
+  it('sépare la portée demandée du reste', () => {
+    expect(splitTotals(totals, 'movie')).toEqual({ here: 0, elsewhere: 7 })
+    expect(splitTotals(totals, 'library')).toEqual({ here: 4, elsewhere: 3 })
+    expect(splitTotals(totals, 'all')).toEqual({ here: 7, elsewhere: 0 })
+  })
+
+  it('dit quand une page n’apporte plus rien', async () => {
+    const { search, calls } = setup()
+    search.set('film', 'movie')
+    await wait()
+    await calls[0]!.ok(response([movie(1)], 3))
+    expect(search.get().done).toBe(false)
+    search.more()
+    await calls[1]!.ok(response([movie(1)], 3, 2))
+    expect(search.get().done).toBe(true)
+    search.set('films', 'movie')
+    expect(search.get().done).toBe(false)
+  })
+})
+
+describe('une recherche par page de l’historique', () => {
+  it('retrouve la première après en avoir ouvert une autre', () => {
+    const visit = createVisits(() => setup().search, 2)
+    const first = visit('p1', 'movie')
+    first.text = 'marée'
+    const second = visit('p2', 'live')
+    expect(second).toMatchObject({ text: '', scope: 'live', audio: '', subFr: false })
+    expect(second.search).not.toBe(first.search)
+    expect(visit('p1', 'all')).toBe(first)
+    // Les plus anciennes s’oublient.
+    visit('p3', 'all')
+    expect(visit('p1', 'all').text).toBe('')
+  })
+})
+
+describe('mes titres : favoris et reprises', () => {
+  const started = (kind: 'movie' | 'series' | 'live', id: number, title: string, extra = {}) => ({
+    kind,
+    id,
+    seriesId: null,
+    sourceId: 'a',
+    title,
+    image: null,
+    positionSecs: 10,
+    durationSecs: 100,
+    local: false,
+    ...extra
+  })
+  const liked = (kind: 'movie' | 'series' | 'live', id: number, title: string, sourceId = 'a') => ({
+    kind,
+    id,
+    sourceId,
+    title,
+    image: null,
+    available: true
+  })
+
+  it('les filtre sans accents ni casse, sans doublon par source et id', () => {
+    const found = localMatches(
+      'MAREE',
+      {
+        movies: [liked('movie', 7, 'La Marée haute'), liked('movie', 7, 'Marée noire', 'b')],
+        series: [liked('series', 3, 'Port-Marée'), liked('series', 4, 'Quai 9')],
+        live: [liked('live', 201, 'Marée TV')]
+      },
+      [
+        started('movie', 7, 'La Marée haute'),
+        started('series', 204, 'Port-Marée S02E04', { seriesId: 3 }),
+        started('live', 201, 'Marée TV'),
+        started('movie', 8, 'Trois Sommets')
+      ]
+    )
+    expect(found.started.map((i) => i.title)).toEqual([
+      'La Marée haute',
+      'Port-Marée S02E04',
+      'Marée TV'
+    ])
+    expect(found.favorites.map((i) => i.title)).toEqual(['Marée noire'])
+  })
+
+  it('tient sans les listes', () => {
+    expect(localMatches('x', null, null)).toEqual({ started: [], favorites: [] })
   })
 })
 

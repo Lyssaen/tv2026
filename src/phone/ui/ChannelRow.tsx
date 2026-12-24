@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import type { ChannelItem, LiveNowItem } from '@shared/types/phoneApi'
 import { IconBroadcast, IconStar } from '@renderer/components/ui/icons'
 import { cn } from '@renderer/components/ui/cn'
@@ -68,11 +68,33 @@ export function ChannelRow({
 
 function Programme({ programme }: { programme: ProgrammeNow }): ReactElement {
   const progress = programmeProgress(programme, useClock())
+  const until = `jusqu’à ${fmtClock(programme.endSecs)}`
+  const line = useRef<HTMLSpanElement>(null)
+  /** Le titre est coupé : après « … », pas de virgule, qui aurait l'air détachée. */
+  const [cut, setCut] = useState(false)
+  useLayoutEffect(() => {
+    const el = line.current!
+    // Mesuré avec la virgule, pour ne pas osciller.
+    const measure = (): void => {
+      const [title, suffix] = el.children as unknown as [HTMLElement, HTMLElement]
+      const comma = suffix.firstElementChild as HTMLElement
+      comma.hidden = false
+      const over = title.scrollWidth > title.clientWidth
+      comma.hidden = over
+      setCut(over)
+    }
+    measure()
+    const resized = new ResizeObserver(measure)
+    resized.observe(el)
+    return () => resized.disconnect()
+  }, [programme.title, until])
   return (
     <>
-      <span className="flex text-[13px] text-gray-400">
+      <span ref={line} className="flex text-[13px] text-gray-400">
         <span className="truncate">{programme.title}</span>
-        <span className="flex-none">, jusqu’à {fmtClock(programme.endSecs)}</span>
+        <span className="flex-none whitespace-pre">
+          <span hidden={cut}>,</span> {until}
+        </span>
       </span>
       {progress !== null && <ProgressBar value={progress} className="mt-1.5 h-1! bg-gray-800!" />}
     </>

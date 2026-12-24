@@ -130,7 +130,7 @@ function Results({ query }: { query: string }): ReactElement {
             <Block key={group.title} title={group.title}>
               {group.hits.map((hit) => (
                 <Programme
-                  key={`${hit.startSecs}:${hit.title}:${hit.channels[0]?.id}`}
+                  key={`${hit.startSecs}:${hit.title}:${hit.channels[0]?.sourceId}:${hit.channels[0]?.id}`}
                   hit={hit}
                   onAir={group.title === 'En cours'}
                   favorites={liked}

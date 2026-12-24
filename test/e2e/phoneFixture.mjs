@@ -34,6 +34,14 @@ export { PHONE_CSP }
 const MIN = 60
 const HOUR = 3600
 const now = () => Math.floor(Date.now() / 1000)
+/** Sans accents ni casse ni ponctuation, comme la recherche du PC. */
+const plain = (text) =>
+  text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
 
 /** Les affiches des maquettes. */
 const POSTERS = {
@@ -71,8 +79,10 @@ const CATEGORIES = [
 ]
 
 /**
- * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean }} [options]
+ * @param {{ tvOnline?: boolean, tvPlaying?: boolean, longTitles?: boolean, empty?: boolean, pcOnly?: boolean, seasonStops?: boolean, failing?: boolean | string[], mix?: boolean, noGuide?: boolean, extraChannels?: number }} [options]
  *   `mix` : la page s'ouvre sur les deux sources.
+ *   `noGuide` : le guide est vide jusqu'à `endGuideRefresh()`.
+ *   `extraChannels` : des chaînes en plus, pour faire défiler « Toutes ».
  *   `failing` : toutes les routes `/api/*` sauf `/api/state` échouent (500), ou seulement celles nommées.
  */
 export async function startPhoneFixture({
@@ -83,7 +93,9 @@ export async function startPhoneFixture({
   pcOnly = false,
   seasonStops = false,
   failing = false,
-  mix = false
+  mix = false,
+  noGuide = false,
+  extraChannels = 0
 } = {}) {
   const bundle = loadPhoneBundle(PHONE_OUT)
   if (!bundle) throw new Error('out/phone est absent : lance « npm run build:phone ».')
@@ -139,7 +151,8 @@ export async function startPhoneFixture({
       return movie(100 + i, 'a', title, (i % 4) + 1, {
         categoryId: String(category < 2 ? category + 1 : category + 20),
         categoryName: CATEGORIES[category],
-        ...(i % 7 === 3 ? { image: null } : {})
+        ...(i % 7 === 3 ? { image: null } : {}),
+        ...(i % 9 === 5 ? { lang: 'vo', subFr: true } : {})
       })
     })
   ])
@@ -177,8 +190,10 @@ export async function startPhoneFixture({
     channel(201, 1, 'Chaîne Une'),
     channel(207, 7, 'Ciné Sept'),
     channel(212, 12, 'Sport Douze'),
-    channel(204, 4, 'Quatre Docs')
+    channel(204, 4, 'Quatre Docs'),
+    ...Array.from({ length: extraChannels }, (_, i) => channel(300 + i, 20 + i, `Chaîne ${20 + i}`))
   ])
+  let guideEmpty = noGuide
   const programmes = [
     ['Le grand journal', 20, 60],
     ['Minuit rue Basse', 45, 105],
@@ -517,80 +532,112 @@ export async function startPhoneFixture({
         items: items.slice((page - 1) * pageSize, page * pageSize)
       }
     },
+    // Comme le vrai serveur : les totaux des quatre types quelle que soit la portée,
+    // les titres de la seule portée demandée, la langue pour les films et séries.
     '/api/search': (query) => {
-      const q = (query.get('q') || '').toLowerCase()
-      const scope = query.get('scope') || 'all'
-      const hit = (kind, items) =>
-        scope === 'all' || scope === kind
-          ? items.filter(inScope(query)).filter((i) => i.title.toLowerCase().includes(q))
-          : []
+      const q = plain((query.get('q') || '').trim())
+      const asked = query.get('scope') || 'all'
+      const scope = ['movie', 'series', 'live', 'library'].includes(asked) ? asked : 'all'
+      const page = Math.max(1, Number(query.get('page') || 1))
+      const pageSize = Number(query.get('pageSize') || (scope === 'all' ? 20 : 30))
+      const words = q.split(' ').filter(Boolean)
+      const named = (title) => words.every((w) => plain(title).includes(w))
+      const audio = query.get('audio')
+      const inLang = (i) =>
+        (!audio || i.lang === audio) && (query.get('subFr') !== '1' || Boolean(i.subFr))
+      const hit = (items) => (q ? items.filter(inScope(query)).filter((i) => named(i.title)) : [])
       const found = {
-        movies: hit('movie', movies),
-        series: hit('series', series),
-        live: hit('live', channels)
+        movie: hit(movies).filter(inLang),
+        series: hit(series).filter(inLang),
+        live: hit(channels),
+        library:
+          q && !empty && named(t('Souvenirs de juillet'))
+            ? [
+                {
+                  libraryId: 4,
+                  kind: 'recording',
+                  source: 'recording',
+                  streamId: null,
+                  seriesId: null,
+                  seriesName: null,
+                  season: null,
+                  episode: null,
+                  title: t('Souvenirs de juillet'),
+                  image: null,
+                  sizeBytes: 700_000_000
+                }
+              ]
+            : []
       }
-      const library =
-        (scope === 'all' || scope === 'library') &&
-        !empty &&
-        t('Souvenirs de juillet').toLowerCase().includes(q)
-          ? [
-              {
-                libraryId: 4,
-                kind: 'recording',
-                source: 'recording',
-                streamId: null,
-                seriesId: null,
-                seriesName: null,
-                season: null,
-                episode: null,
-                title: t('Souvenirs de juillet'),
-                image: null,
-                sizeBytes: 700_000_000
-              }
-            ]
-          : []
-      const page = Number(query.get('page') || 1)
-      const pageSize = Number(query.get('pageSize') || 12)
-      const cut = (items) => items.slice((page - 1) * pageSize, page * pageSize)
+      const slice = (type) => {
+        if (scope !== 'all' && scope !== type) return []
+        const from = scope === type ? (page - 1) * pageSize : 0
+        return found[type].slice(from, from + pageSize)
+      }
+      const fields = ({ id, sourceId, title, image }) => ({
+        id,
+        sourceId,
+        ...sourceName(sourceId),
+        title,
+        image
+      })
+      const titleFields = (i) => ({
+        ...fields(i),
+        rating: i.rating,
+        year: i.year,
+        local: i.local,
+        lang: i.lang
+      })
       return {
-        movies: cut(found.movies),
-        series: cut(found.series),
-        live: cut(found.live),
-        library: cut(library),
+        movies: slice('movie').map(titleFields),
+        series: slice('series').map((i) => ({
+          ...titleFields(i),
+          local: i.localEpisodes > 0,
+          localEpisodes: i.localEpisodes
+        })),
+        live: slice('live').map(fields),
+        library: slice('library'),
         totals: {
-          movies: found.movies.length,
+          movies: found.movie.length,
           series: found.series.length,
           live: found.live.length,
-          library: library.length
+          library: found.library.length
         },
         scope,
         page,
         pageSize
       }
     },
-    '/api/guide/search': () => ({
-      hits: list([
-        {
-          title: t('Match du soir'),
-          description: 'En direct du stade.',
-          startSecs: now() - 30 * MIN,
-          endSecs: now() + HOUR,
-          onAir: true,
-          channels: channels.slice(2, 3)
-        },
-        {
-          title: t('Vivre en altitude'),
-          description: null,
-          startSecs: now() + 2 * HOUR,
-          endSecs: now() + 3 * HOUR,
-          onAir: false,
-          channels: channels.slice(3)
-        }
-      ]),
-      truncated: false,
-      guideFetchedAt: empty ? null : Date.now() - HOUR * 1000,
-      guideProgrammes: empty ? 0 : 1200
-    }),
+    '/api/guide/search': (query) => {
+      // Sous 2 caractères, le vrai serveur ne cherche pas.
+      const none = guideEmpty || empty || (query.get('q') || '').trim().length < 2
+      const air = (c) => ({ id: c.id, sourceId: c.sourceId, title: c.title, image: c.image })
+      return {
+        hits: none
+          ? []
+          : [
+              {
+                title: t('Match du soir'),
+                description: 'En direct du stade.',
+                startSecs: now() - 30 * MIN,
+                endSecs: now() + HOUR,
+                onAir: true,
+                channels: channels.slice(2, 3).map(air)
+              },
+              {
+                title: t('Vivre en altitude'),
+                description: null,
+                startSecs: now() + 2 * HOUR,
+                endSecs: now() + 3 * HOUR,
+                onAir: false,
+                channels: channels.slice(3, 4).map(air)
+              }
+            ],
+        truncated: false,
+        guideFetchedAt: guideEmpty || empty ? null : Date.now() - HOUR * 1000,
+        guideProgrammes: guideEmpty || empty ? 0 : 1200
+      }
+    },
     '/api/for-you': () => ({
       items: list([
         {
@@ -627,15 +674,26 @@ export async function startPhoneFixture({
         }
       ])
     }),
-    '/api/live/now': () => ({
-      items: channels.map((c, i) => ({
-        id: c.id,
-        sourceId: c.sourceId,
-        title: t(programmes[i][0]),
-        startSecs: now() - programmes[i][1] * MIN,
-        endSecs: now() + (programmes[i][2] - programmes[i][1]) * MIN
-      }))
-    }),
+    '/api/live/now': (query) => {
+      const refs = query.getAll('ch')
+      if (refs.length > 20) throw new HttpError(400, 'Trop de chaînes demandées.')
+      if (refs.some((ref) => !/^[ab]:[1-9]\d*$/.test(ref))) {
+        throw new HttpError(400, 'Référence de chaîne invalide.')
+      }
+      return {
+        items: channels.flatMap((c, i) => {
+          if (!refs.includes(`${c.sourceId}:${c.id}`)) return []
+          const [title, since, length] = programmes[i % programmes.length]
+          return {
+            id: c.id,
+            sourceId: c.sourceId,
+            title: t(title),
+            startSecs: now() - since * MIN,
+            endSecs: now() + (length - since) * MIN
+          }
+        })
+      }
+    },
     '/api/movie': (query) => {
       const m = find(movies, Number(query.get('id')), query.get('sourceId'), 'Film introuvable.')
       return {
@@ -917,6 +975,12 @@ export async function startPhoneFixture({
       movies.unshift(
         ...Array.from({ length: count }, (_, i) => movie(900 + i, 'a', `Nouveauté ${i + 1}`, 1))
       )
+    },
+    /** La mise à jour du guide finit : il a des programmes. */
+    endGuideRefresh() {
+      guideEmpty = false
+      refresh = { ...refresh, running: false, step: null, finishedAt: Date.now() }
+      sse('refresh', refresh)
     },
     /** Envoie un événement du direct : `player`, `tizen` ou `refresh`. */
     sse,

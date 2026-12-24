@@ -63,11 +63,16 @@ export function fmtSlot(startSecs: number, endSecs: number, nowSecs: number): st
   return `${day}, ${fmtClock(startSecs)} – ${fmtClock(endSecs)}`
 }
 
+/** Sans accents, casse ni ponctuation, comme la recherche du PC. */
 const plain = (text: string): string =>
   text
+    .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
 
 /** Tous les mots de `query` sont dans `text`, sans égard aux accents ni à la casse. */
 export function matches(text: string, query: string): boolean {
