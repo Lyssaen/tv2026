@@ -360,6 +360,8 @@ export interface HlsManagerOptions {
 
 export class HlsTranscodeManager {
   private active: ActiveHlsSession | null = null
+  /** Whom the current conversion is for: known as soon as it is asked, before it has a session. */
+  private client: HlsClientTarget | null = null
   private generation = 0
   private reaperTimer: ReturnType<typeof setInterval> | null = null
   private readonly resolveFfmpeg: () => string | null
@@ -393,6 +395,11 @@ export class HlsTranscodeManager {
     return this.active?.info ?? null
   }
 
+  /** True while a conversion for a TV is running or being prepared. */
+  isServingTv(): boolean {
+    return this.client === 'tizen'
+  }
+
   /** Start (or restart) an HLS session, cleanly stopping any previous one first. */
   async start(input: HlsStartInput): Promise<HlsSessionInfo> {
     const ffmpegBin = this.resolveFfmpeg()
@@ -406,6 +413,8 @@ export class HlsTranscodeManager {
     // Stop any previous session and bump generation so superseded starts self-abort.
     this.stopAll()
     const myGen = this.generation
+    const client: HlsClientTarget = input.client === 'tizen' ? 'tizen' : 'safari'
+    this.client = client
 
     let lockReleased = false
     const releaseLockOnce = (): void => {
@@ -423,7 +432,6 @@ export class HlsTranscodeManager {
       throw new Error('Session interrompue.')
     }
 
-    const client: HlsClientTarget = input.client === 'tizen' ? 'tizen' : 'safari'
     const videoMode = chooseHlsVideoMode(
       probe.videoCodec,
       input.local,
@@ -569,6 +577,7 @@ export class HlsTranscodeManager {
       if (this.active === session) {
         this.destroySession(session)
         this.active = null
+        this.client = null
         this.onActiveChange?.(false)
       } else {
         this.destroySession(session)
@@ -600,6 +609,7 @@ export class HlsTranscodeManager {
     }
     const cur = this.active
     this.active = null
+    this.client = null
     if (!cur) return
     cur.stopping = true
     if (!cur.lockReleased) {
@@ -630,6 +640,7 @@ export class HlsTranscodeManager {
     }
     const cur = this.active
     this.active = null
+    this.client = null
     if (cur) {
       this.destroySession(cur)
       this.onActiveChange?.(false)

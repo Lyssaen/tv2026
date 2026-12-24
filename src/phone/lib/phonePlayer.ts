@@ -99,8 +99,9 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
   let savedSecs: number | null = null
   let saving: Promise<void> = Promise.resolve()
   /**
-   * L'arrêt en cours. Un arrêt sans nom coupe tout ce que le PC convertit : rien
-   * ne démarre avant sa fin. Les délais de `LEAVE` bornent l'attente.
+   * L'arrêt en cours. Un arrêt sans nom coupe ce que le PC convertit pour un
+   * téléphone, le suivant compris : rien ne démarre avant sa fin. Les délais de
+   * `LEAVE` bornent l'attente.
    */
   let closing: Promise<void> | null = null
 
@@ -218,7 +219,7 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
     } catch (e) {
       if (mine !== turn) return
       // Sans réponse, le PC convertit peut-être : l'arrêter. S'il a refusé, il n'a
-      // rien commencé, et l'arrêt sans nom couperait la conversion de la TV.
+      // rien commencé.
       opening = e instanceof ApiError && e.status === 0
       fail((e as Error).message)
       return

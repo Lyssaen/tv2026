@@ -3173,11 +3173,12 @@ export class RemoteServer {
       return
     }
 
-    // POST /api/hls/stop — stop active Safari HLS session and release ffmpeg/lock immediately
+    // POST /api/hls/stop — stop active Safari HLS session and release ffmpeg/lock immediately.
+    // Without a name (a phone leaving while it prepares), never a TV's: TV apps always name theirs.
     if (method === 'POST' && path === '/api/hls/stop') {
       const body = await readJsonBody(req)
       const sid = typeof body.sessionId === 'string' ? body.sessionId : undefined
-      const stopped = sid ? this.hlsManager.stop(sid) : (this.stopAllHls(false), true)
+      const stopped = sid ? this.hlsManager.stop(sid) : this.stopPhoneHls()
       if (stopped && !this.hlsManager.getActiveSession()) {
         this.hlsMediaKey = null
         this.hlsPositionSecs = null
@@ -3960,6 +3961,13 @@ export class RemoteServer {
     if (releaseLock) {
       this.forceReleaseRemoteLock()
     }
+  }
+
+  /** False when the conversion belongs to a TV, which keeps it. */
+  private stopPhoneHls(): boolean {
+    if (this.hlsManager.isServingTv()) return false
+    this.stopAllHls(false)
+    return true
   }
 
   private stopAllHls(releaseLock = true): void {

@@ -126,7 +126,7 @@ describe('lecteur du téléphone', () => {
     expect(sent('/api/hls/stop')).toEqual([{}])
   })
 
-  it('refusée par le PC, n’arrête rien : la conversion en cours est celle de la TV', async () => {
+  it('refusée par le PC, n’arrête rien : il n’a rien commencé', async () => {
     for (const status of [409, 502]) {
       starts.push(async () => {
         throw new ApiError('Déjà utilisée par la TV.', status)
