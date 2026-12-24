@@ -63,11 +63,11 @@
 
   function onError(event) {
     var target = event.target
+    // Une extension du navigateur se trompe aussi : seuls les fichiers de la page comptent.
     if (target && target !== window) {
-      if (target.tagName === 'SCRIPT') fail()
+      if (target.tagName === 'SCRIPT' && target.src.indexOf('/phone-assets/') >= 0) fail()
       return
     }
-    // Une extension du navigateur se trompe aussi : seules les erreurs de la page comptent.
     if (event.filename ? event.filename.indexOf('/phone-assets/') >= 0 : event.error) fail()
   }
 
