@@ -72,7 +72,10 @@ marcher jusqu'à son rechargement.
 | Nom de la source sur une chaîne | après le nom de la chaîne | « deux sources, la même chaîne » — **manquait, ajouté** |
 | Nom de la source sur une affiche | badge de l'affiche ; « Sur le PC » passe avant, la fiche dit alors la source | « direct et recherche » (captures), `MovieDetail` |
 | « ✓ » sur une saison toute vue | coche dans la pastille, « vue » au lecteur d'écran | « fiche d'une série » — **manquait, ajouté** |
-| Tiroir « ⋯ » d'une ligne : TV, PC, iPhone, VLC | écran choisi en haut, ou « Autre écran » | « choix de l'écran », « lancer depuis Mes titres » |
+| Tiroir « ⋯ » d'une ligne : TV, PC, iPhone, VLC | « … » sur une chaîne ou un épisode, « Autre écran » sur une fiche, l'appui lui-même sur un fichier ; tous ouvrent `TargetSheet`, avec « VLC sur ce téléphone » | « VLC sans passer par le lecteur » (4 tailles : aucune conversion, écran retenu inchangé), « VLC refusé », « choix de l'écran » — **VLC manquait, ajouté** |
+| Reprise d'un épisode : cet épisode exactement, suggéré ou en cours | la fiche de la série, ouverte sur lui (`episodeId`, `proposeEpisode`) ; sinon le choix habituel | `series` « l'épisode demandé par une reprise » ; « reprise, l'épisode suggéré », « reprise, l'épisode en cours » — **manquait, ajouté** |
+| « Biblio · N ép. » sur l'affiche d'une série | « Sur le PC » et « N ép. » | « affiches, épisodes sur le PC » (4 tailles) — **manquait, ajouté** |
+| « Biblio » ou « NAS » sur un fichier trouvé | le titre « Bibliothèque » au-dessus des fichiers. « NAS » ne s'affichait jamais : l'ancienne page testait la provenance `extra`, qui n'existe pas dans `LibrarySource` | « recherche… » ; la fiche d'un film dit « Sur le NAS » |
 | Nombre de programmes du guide | sous les résultats | « guide » — **manquait, ajouté** |
 | Défilement continu, retour en haut | `WindowedGrid`, `BackToTop` | « films, chargement continu », « films, page en échec » |
 | Catégories : recherche, nombre | `CategorySheet` | « films, filtres et catégorie » |
@@ -89,7 +92,9 @@ marcher jusqu'à son rechargement.
 | Position enregistrée toutes les 15 s, dès 5 s, et à la fermeture | `lib/phonePlayer.ts` | `phonePlayer` « enregistre la position toutes les 15 s… », « quand la page se ferme… » |
 | Interruption par un autre écran | idem | `launch` « un autre écran prend la connexion » |
 | VLC : iOS, Android, copie, adresse brute, suivant | `VlcSheet` | `vlc` ; « VLC depuis le lecteur », « feuille VLC rechargée » |
-| Ligne de lecture en bas | `Dock` | « lecture en cours » |
+| Ligne de lecture en bas, temps écoulé | `Dock` | « lecture en cours », « lecture en cours, le temps » ; `screens` « dit où en est la lecture… » — **le temps manquait, ajouté** |
+| Contrôles natifs de la vidéo : AirPlay, image dans l'image | boutons du lecteur, seulement si le navigateur en est capable | `videoModes` ; « lecteur, AirPlay, image dans l'image et volume » (4 tailles), « lecteur d'un iPhone » — **manquaient, ajoutés** |
+| Contrôles natifs de la vidéo : son coupé, volume | idem, là où la page règle le volume ; un iPhone garde ses touches | idem — **manquaient, ajoutés** |
 
 ## Laissé de côté exprès
 
@@ -98,14 +103,14 @@ marcher jusqu'à son rechargement.
 | Toucher le logo pour se reconnecter | reconnexion seule, et « Réessayer » sur le bandeau | contrôleur, Task 11 |
 | Numéro de chaîne dans les favorites | l'API des favoris ne le donne pas | contrôleur, Task 9 |
 | « Tout voir » de « Pour toi » (maquette, pas l'ancienne page) | pas de page à ouvrir | contrôleur, Task 7 |
-| Année et catégorie sous l'affiche | la fiche donne l'année, le filtre la catégorie | grille « Mes titres » de la conception (4) |
-| Catégorie sous une chaîne | la ligne montre le programme en cours | conception (4), Direct |
+| Année et catégorie sous l'affiche | la fiche donne l'année, le filtre la catégorie | choix du constructeur, noté au rapport de la Task 8 ; la conception ne demande que « la même grille que Mes titres » |
+| Catégorie sous une chaîne | la ligne montre le programme en cours | conception (4), Direct : « programme en cours […] sans information, seulement le nom de la chaîne » |
 | Barre de progression de la ligne du bas | la maquette n'en a pas ; la télécommande la montre | maquette « Accueil » |
-| Volume, précédent et suivant pour la TV | l'ancienne ne les avait pas non plus | conception (2) |
-| Onglets du bas, rubrique « Reprendre » | cinq rubriques en haut, « En cours » dans Mes titres | conception (4) |
-| Nombre de résultats sur chaque portée de recherche | totaux par type dans « Tout », « N résultats ailleurs » sinon | conception (4), Recherche |
-| Bouton « mettre à jour le guide » quand une recherche ne trouve rien | reste quand le guide est vide ; sinon par le menu | conception (4), Menu |
-| Contrôles natifs de la vidéo (AirPlay, image dans l'image) hors plein écran | le lecteur a ses propres boutons ; ceux du téléphone reviennent en plein écran | mineur reporté, Task 6 |
+| Volume, précédent et suivant pour la TV | l'ancienne ne les avait pas non plus | conception (2), non-objectifs : « le protocole TV n'a pas cette action », pour le volume |
+| Onglets du bas, rubrique « Reprendre » | cinq rubriques en haut, « En cours » dans Mes titres | conception (4) : « cinq rubriques toujours visibles », « pas de barre d'onglets » |
+| Nombre de résultats sur chaque portée de recherche | totaux par type dans « Tout », « N résultats ailleurs » sinon | choix du constructeur, Task 9 ; la conception demande « résultats par type » et d'élargir à tout |
+| Bouton « mettre à jour le guide » quand une recherche ne trouve rien | reste quand le guide est vide ; sinon par le menu | plan, Task 9, étape 4 : « si aucun programme n'est chargé » |
+| Motif technique quand le relais des retours échoue | rien d'interne n'est affiché ; la feuille dit que l'envoi a échoué et propose GitHub | choix du constructeur, noté au rapport de la Task 11 |
 | Reprise d'un épisode sans série ni fichier | elle ne pouvait qu'échouer | contrôleur, Task 10 |
 
 ## Ce que seul un vrai appareil prouve

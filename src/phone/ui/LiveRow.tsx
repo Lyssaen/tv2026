@@ -2,7 +2,8 @@
 import type { ReactElement } from 'react'
 import type { FavoriteEntry, LiveNowItem } from '@shared/types/phoneApi'
 import { favoriteKey, setListedFavorite } from '../lib/actions'
-import { launch } from '../lib/launch'
+import { launch, type PlayRequest } from '../lib/launch'
+import { nav } from '../lib/nav'
 import { isBusy, useSending } from '../lib/resource'
 import { phoneStore } from '../lib/store'
 import { channelKey } from '../lib/useLiveNow'
@@ -26,7 +27,11 @@ export function LiveRow({
   favorite?: boolean
 }): ReactElement {
   useSending()
-  const { title, image, available, sourceName } = entry
+  const { id, sourceId, title, image, available, sourceName } = entry
+  const request: PlayRequest = {
+    title,
+    payload: { type: 'live', id, ...(sourceId ? { sourceId } : {}) }
+  }
   return (
     // `data-ch` : voir `useVisibleChannels`.
     <div data-ch={available ? channelKey(entry) : undefined}>
@@ -41,13 +46,17 @@ export function LiveRow({
           if (!available) {
             return phoneStore.set({ toast: 'Cette chaîne n’est plus dans le catalogue.' })
           }
-          const { id, sourceId } = entry
           onLaunch?.()
-          void launch({
-            title,
-            payload: { type: 'live', id, ...(sourceId ? { sourceId } : {}) }
-          })
+          void launch(request)
         }}
+        onOtherScreen={
+          available
+            ? () => {
+                onLaunch?.()
+                nav.openSheet('target', { play: request })
+              }
+            : undefined
+        }
         onFavorite={() => {
           if (!isBusy(favoriteKey(entry))) void setListedFavorite(entry, !favorite)
         }}

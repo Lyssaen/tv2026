@@ -86,7 +86,8 @@ const scenarios = []
  * - `size` : une de `SIZES` ; `path` : `/` ou une page de la galerie
  * - `clock` : l'heure du navigateur obéit à `page.clock`
  * - `video` : la page croit lire le HLS, voir `fakeVideo` ; `'blocked'` : pas sans geste ;
- *   `'none'` : elle ne le lit pas
+ *   `'none'` : elle ne le lit pas ; `'mac'` : avec volume, AirPlay et image dans l'image.
+ *   Les autres sont comme un iPhone, où la page ne règle pas le volume
  * - `allowErrors` : les erreurs de console attendues, en expression régulière
  */
 function scenario(name, options, run) {
@@ -448,7 +449,7 @@ scenario('zone des messages', {}, async ({ page, fixture }) => {
  * Remplace la lecture dans la page : aucune image, mais les mêmes propriétés et
  * événements. `window.fakeVideo` fait avancer, finir ou échouer la vidéo.
  */
-function fakeVideo({ blocked, hls }) {
+function fakeVideo({ blocked, hls, mac }) {
   const proto = HTMLMediaElement.prototype
   const control = { blocked, src: '', time: 0, paused: true, fullscreen: 0, element: null }
   const fire = (type) => control.element.dispatchEvent(new Event(type))
@@ -475,9 +476,41 @@ function fakeVideo({ blocked, hls }) {
     control.paused = true
     fire('pause')
   }
+  delete HTMLVideoElement.prototype.requestPictureInPicture
+  if (mac) {
+    Object.assign(control, { volume: 1, muted: false, picker: 0, mode: 'inline', wireless: false })
+    for (const name of ['volume', 'muted']) {
+      define(name, {
+        get: () => control[name],
+        set(value) {
+          control[name] = value
+          this.dispatchEvent(new Event('volumechange'))
+        }
+      })
+    }
+    define('webkitPresentationMode', { get: () => control.mode })
+    define('webkitCurrentPlaybackTargetIsWireless', { get: () => control.wireless })
+    proto.webkitSupportsPresentationMode = () => true
+    proto.webkitSetPresentationMode = function (mode) {
+      control.mode = mode
+      this.dispatchEvent(new Event('webkitpresentationmodechanged'))
+    }
+    proto.webkitShowPlaybackTargetPicker = () => void control.picker++
+  } else {
+    define('volume', { get: () => 1, set: () => {} })
+  }
   HTMLVideoElement.prototype.requestFullscreen = async () => void control.fullscreen++
   window.fakeVideo = Object.assign(control, {
     fire,
+    /** Un appareil AirPlay arrive à portée, ou s'en va. */
+    airplay(availability) {
+      const event = new Event('webkitplaybacktargetavailabilitychanged')
+      control.element.dispatchEvent(Object.assign(event, { availability }))
+    },
+    wirelessly(on) {
+      control.wireless = on
+      fire('webkitcurrentplaybacktargetiswirelesschanged')
+    },
     at(secs) {
       control.time = secs
       fire('timeupdate')
@@ -671,6 +704,86 @@ scenario('lecteur, curseur tenu quand le titre change', PLAYER, async ({ page, f
     'rien ne part pour le nouveau titre',
     starts().length === 2 && !starts()[1].startSecs,
     JSON.stringify(starts().slice(1))
+  )
+})
+
+for (const size of SIZES) {
+  scenario(
+    'lecteur, AirPlay, image dans l’image et volume',
+    { ...PLAYER, video: 'mac', size },
+    async ({ page }) => {
+      await zapp(page, 'launch', EPISODE, 'phone')
+      await playing(page)
+      const video = (key) => page.evaluate((name) => window.fakeVideo[name], key)
+      const airplay = button(page, 'AirPlay')
+      const pip = button(page, 'Image dans l’image')
+      check('sans appareil à portée, pas d’AirPlay', (await airplay.count()) === 0)
+      await videoDoes(page, 'airplay', 'available')
+      check('un appareil arrive : AirPlay', await appears(airplay))
+      await expectSoundLayout(page, 'lecteur-modes')
+      await airplay.click()
+      check('il ouvre le choix du téléphone', (await video('picker')) === 1)
+      await videoDoes(page, 'wirelessly', true)
+      check(
+        'en AirPlay, le bouton le dit',
+        await until(page, () =>
+          [...document.querySelectorAll('[aria-pressed="true"]')].some(
+            (b) => b.textContent === 'AirPlay'
+          )
+        )
+      )
+      await videoDoes(page, 'wirelessly', false)
+
+      await pip.click()
+      check('l’image dans l’image s’ouvre', (await video('mode')) === 'picture-in-picture')
+      check('… et le bouton le dit', (await pip.getAttribute('aria-pressed')) === 'true')
+      await page.evaluate(() => document.querySelector('video').webkitSetPresentationMode('inline'))
+      check(
+        'fermée depuis sa fenêtre, il suit',
+        await until(
+          page,
+          () =>
+            ![...document.querySelectorAll('[aria-pressed="true"]')].some(
+              (b) => b.textContent === 'Image dans l’image'
+            )
+        )
+      )
+
+      await button(page, 'Couper le son').click()
+      check('le son se coupe', (await video('muted')) === true)
+      check('… et se rend', await appears(button(page, 'Remettre le son')))
+      await slider(page, 'Volume').fill('40')
+      check(
+        'le volume se règle, et rend le son',
+        (await video('volume')) === 0.4 && (await video('muted')) === false
+      )
+
+      await pip.click()
+      await videoDoes(page, 'fire', 'error')
+      await page.getByText(/^La lecture a été interrompue/).waitFor()
+      check('une lecture arrêtée quitte l’image dans l’image', (await video('mode')) === 'inline')
+      await button(page, 'Réessayer').click()
+      await playing(page)
+      await pip.click()
+      await button(page, 'Fermer').click()
+      check('quitter le lecteur aussi', await until(page, () => window.fakeVideo.mode === 'inline'))
+    }
+  )
+}
+
+scenario('lecteur d’un iPhone', PLAYER, async ({ page }) => {
+  await zapp(page, 'launch', EPISODE, 'phone')
+  await playing(page)
+  await page.waitForTimeout(100)
+  check(
+    'pas de volume : la page ne peut pas le régler',
+    (await slider(page, 'Volume').count()) === 0 &&
+      (await button(page, 'Couper le son').count()) === 0
+  )
+  check(
+    'ni AirPlay ni image dans l’image sans le navigateur',
+    (await button(page, 'AirPlay').count()) === 0 &&
+      (await button(page, 'Image dans l’image').count()) === 0
   )
 })
 
@@ -949,6 +1062,9 @@ scenario(
 scenario('PC injoignable', { allowErrors: /ERR_|Failed to load/ }, async ({ page, fixture }) => {
   const banner = page.getByText('PC injoignable. Nouvelle tentative…')
   await page.getByText('En lecture sur la TV').waitFor()
+  // Tout l'accueil d'abord : un bloc coupé en route a son propre « Réessayer ».
+  await page.getByRole('heading', { name: 'Pour toi' }).waitFor()
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
   check('pas de bandeau tant que tout va bien', !(await banner.isVisible()))
   await fixture.pause()
   check('le bandeau s’affiche', await appears(banner))
@@ -1861,7 +1977,7 @@ scenario('direct', idle, async ({ page, fixture }) => {
     await received(() => gets(fixture, '/api/browse').some((q) => q.sortBy === 'name'))
   )
   await page
-    .getByRole('button', { name: /Sport Douze/ })
+    .getByRole('button', { name: /^(?!Autre écran).*Sport Douze/ })
     .first()
     .click()
   check(
@@ -1932,12 +2048,14 @@ scenario(
     await button(page, 'Direct').click()
     check('il propose de réessayer', await appears(button(page, 'Réessayer')))
     await button(page, 'Toutes').click()
-    await page.getByRole('button', { name: /Sport Douze/ }).waitFor()
+    await page.getByRole('button', { name: /^(?!Autre écran).*Sport Douze/ }).waitFor()
     check('pas d’étoile vide', (await starred(page).count()) === 0)
   }
 )
 
 scenario('programmes en retard', idle, async ({ page }) => {
+  // La demande de l'accueil est passée : elle ne compte pas dans celles du Direct.
+  await page.getByText('Minuit rue Basse').waitFor()
   // Une réponse partielle : seule la première chaîne est connue.
   let asked = []
   await page.route('**/api/live/now*', async (route) => {
@@ -2168,7 +2286,7 @@ scenario(
     )
     const from = refsAsked(fixture).length
     // Jusqu'en bas, la seconde page de la liste comprise.
-    const last = page.getByRole('button', { name: /Chaîne 79/ }).first()
+    const last = page.getByRole('button', { name: /^(?!Autre écran).*Chaîne 79/ }).first()
     for (let i = 0; i < 10 && !(await last.isVisible()); i++) {
       await scrollDown(page)
       await page.waitForTimeout(100)
@@ -3306,6 +3424,256 @@ scenario('écran d’accueil, déjà installée', { userAgent: IPHONE_UA }, asyn
   check('pas d’astuce', !(await hint(page).count()))
 })
 
+/** Change ce que le PC répond : `edit` reçoit les données et les modifie. */
+async function edited(page, path, edit) {
+  await page.unroute(path)
+  await page.route(path, async (route) => {
+    const reply = await route.fetch()
+    const data = await reply.json()
+    edit(data)
+    await route.fulfill({ response: reply, json: data })
+  })
+}
+/** Les seuls épisodes commencés ou vus de la série. */
+const episodesAre = (page, over) =>
+  edited(page, '**/api/series?**', (data) => {
+    for (const e of data.seasons.flatMap((s) => s.episodes)) {
+      Object.assign(e, { resumeSecs: 0, watched: false }, over[e.id])
+    }
+  })
+const resumeIs = (page, over) =>
+  edited(page, '**/api/resume', (data) => Object.assign(data.items[0], over))
+const pressedSeason = async (page, n) =>
+  (await seasonChip(page, n).getAttribute('aria-pressed')) === 'true'
+
+scenario('reprise, l’épisode suggéré', idle, async ({ page }) => {
+  await episodesAre(page, { 105: { watched: true } })
+  await resumeIs(page, {
+    id: 106,
+    title: 'Les Hauts Plateaux S01E06',
+    positionSecs: 0,
+    nextUp: true
+  })
+  await openMine(page)
+  const six = button(page, 'Regarder l’épisode 6 sur la TV')
+  await card(page, /^Les Hauts Plateaux S01E06/).click()
+  check('l’épisode 6, et non le premier', await appears(six))
+  check(
+    '… marqué dans la liste',
+    (await page.locator('[aria-current="true"]').textContent()).startsWith('6')
+  )
+  await page.reload()
+  check('rechargée, la page le garde', await appears(six))
+  await button(page, 'Retour').click()
+  await card(page, /^Les Hauts Plateaux S01E06/).waitFor()
+  await page.goForward()
+  check('retour puis suivant aussi', await appears(six))
+  await seasonChip(page, 2).click()
+  check('une saison touchée passe devant', (await pressedSeason(page, 2)) && (await vanishes(six)))
+  await button(page, 'Retour').click()
+  await page.goForward()
+  await heading(page, 'Les Hauts Plateaux').waitFor()
+  check('… et tient au retour sur cette page', await pressedSeason(page, 2))
+  await button(page, 'Retour').click()
+  await card(page, /^Les Hauts Plateaux S01E06/).click()
+  await heading(page, 'Les Hauts Plateaux').waitFor()
+  check('touché de nouveau aussi, tant que rien n’a changé', await pressedSeason(page, 2))
+  await episodesAre(page, { 105: { watched: true }, 203: { resumeSecs: 120 } })
+  await button(page, 'Retour').click()
+  await page.goForward()
+  check(
+    'un épisode commencé depuis passe devant',
+    await appears(button(page, 'Reprendre l’épisode 3 sur la TV'))
+  )
+})
+
+scenario('reprise, l’épisode en cours', idle, async ({ page, fixture }) => {
+  const progress = { 102: { resumeSecs: 90 }, 205: { resumeSecs: 800 } }
+  await episodesAre(page, progress)
+  await resumeIs(page, { id: 205, title: 'Les Hauts Plateaux S02E05', positionSecs: 800 })
+  await page.reload()
+  const five = button(page, 'Reprendre l’épisode 5 sur la TV')
+  await button(page, 'Ouvrir la fiche : Les Hauts Plateaux').click()
+  check(
+    'depuis l’accueil, S2E5 et non S1E2',
+    (await appears(five)) && (await pressedSeason(page, 2))
+  )
+  await five.click()
+  check('le bouton le lance', await received(() => sentTo(fixture, '/api/play')[0]?.id === 205))
+  await button(page, 'Retour').click()
+  await button(page, 'Séries').click()
+  await card(page, /^Les Hauts Plateaux/).click()
+  await seasonChip(page, 1).click()
+  await button(page, 'Retour').click()
+  await button(page, 'Mes titres').click()
+  await openSearch(page)
+  await field(page).fill('hauts')
+  await page
+    .locator('main')
+    .getByRole('button', { name: /^Les Hauts Plateaux S02E05/ })
+    .first()
+    .click()
+  check('depuis la recherche aussi, malgré la saison 1 touchée avant', await appears(five))
+  await episodesAre(page, { ...progress, 205: { watched: true } })
+  await button(page, 'Retour').click()
+  await page.goForward()
+  check(
+    'fini, il laisse la place au suivant',
+    await appears(button(page, 'Regarder l’épisode 6 sur la TV'))
+  )
+})
+
+const vlcRow = (page) => sheet(page).getByRole('button', { name: /^VLC sur ce téléphone/ })
+for (const size of SIZES) {
+  scenario('VLC sans passer par le lecteur', { ...PLAYER, size }, async ({ page, fixture }) => {
+    const before = await page.evaluate(() => localStorage.getItem('tv2026_target'))
+    /** Touche la ligne VLC, et rend ce que le PC reçoit. */
+    const viaVlc = async () => {
+      const count = sentTo(fixture, '/api/media-link').length
+      await vlcRow(page).click()
+      await sheet(page).getByRole('link', { name: 'Ouvrir dans VLC' }).waitFor()
+      await button(sheet(page), 'Fermer').click()
+      await vanishes(sheet(page))
+      return sentTo(fixture, '/api/media-link')[count]
+    }
+    await button(page, 'Écran de lecture : TV').click()
+    check(
+      'sans titre à lancer, pas de VLC',
+      (await appears(sheet(page))) && (await vlcRow(page).count()) === 0
+    )
+    await button(sheet(page), 'Fermer').click()
+
+    await openMine(page)
+    await card(page, /^Marée noire/).click()
+    await button(page, 'Autre écran').click()
+    await vlcRow(page).waitFor()
+    await expectSoundLayout(page, 'ecrans-vlc')
+    const film = await viaVlc()
+    check(
+      'un film, dans sa source',
+      film?.type === 'movie' && film.id === 7 && film.sourceId === 'b',
+      JSON.stringify(film)
+    )
+    await button(page, 'Autre écran').click()
+    await sheet(page).getByRole('button', { name: /^TV/ }).click()
+    await vanishes(sheet(page))
+    check(
+      'depuis une fiche, toucher un écran le choisit seulement',
+      sentTo(fixture, '/api/play').length === 0
+    )
+    await button(page, 'Retour').click()
+
+    await card(page, /^Les Hauts Plateaux/).click()
+    await button(page, 'Autre écran : l’épisode 2, Neige de juin').click()
+    const episode = await viaVlc()
+    check(
+      'un épisode de la liste',
+      episode?.id === 202 && episode.seriesId === 3,
+      JSON.stringify(episode)
+    )
+    await expectSoundLayout(page, 'serie-autre-ecran')
+    await button(page, 'Retour').click()
+
+    await button(page, 'Bibliothèque').click()
+    await page.getByRole('button', { name: /^Souvenirs de juillet/ }).click()
+    const file = await viaVlc()
+    check('un fichier', file?.type === 'library' && file.id === 4, JSON.stringify(file))
+    await card(page, /2 épisodes/).click()
+    await page
+      .getByRole('button', { name: /^Autre écran : / })
+      .first()
+      .click()
+    check('un épisode de la bibliothèque', (await viaVlc())?.type === 'library')
+    await expectSoundLayout(page, 'bibliotheque-serie-autre-ecran')
+    await button(page, 'Retour').click()
+
+    await button(page, 'Direct').click()
+    await page
+      .getByText(/jusqu’à/)
+      .first()
+      .waitFor()
+    await expectSoundLayout(page, 'direct-autre-ecran')
+    await page
+      .getByRole('button', { name: /^Autre écran : / })
+      .first()
+      .click()
+    const channel = await viaVlc()
+    check(
+      'une chaîne',
+      channel?.type === 'live' && Boolean(channel.sourceId),
+      JSON.stringify(channel)
+    )
+
+    check('le PC n’a rien converti', sentTo(fixture, '/api/hls/start').length === 0)
+    check(
+      'VLC n’est pas retenu comme écran',
+      (await page.evaluate(() => localStorage.getItem('tv2026_target'))) !== 'phone' &&
+        before !== 'phone'
+    )
+    check('le choix en haut n’a pas bougé', await button(page, 'Écran de lecture : TV').isVisible())
+  })
+}
+
+scenario(
+  'VLC refusé',
+  { fixture: { tvPlaying: false, failing: ['/api/media-link'] }, allowErrors: /500/ },
+  async ({ page }) => {
+    await openMine(page)
+    await card(page, /^Marée noire/).click()
+    await button(page, 'Autre écran').click()
+    await vlcRow(page).click()
+    check('le refus se dit', await appears(page.getByText('Erreur interne.')))
+    check('… sans feuille', await vanishes(sheet(page)))
+  }
+)
+
+for (const size of SIZES) {
+  scenario('affiches, épisodes sur le PC', { ...idle, size }, async ({ page }) => {
+    await edited(page, '**/api/browse?**', (data) => {
+      for (const i of data.items) if (i.id === 3) i.localEpisodes = 128
+    })
+    await edited(page, '**/api/search?**', (data) => {
+      for (const i of data.series ?? []) if (i.id === 3) i.localEpisodes = 128
+    })
+    await button(page, 'Séries').click()
+    const poster = card(page, /^Les Hauts Plateaux.*Sur le PC.*128 ép\./)
+    check('leur nombre est sur l’affiche', await appears(poster))
+    const cut = await poster.evaluate((el) =>
+      [...el.querySelectorAll('.truncate')].some((b) => b.scrollWidth > b.clientWidth)
+    )
+    check('… en entier', !cut)
+    await expectSoundLayout(page, 'series-episodes-pc')
+    await openSearch(page)
+    await field(page).fill('hauts')
+    check(
+      'la recherche aussi',
+      await appears(
+        page.getByRole('button', { name: /^Les Hauts Plateaux.*Sur le PC.*128 ép\./ }).first()
+      )
+    )
+  })
+}
+
+for (const size of SIZES) {
+  scenario('lecture en cours, le temps', { size }, async ({ page, fixture }) => {
+    check('le temps écoulé', await appears(page.getByText('En lecture sur la TV, 29:12')))
+    await expectSoundLayout(page, 'dock-temps')
+    fixture.sse('tizen', {
+      online: true,
+      lastSeenAt: Date.now(),
+      player: {
+        active: true,
+        state: 'playing',
+        title: 'Ciné Sept',
+        live: true,
+        positionSecs: 40,
+        durationSecs: 0
+      }
+    })
+    check('pas en direct', await appears(page.getByText('En lecture sur la TV', { exact: true })))
+  })
+}
+
 const BROKEN = {
   overlap: 'nav button:nth-child(2) { transform: translateX(-40px) }',
   sheet: '[role="dialog"] button + button { margin-top: -50px }',
@@ -3392,7 +3760,8 @@ try {
     if (s.video)
       await page.addInitScript(fakeVideo, {
         blocked: s.video === 'blocked',
-        hls: s.video !== 'none'
+        hls: s.video !== 'none',
+        mac: s.video === 'mac'
       })
     const errors = []
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))

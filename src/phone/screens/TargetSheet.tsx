@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { launch, type PlayRequest } from '../lib/launch'
+import { IconExternal } from '@renderer/components/ui/icons'
+import { launch, openInVlc, type PlayRequest } from '../lib/launch'
 import { useNav } from '../lib/nav'
 import { chooseScreen, screenStatus } from '../lib/screens'
 import { usePhone } from '../lib/store'
@@ -15,10 +16,12 @@ const SCREENS: { screen: Screen; title: string }[] = [
 
 /**
  * Le choix de l'écran de lecture. Une TV éteinte reste là, et dit quoi faire.
- * `data.play` : un fichier sans fiche, à lancer sur l'écran touché.
+ * `data.play` : ce qu'on veut voir, à lancer sur l'écran touché ; avec
+ * `data.choose`, une fiche a son propre bouton et l'écran est seulement choisi.
+ * VLC est ouvert une fois, jamais retenu comme écran.
  */
 export function TargetSheet({ data }: { data?: unknown }): ReactElement {
-  const play = (data as { play?: PlayRequest } | undefined)?.play
+  const { play, choose } = (data ?? {}) as { play?: PlayRequest; choose?: boolean }
   const { back } = useNav()
   const target = usePhone((s) => s.target.screen)
   const status = usePhone((s) => SCREENS.map(({ screen }) => screenStatus(screen, s)))
@@ -36,10 +39,21 @@ export function TargetSheet({ data }: { data?: unknown }): ReactElement {
             chooseScreen(screen)
             back()
             // Dans le geste : iOS refuse `play()` plus tard.
-            if (play) void launch({ ...play, reask: true }, screen)
+            if (play && !choose) void launch({ ...play, reask: true }, screen)
           }}
         />
       ))}
+      {play && (
+        <SheetRow
+          icon={<IconExternal size={22} />}
+          title="VLC sur ce téléphone"
+          detail="Dans l’app VLC, cette fois seulement"
+          onSelect={() => {
+            back()
+            void openInVlc(play)
+          }}
+        />
+      )}
     </Sheet>
   )
 }

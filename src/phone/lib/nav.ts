@@ -9,7 +9,9 @@ export type Section = 'home' | 'movies' | 'series' | 'live' | 'mine'
 
 export type Route =
   | { page: 'section'; section: Section }
-  | { page: 'movie' | 'series'; id: number; sourceId?: string }
+  | { page: 'movie'; id: number; sourceId?: string }
+  /** `episodeId` : celui à proposer, venu d'une reprise. */
+  | { page: 'series'; id: number; sourceId?: string; episodeId?: number }
   | { page: 'libraryMovie'; libraryId: number }
   | { page: 'librarySeries'; key: string }
   | { page: 'search' }

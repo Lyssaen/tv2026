@@ -65,6 +65,15 @@ describe('nowPlaying', () => {
     )
   })
 
+  it('dit où en est la lecture, sauf en direct', () => {
+    const at = { active: true, state: 'playing', positionSecs: 1752.6, durationSecs: 3136 } as const
+    expect(nowPlaying(state({ tv: tv(at) }))?.elapsed).toBe('29:12')
+    expect(nowPlaying(state({ tv: tv({ ...at, live: true }) }))?.elapsed).toBeNull()
+    expect(nowPlaying(state({ player: pc('playing') }))?.elapsed).toBeNull()
+    const film = { ...pc('paused'), positionSecs: 3725, durationSecs: 6000 }
+    expect(nowPlaying(state({ player: film }))?.elapsed).toBe('01:02:05')
+  })
+
   it('rien sans lecture, ni pour une TV éteinte', () => {
     expect(nowPlaying(state({ tv: { ...onTv, online: false }, player: pc('idle') }))).toBeNull()
   })

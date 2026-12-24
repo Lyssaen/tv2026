@@ -60,6 +60,41 @@ export function pickEpisode<E extends { resumeSecs: number; watched: boolean }>(
   )
 }
 
+export interface EpisodeProposal {
+  season: number
+  episode: EpisodeDetail | null
+}
+
+/**
+ * L'épisode que propose la fiche, et sa saison. `asked` : celui d'une reprise,
+ * préféré au choix habituel tant qu'il existe, et toujours s'il est en cours.
+ * Fini, il laisse la place au prochain non vu. Seulement suggéré, il cède à un
+ * épisode commencé ou fini depuis : `usualThen` est le choix habituel d'alors.
+ */
+export function proposeEpisode(
+  series: SeriesDetail,
+  asked?: number,
+  usualThen?: number
+): EpisodeProposal {
+  const season = pickSeason(series)
+  const own = series.seasons.find((s) => s.seasonNumber === season)
+  const usual: EpisodeProposal = { season, episode: own ? pickEpisode(own) : null }
+  const all = series.seasons.flatMap(({ seasonNumber, episodes }) =>
+    episodes.map((episode) => ({ season: seasonNumber, episode }))
+  )
+  const at = all.findIndex(({ episode }) => episode.id === asked)
+  const found = all[at]
+  if (!found) return usual
+  if (found.episode.resumeSecs > 0) return found
+
+  const elsewhere = usualThen !== undefined && usual.episode?.id !== usualThen
+  if (elsewhere && usual.episode!.resumeSecs > 0) return usual
+  if (found.episode.watched) {
+    return all.slice(at + 1).find(({ episode }) => !episode.watched) ?? usual
+  }
+  return elsewhere ? usual : found
+}
+
 const pad = (n: number): string => String(n).padStart(2, '0')
 
 /** `S02E04` */
@@ -108,7 +143,9 @@ export const isPlayableResume = (item: ResumeItem): boolean =>
 /** La page d'une reprise ; `null` pour ce qui se lance directement, voir `resumeRequest`. */
 export function resumeRoute({ kind, id, seriesId, sourceId }: ResumeItem): Route | null {
   if (kind === 'movie') return { page: 'movie', id, sourceId }
-  if (kind === 'series' && seriesId != null) return { page: 'series', id: seriesId, sourceId }
+  if (kind === 'series' && seriesId != null) {
+    return { page: 'series', id: seriesId, sourceId, episodeId: id }
+  }
   return null
 }
 

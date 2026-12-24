@@ -489,20 +489,23 @@ function Posters({
   const Layout = grid ? TitleGrid : Rail
   return (
     <Layout>
-      {items.map(({ id, sourceId, sourceName, title, image, local, lang, rating }) => (
-        <TitleCard
-          key={titleKey({ kind, sourceId, id })}
-          title={title}
-          image={image}
-          badge={local ? 'Sur le PC' : sourceName}
-          lang={lang}
-          rating={rating}
-          onOpen={() => {
-            remember()
-            push({ page: kind, id, sourceId })
-          }}
-        />
-      ))}
+      {items.map(
+        ({ id, sourceId, sourceName, title, image, local, localEpisodes, lang, rating }) => (
+          <TitleCard
+            key={titleKey({ kind, sourceId, id })}
+            title={title}
+            image={image}
+            badge={local ? 'Sur le PC' : sourceName}
+            episodes={localEpisodes}
+            lang={lang}
+            rating={rating}
+            onOpen={() => {
+              remember()
+              push({ page: kind, id, sourceId })
+            }}
+          />
+        )
+      )}
     </Layout>
   )
 }

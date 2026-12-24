@@ -63,7 +63,9 @@ function NowPlayingRow(): ReactElement | null {
   if (!pending && !now) return null
 
   const title = pending?.title ?? now?.title
-  const label = pending ? `Lancement ${onScreen(pending.screen)}…` : now?.label
+  const label = pending
+    ? `Lancement ${onScreen(pending.screen)}…`
+    : [now?.label, now?.elapsed].filter(Boolean).join(', ')
   const Icon = live && !pending ? IconBroadcast : IconFilm
   return (
     <div className="mb-2.5 flex items-center gap-2.5 short:mb-0 short:min-w-0 short:flex-1">
@@ -82,7 +84,7 @@ function NowPlayingRow(): ReactElement | null {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm leading-[1.35] font-bold">{title}</span>
-          <span className="block truncate text-xs text-emerald-400">{label}</span>
+          <span className="block truncate text-xs text-emerald-400 tabular-nums">{label}</span>
         </span>
       </button>
       {now && !pending && <PlayPause now={now} />}

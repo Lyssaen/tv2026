@@ -13,6 +13,7 @@ export function TitleCard({
   caption,
   progress,
   badge,
+  episodes,
   lang,
   rating,
   even = false,
@@ -26,6 +27,8 @@ export function TitleCard({
   progress?: number
   /** Posée sur l'affiche, sur une ligne. */
   badge?: string
+  /** À côté de `badge`, ou dessous s'il n'y a pas la place : ceux qui sont sur le PC. */
+  episodes?: number
   /** Au bas de l'affiche : « VF », « VOSTFR »… et la note sur 10. */
   lang?: string | null
   rating?: number | null
@@ -68,10 +71,11 @@ export function TitleCard({
         </span>
       )}
       {badge && (
-        <span className="absolute inset-x-1.5 top-1.5 flex">
+        <span className="absolute inset-x-1.5 top-1.5 flex flex-wrap gap-1">
           <Badge className={cn('max-w-full', ON_POSTER)}>
             <span className="truncate">{badge}</span>
           </Badge>
+          {Boolean(episodes) && <Badge className={ON_POSTER}>{episodes} ép.</Badge>}
         </span>
       )}
     </button>

@@ -14,6 +14,7 @@ import {
   openLibraryOther,
   pickEpisode,
   pickSeason,
+  proposeEpisode,
   settleTap,
   isPlayableResume,
   resumeRequest,
@@ -78,6 +79,61 @@ describe('choix de la saison et de l’épisode', () => {
   })
 })
 
+describe('l’épisode demandé par une reprise', () => {
+  const pick = (series: SeriesDetail, asked?: number, first?: number) => {
+    const { season, episode } = proposeEpisode(series, asked, first)
+    return [season, episode?.id]
+  }
+  const range = (s: number, n: number, over: Record<number, Partial<EpisodeDetail>> = {}) =>
+    season(
+      s,
+      Array.from({ length: n }, (_, i) => ep(s * 100 + i + 1, over[i + 1]))
+    )
+
+  it('l’épisode 6 suggéré après le 5, seul vu', () => {
+    const series = serie([range(1, 8, { 5: seen })])
+    expect(pick(series)).toEqual([1, 101])
+    expect(pick(series, 106)).toEqual([1, 106])
+  })
+
+  it('S2E5 en cours, et non S1E2 abandonné', () => {
+    const series = serie([
+      range(1, 6, { 2: { resumeSecs: 90 } }),
+      range(2, 6, { 5: { resumeSecs: 800 } })
+    ])
+    expect(pick(series)).toEqual([1, 102])
+    expect(pick(series, 205)).toEqual([2, 205])
+    expect(proposeEpisode(series, 205).episode?.resumeSecs).toBe(800)
+  })
+
+  it('disparu, laisse le choix habituel', () => {
+    const series = serie([range(1, 3, { 1: seen }), range(2, 3)])
+    expect(pick(series, 999)).toEqual([1, 102])
+    expect(pick(serie([]), 999)).toEqual([1, undefined])
+  })
+
+  it('fini depuis, passe au suivant non vu, saison suivante comprise', () => {
+    expect(pick(serie([range(1, 8, { 5: seen, 6: seen, 7: seen })]), 106, 101)).toEqual([1, 108])
+    expect(pick(serie([range(1, 3), range(2, 3, { 3: seen }), range(3, 2)]), 203)).toEqual([3, 301])
+    expect(pick(serie([range(1, 2, { 1: seen, 2: seen })]), 102)).toEqual([1, 101])
+  })
+
+  it('revu en ce moment, reste', () => {
+    const again = { watched: true, resumeSecs: 40 }
+    expect(pick(serie([range(1, 3, { 2: again })]), 102)).toEqual([1, 102])
+  })
+
+  it('cède à ce qui a été commencé ailleurs depuis, pas à ce qui l’était déjà', () => {
+    const series = serie([range(1, 6), range(2, 6), range(3, 2, { 1: { resumeSecs: 60 } })])
+    expect(pick(series, 205, 101)).toEqual([3, 301])
+    expect(pick(series, 205, 301)).toEqual([2, 205])
+    // En cours lui-même, il ne cède pas : c'est lui qu'on a touché.
+    const both = [range(1, 6, { 2: { resumeSecs: 90 } }), range(2, 6, { 5: { resumeSecs: 800 } })]
+    expect(pick(serie(both), 205, 205)).toEqual([2, 205])
+    expect(pick(serie([range(1, 6, { 4: { resumeSecs: 60 } })]), 104, 101)).toEqual([1, 104])
+  })
+})
+
 describe('demandes de lecture', () => {
   const saison1 = season(1, [ep(301), ep(302, { resumeSecs: 120 }), ep(303)])
   const serieB = serie([saison1])
@@ -139,11 +195,12 @@ describe('reprises', () => {
     })
   })
 
-  it('ouvre la série d’un épisode, dans sa source', () => {
+  it('ouvre la série sur l’épisode touché, dans sa source', () => {
     expect(resumeRoute(item({ kind: 'series', id: 204, seriesId: 3, sourceId: 'a' }))).toEqual({
       page: 'series',
       id: 3,
-      sourceId: 'a'
+      sourceId: 'a',
+      episodeId: 204
     })
   })
 

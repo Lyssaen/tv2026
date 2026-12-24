@@ -37,8 +37,10 @@ Playwright, sur un profil jetable et un **faux fournisseur** local
 (`test/e2e/fakeProvider.mjs`) : aucun appel au vrai fournisseur, on peut donc le
 lancer pendant qu'un téléchargement tourne. Il couvre « Tout mettre à jour » avec
 une panne simulée, le Journal, la taille sur la fiche et l'affiche, l'ouverture
-des fiches depuis les Téléchargements et les Nouveautés. Il faut un affichage
-(sous WSL : WSLg, `DISPLAY=:0`). Pas lancé par la CI.
+des fiches depuis les Téléchargements et les Nouveautés. Sous Linux il
+refuse de partir sans `DISPLAY` : ses fenêtres s'ouvrent sur l'écran nommé. Pour ne
+rien voir passer, un écran virtuel (paquet `xvfb`) :
+`env -u WAYLAND_DISPLAY xvfb-run -a pnpm test:e2e`. Pas lancé par la CI.
 
 ## La page du téléphone (`pnpm test:phone`)
 

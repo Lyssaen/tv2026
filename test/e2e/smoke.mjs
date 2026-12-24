@@ -3,7 +3,8 @@
  * the fake provider (test/e2e/fakeProvider.mjs) and a throw-away profile: no
  * real provider, no real user data. Run with `pnpm test:e2e` (builds first).
  *
- * Needs a display (Linux: DISPLAY, e.g. WSLg :0). Exit code 1 on failure.
+ * Linux: DISPLAY must be set explicitly, and the app's windows open there; use
+ * Xvfb to keep them off your screen (see test/README.md). Exit code 1 on failure.
  * The XTREAM_* environment variables take priority over the repo's .env in dev
  * builds (see src/main/secrets/credentials.ts), so the app talks to the fake.
  */
@@ -15,6 +16,13 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startFakeProvider } from './fakeProvider.mjs'
+
+if (process.platform === 'linux' && !process.env.DISPLAY) {
+  console.error(
+    'DISPLAY is not set: refusing to guess a screen. Run: env -u WAYLAND_DISPLAY xvfb-run -a pnpm test:e2e'
+  )
+  process.exit(1)
+}
 
 const failures = []
 function check(label, ok, detail = '') {
@@ -46,7 +54,6 @@ const env = {
   XTREAM_URL: provider.url,
   XTREAM_USER: 'demo',
   XTREAM_PASS: 'demo',
-  DISPLAY: process.env.DISPLAY || ':0',
   // Linux Recycle Bin inside the throw-away profile (Bibliothèque deletion).
   XDG_DATA_HOME: join(profile, 'xdg')
 }

@@ -80,6 +80,7 @@ export function Catalogue({ kind }: { kind: 'movie' | 'series' }): ReactElement 
                 title={title}
                 image={image}
                 badge={local || localEpisodes ? 'Sur le PC' : sourceName}
+                episodes={localEpisodes}
                 lang={lang}
                 rating={rating}
                 onOpen={() => push({ page: kind, id, sourceId })}

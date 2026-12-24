@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import { cn } from '@renderer/components/ui/cn'
 import { IconCheck } from '@renderer/components/ui/icons'
+import { OtherScreen } from './OtherScreen'
 
 /** Un épisode : toute la ligne le lance ; `trailing` est à part, à droite. */
 export function EpisodeRow({
@@ -10,7 +11,8 @@ export function EpisodeRow({
   seen,
   current,
   trailing,
-  onPlay
+  onPlay,
+  onOtherScreen
 }: {
   number: number | null
   name: string
@@ -20,6 +22,7 @@ export function EpisodeRow({
   current: boolean
   trailing?: ReactNode
   onPlay: () => void
+  onOtherScreen: () => void
 }): ReactElement {
   return (
     <div className={cn('flex items-center gap-2 pr-3', current && 'bg-surface-raised')}>
@@ -50,7 +53,13 @@ export function EpisodeRow({
         </span>
         {seen && <IconCheck size={20} strokeWidth={2} className="flex-none text-emerald-400" />}
       </button>
-      {trailing}
+      <div className="flex flex-none items-center">
+        <OtherScreen
+          name={number === null ? name : `l’épisode ${number}, ${name}`}
+          onClick={onOtherScreen}
+        />
+        {trailing}
+      </div>
     </div>
   )
 }

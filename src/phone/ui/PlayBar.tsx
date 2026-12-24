@@ -32,7 +32,7 @@ export function PlayBar({
         </Button>
       }
     >
-      <Button tone="secondary" onClick={() => openSheet('target')}>
+      <Button tone="secondary" onClick={() => openSheet('target', { play: request, choose: true })}>
         <ScreenIcon screen={screen} size={19} className="flex-none" />
         Autre écran
       </Button>

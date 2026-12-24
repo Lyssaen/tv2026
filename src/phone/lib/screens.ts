@@ -1,5 +1,6 @@
 /** Ce que fait chaque écran, dit à l'utilisateur, et le choix de l'un d'eux. */
 import type { PlayerStatus } from '@shared/types/player'
+import { fmtTime } from './format'
 import { phoneStore, type PhoneStoreState } from './store'
 import { activeScreens, browserStorage, onScreen, writeTarget, type Screen } from './target'
 
@@ -9,6 +10,8 @@ export interface NowPlaying {
   /** « En lecture sur la TV » */
   label: string
   playing: boolean
+  /** Le temps écoulé ; `null` en direct ou sans durée. */
+  elapsed: string | null
 }
 
 type Screens = Pick<PhoneStoreState, 'connected' | 'server' | 'tv' | 'player'>
@@ -20,12 +23,15 @@ const ACTIVITY: Partial<Record<PlayerStatus['state'], string>> = {
 }
 
 export function playingOn(screen: 'samsung' | 'pc', { tv, player }: Screens): NowPlaying {
-  const { state, title } = (screen === 'samsung' ? tv?.player : player) ?? {}
+  const shown = screen === 'samsung' ? tv?.player : player
+  const { state, title } = shown ?? {}
+  const live = screen === 'samsung' && tv?.player.live
   return {
     screen,
     title: title || 'Lecture en cours',
     label: `${(state && ACTIVITY[state]) ?? 'En lecture'} ${onScreen(screen)}`,
-    playing: state === 'playing'
+    playing: state === 'playing',
+    elapsed: shown?.durationSecs && !live ? fmtTime(shown.positionSecs) : null
   }
 }
 

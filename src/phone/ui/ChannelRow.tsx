@@ -7,6 +7,7 @@ import { programmeProgress, useClock } from '../lib/clock'
 import { fmtClock } from '../lib/format'
 import { IconButton } from './Button'
 import { IconStarOutline } from './icons'
+import { OtherScreen } from './OtherScreen'
 
 type ProgrammeNow = Pick<LiveNowItem, 'title' | 'startSecs' | 'endSecs'>
 
@@ -19,6 +20,7 @@ export function ChannelRow({
   favorite,
   even = false,
   onPlay,
+  onOtherScreen,
   onFavorite
 }: {
   channel: Pick<ChannelItem, 'title' | 'image' | 'number'>
@@ -32,6 +34,8 @@ export function ChannelRow({
   /** Toujours la même hauteur : le programme qui arrive ne déplace pas les lignes. */
   even?: boolean
   onPlay: () => void
+  /** Absent : rien à lancer. */
+  onOtherScreen?: () => void
   onFavorite: () => void
 }): ReactElement {
   return (
@@ -55,21 +59,24 @@ export function ChannelRow({
           {now && <Programme programme={now} />}
         </span>
       </button>
-      {favorite === undefined ? (
-        <span className="size-11 flex-none" />
-      ) : (
-        <IconButton
-          label={
-            favorite
-              ? `Retirer ${channel.title} des favoris`
-              : `Ajouter ${channel.title} aux favoris`
-          }
-          onClick={onFavorite}
-          className={favorite ? 'text-amber-300' : 'text-gray-400'}
-        >
-          {favorite ? <IconStar size={22} /> : <IconStarOutline />}
-        </IconButton>
-      )}
+      <div className="-mr-1.5 -ml-1 flex flex-none">
+        {onOtherScreen && <OtherScreen name={channel.title} onClick={onOtherScreen} />}
+        {favorite === undefined ? (
+          <span className="size-11 flex-none" />
+        ) : (
+          <IconButton
+            label={
+              favorite
+                ? `Retirer ${channel.title} des favoris`
+                : `Ajouter ${channel.title} aux favoris`
+            }
+            onClick={onFavorite}
+            className={favorite ? 'text-amber-300' : 'text-gray-400'}
+          >
+            {favorite ? <IconStar size={22} /> : <IconStarOutline />}
+          </IconButton>
+        )}
+      </div>
     </div>
   )
 }

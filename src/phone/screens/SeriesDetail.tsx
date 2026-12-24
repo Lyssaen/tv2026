@@ -6,7 +6,7 @@ import { downloadEpisode, downloadKey, downloadSeason } from '../lib/actions'
 import { titleKey } from '../lib/format'
 import { launch } from '../lib/launch'
 import { fmtLength } from '../lib/mine'
-import type { Route } from '../lib/nav'
+import { nav, type Route } from '../lib/nav'
 import { titleParams, usePageData } from '../lib/pageData'
 import { isBusy, patch, peek, useSending } from '../lib/resource'
 import {
@@ -14,6 +14,7 @@ import {
   episodeRequest,
   pickEpisode,
   pickSeason,
+  proposeEpisode,
   settleTap,
   type SeasonTap
 } from '../lib/series'
@@ -28,11 +29,17 @@ import { BackHeader, TargetButton } from '../ui/Header'
 import { PageState } from '../ui/PageState'
 import { PlayBar } from '../ui/PlayBar'
 
-/** La saison touchée dans chaque série, gardée en quittant la page : voir `settleTap`. */
+/**
+ * La saison touchée dans chaque série, gardée en quittant la page : voir `settleTap`.
+ * Ouverte sur un épisode, une fiche ne garde que les appuis faits pour lui : sinon
+ * un appui d'avant cacherait l'épisode qu'on vient de toucher.
+ */
 const tappedSeason = new Map<string, SeasonTap>()
+/** Le choix habituel à la première lecture d'une fiche ouverte sur un épisode : voir `proposeEpisode`. */
+const usualThen = new Map<string, number>()
 
 export function SeriesDetail({
-  route: { id, sourceId }
+  route: { id, sourceId, episodeId }
 }: {
   route: Extract<Route, { page: 'series' }>
 }): ReactElement {
@@ -50,18 +57,27 @@ export function SeriesDetail({
   // La saison proposée, tenue dès la première réponse de cette visite : une
   // relecture ne la change pas sous le doigt.
   const [held, setHeld] = useState<number>()
-  const [carried] = useState(() => tappedSeason.get(page))
+  /** La série, et l'épisode visé s'il y en a un. */
+  const visit = `${page}:${episodeId ?? ''}`
+  const [carried] = useState(() => tappedSeason.get(visit))
   useEffect(() => {
     if (!data || read === arrivedWith || held !== undefined) return
-    const tap = settleTap(tappedSeason.get(page), carried, data)
-    if (tap) tappedSeason.set(page, tap)
-    else tappedSeason.delete(page)
-    setHeld(pickSeason(data))
-  }, [data, read, arrivedWith, held, carried, page])
-  const wanted = tappedSeason.get(page)?.season ?? held ?? (data && pickSeason(data))
+    const tap = settleTap(tappedSeason.get(visit), carried, data)
+    if (tap) tappedSeason.set(visit, tap)
+    else tappedSeason.delete(visit)
+    const usual = proposeEpisode(data).episode
+    if (episodeId !== undefined && usual && !usualThen.has(visit)) usualThen.set(visit, usual.id)
+    setHeld(proposeEpisode(data, episodeId, usualThen.get(visit)).season)
+  }, [data, read, arrivedWith, held, carried, visit, episodeId])
+  const proposal = data && proposeEpisode(data, episodeId, usualThen.get(visit))
+  const wanted = tappedSeason.get(visit)?.season ?? held ?? proposal?.season
   const season = data?.seasons.find((s) => s.seasonNumber === wanted)
   const shown = season ?? data?.seasons[0]
-  const current = shown ? pickEpisode(shown) : null
+  const current = !shown
+    ? null
+    : proposal?.season === shown.seasonNumber
+      ? proposal.episode
+      : pickEpisode(shown)
   const series = data && { ...data, sourceId: data.sourceId ?? sourceId }
 
   return (
@@ -98,7 +114,7 @@ export function SeriesDetail({
               seasons={series.seasons}
               value={shown.seasonNumber}
               onChange={(n) => {
-                tappedSeason.set(page, { season: n, auto: pickSeason(series) })
+                tappedSeason.set(visit, { season: n, auto: pickSeason(series) })
                 redraw((r) => r + 1)
               }}
             />
@@ -260,6 +276,7 @@ function Season({
           seen={e.watched}
           current={e === current}
           onPlay={() => void launch(episodeRequest(series, season, i))}
+          onOtherScreen={() => nav.openSheet('target', { play: episodeRequest(series, season, i) })}
           trailing={
             <EpisodeDownload
               episode={e}

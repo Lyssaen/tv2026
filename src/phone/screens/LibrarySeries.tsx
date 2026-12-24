@@ -7,7 +7,7 @@ import type {
 } from '@shared/types/phoneApi'
 import { fmtSize, fmtTime } from '../lib/format'
 import { launch } from '../lib/launch'
-import type { Route } from '../lib/nav'
+import { nav, type Route } from '../lib/nav'
 import { usePageData } from '../lib/pageData'
 import { episodeCode, episodeName, libraryEpisodeRequest, pickEpisode } from '../lib/series'
 import { usePhone } from '../lib/store'
@@ -112,6 +112,9 @@ function Episodes({
               seen={e.watched}
               current={e === current}
               onPlay={() => void launch(libraryEpisodeRequest(series, i))}
+              onOtherScreen={() =>
+                nav.openSheet('target', { play: libraryEpisodeRequest(series, i) })
+              }
             />
           </Fragment>
         )

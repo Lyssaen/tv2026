@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import type { PhoneAudioTrack } from '@shared/types/phoneApi'
-import { IconPause, IconPlay, IconX } from '@renderer/components/ui/icons'
+import {
+  IconPause,
+  IconPlay,
+  IconVolume,
+  IconVolumeMute,
+  IconX
+} from '@renderer/components/ui/icons'
+import { cn } from '@renderer/components/ui/cn'
 import { Spinner } from '@renderer/components/ui/Spinner'
 import { fmtTime, nextLabel } from '../lib/format'
 import { continueOnTv, launch, openInVlc, phonePlayer, resumeOnOrigin } from '../lib/launch'
@@ -8,6 +15,7 @@ import { useNav } from '../lib/nav'
 import type { PhonePlayback } from '../lib/phonePlayer'
 import { payloadKey, phoneStore } from '../lib/store'
 import { onScreen } from '../lib/target'
+import { createVideoModes, type VideoModes } from '../lib/videoModes'
 import { Button, IconButton } from '../ui/Button'
 import { Frame } from '../ui/Frame'
 import { ScreenIcon } from '../ui/ScreenIcon'
@@ -20,6 +28,19 @@ export function PhonePlayer(): ReactElement {
   const playback = useSyncExternalStore(phonePlayer.subscribe, phonePlayer.get)
   const video = useRef<HTMLVideoElement>(null)
   useEffect(() => phonePlayer.attach(video.current!), [])
+  const [modes, setModes] = useState<VideoModes | null>(null)
+  useEffect(() => {
+    const created = createVideoModes(video.current!, document, () =>
+      phoneStore.set({ toast: 'L’image dans l’image n’est pas possible pour l’instant.' })
+    )
+    setModes(created)
+    return created.close
+  }, [])
+  // Arrêtée, il ne resterait qu'une fenêtre noire : la page dit pourquoi.
+  const phase = playback?.phase
+  useEffect(() => {
+    if (!phase || phase === 'stopped' || phase === 'error') modes?.leavePip()
+  }, [phase, modes])
 
   return (
     <Frame
@@ -44,7 +65,11 @@ export function PhonePlayer(): ReactElement {
         </div>
         {playback ? (
           <div className="flex min-w-0 flex-1 flex-col gap-5 px-5 pt-4 short:gap-3 short:pt-0">
-            <Controls playback={playback} onFullscreen={() => enterFullscreen(video.current!)} />
+            <Controls
+              playback={playback}
+              modes={modes}
+              onFullscreen={() => enterFullscreen(video.current!)}
+            />
           </div>
         ) : (
           <Empty>Rien ne joue sur ce téléphone. Choisis un film, une série ou une chaîne.</Empty>
@@ -80,9 +105,11 @@ function Overlay({ playback: { phase } }: { playback: PhonePlayback }): ReactEle
 
 function Controls({
   playback,
+  modes,
   onFullscreen
 }: {
   playback: PhonePlayback
+  modes: VideoModes | null
   onFullscreen: () => void
 }): ReactElement {
   const { phase, message, live, local, origin, request, audioTracks } = playback
@@ -108,6 +135,7 @@ function Controls({
         <Transport playback={playback} />
       )}
       {audioTracks.length > 1 && !idle && <AudioTracks playback={playback} />}
+      {modes && !idle && <Sound modes={modes} />}
       <div className="flex flex-col gap-2">
         {next && (
           <Button
@@ -143,6 +171,7 @@ function Controls({
             Ouvrir dans VLC
           </Button>
         </div>
+        {modes && !idle && <Elsewhere modes={modes} disabled={phase === 'preparing'} />}
       </div>
       {local && (
         <p className="text-center text-xs text-emerald-400">
@@ -150,6 +179,62 @@ function Controls({
         </p>
       )}
     </>
+  )
+}
+
+/** Le son, là où la page peut le régler ; un iPhone n'a que ses touches. */
+function Sound({ modes }: { modes: VideoModes }): ReactElement | null {
+  const { volume } = useSyncExternalStore(modes.subscribe, modes.get)
+  if (!volume) return null
+  const Speaker = volume.muted ? IconVolumeMute : IconVolume
+  return (
+    <div role="group" aria-label="Son" className="flex items-center gap-2">
+      <IconButton
+        label={volume.muted ? 'Remettre le son' : 'Couper le son'}
+        aria-pressed={volume.muted}
+        onClick={modes.toggleMute}
+      >
+        <Speaker size={20} />
+      </IconButton>
+      <Slider
+        label="Volume"
+        value={volume.level}
+        max={100}
+        valueText={(v) => `${v} %`}
+        onDrag={modes.setVolume}
+        onCommit={modes.setVolume}
+      />
+    </div>
+  )
+}
+
+/** Sortir la vidéo de la page, par ce que le navigateur propose vraiment. */
+function Elsewhere({
+  modes,
+  disabled
+}: {
+  modes: VideoModes
+  disabled: boolean
+}): ReactElement | null {
+  const { airplay, pip } = useSyncExternalStore(modes.subscribe, modes.get)
+  if (airplay === 'none' && pip === 'none') return null
+  const toggle = (label: string, mode: string, run: () => void): ReactElement | null =>
+    mode === 'none' ? null : (
+      <Button
+        tone="secondary"
+        className={cn('px-2!', mode === 'active' && 'text-emerald-400')}
+        aria-pressed={mode === 'active'}
+        disabled={disabled}
+        onClick={run}
+      >
+        {label}
+      </Button>
+    )
+  return (
+    <div className="grid auto-cols-fr grid-flow-col gap-2">
+      {toggle('AirPlay', airplay, modes.airplay)}
+      {toggle('Image dans l’image', pip, modes.pip)}
+    </div>
   )
 }
 
