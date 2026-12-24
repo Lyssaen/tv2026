@@ -26,11 +26,12 @@ import {
   libraryRepo,
   liveRepo,
   progressRepo,
+  recoRepo,
   seriesRepo,
   settingsRepo
 } from '../store'
 import { getVodInfo, refreshCatalog } from '../xtream/catalogService'
-import { refreshGuide, refreshLive, searchGuide } from '../xtream/liveService'
+import { getShortEpg, refreshGuide, refreshLive, searchGuide } from '../xtream/liveService'
 import { getSeriesInfo, refreshSeries } from '../xtream/seriesService'
 import { loadPhoneBundle } from './phoneBundle'
 import { remoteServer } from './RemoteServer'
@@ -92,6 +93,8 @@ export function wireRemoteServer(emit: EventEmitterFn): void {
     refreshLive: (sourceId) => refreshLive(true, sourceId),
     searchGuide: (query, limit, sourceIds) => searchGuide(query, limit, sourceIds),
     refreshGuide: (sourceId) => refreshGuide(sourceId),
+    forYou: (req, sourceIds) => recoRepo.forYou(req, sourceIds, Date.now()),
+    getShortEpg,
 
     listFavorites: favoritesRepo.listFavorites,
     addFavorite: favoritesRepo.addFavorite,

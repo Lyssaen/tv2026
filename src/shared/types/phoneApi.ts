@@ -7,6 +7,7 @@ import type { FavoriteKind } from './favorites'
 import type { LibraryKind, LibrarySource } from './library'
 import type { PlayerStatus } from './player'
 import type { ProgressKind } from './progress'
+import type { RecoKind } from './recommendations'
 
 /** Ce qu'on lit : sert à relancer le même titre. */
 export interface MediaPayload {
@@ -260,6 +261,34 @@ export interface GuideSearchResponse {
   truncated: boolean
   guideFetchedAt: number | null
   guideProgrammes: number
+}
+
+// --- Accueil et Direct (GET /api/for-you, /api/live/now) ---
+
+export interface ForYouItem {
+  kind: RecoKind
+  id: number
+  sourceId: string
+  title: string
+  image: string | null
+  reason: string
+}
+
+export interface ForYouResponse {
+  items: ForYouItem[]
+}
+
+/** Programme en cours d'une chaîne ; une chaîne sans programme est absente. */
+export interface LiveNowItem {
+  id: number
+  sourceId: string
+  title: string
+  startSecs: number
+  endSecs: number
+}
+
+export interface LiveNowResponse {
+  items: LiveNowItem[]
 }
 
 // --- Fiches (GET /api/movie, /api/series) ---

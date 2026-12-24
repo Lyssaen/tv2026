@@ -31,6 +31,7 @@ import {
   REMOTE_SERVER_MIN_PORT,
   resumeStart,
   type DownloadItem,
+  type EpgEntry,
   type EventEmitterFn,
   type FavoriteItem,
   type FavoriteKind,
@@ -42,6 +43,8 @@ import {
   type BrowseResponse,
   type FavoriteEntry,
   type FavoritesResponse,
+  type ForYouRequest,
+  type ForYouResponse,
   type GuideSearchResponse,
   type HlsStartResponse,
   type LibraryEpisode,
@@ -49,6 +52,7 @@ import {
   type LibraryOther,
   type LibraryResponse,
   type LibrarySeries,
+  type LiveNowResponse,
   type MediaLinkResponse,
   type MediaPayload,
   type MovieDetail,
@@ -66,6 +70,7 @@ import {
   type TvStatus,
   type PlayerStatus,
   type PlayRequest,
+  type RecoItem,
   type RemoteNavAction,
   type RemotePlaybackActivity,
   type RemoteServerStatus,
@@ -103,6 +108,7 @@ import { HlsTranscodeManager, needsTizenAudioTranscode, probeLocalMedia } from '
 import { loadTvOtaBundle, signTizenOtaBundle } from './tizenBundle'
 import { APPLE_TOUCH_ICON_180_PNG, PWA_ICON_512_PNG } from './iconPng'
 import { PHONE_CSP, type PhoneBundle } from './phoneBundle'
+import { createLiveNow, type ChannelRef } from './liveNow'
 import { proxyUpstreamMedia, safeUrlMediaFilename, serveLocalMediaFile } from './mediaStream'
 import { VodBufferManager } from './vodBuffer'
 import { renderMobileAppHtml, renderUnpairedHtml } from './mobileAppHtml'
@@ -114,6 +120,8 @@ const MAX_BODY_BYTES = 32 * 1024
 const SSE_HEARTBEAT_MS = 25_000
 const MAX_SSE_CLIENTS = 16
 const MAX_MEDIA_STREAMS = 8
+const FOR_YOU_LIMIT = 24
+const MAX_LIVE_NOW_CHANNELS = 20
 const PROXY_LOCK_GRACE_MS = 15_000
 const TIZEN_STOP_GRACE_MS = 4_000
 const TIZEN_STOP_PENDING_MS = 5_000
@@ -318,6 +326,8 @@ export interface RemoteServerDeps {
     sourceIds?: readonly string[]
   ) => Promise<GuideSearchResult>
   refreshGuide?: (sourceId?: string) => Promise<number>
+  forYou?: (req: ForYouRequest, sourceIds: string[]) => RecoItem[]
+  getShortEpg?: (streamId: number, limit: number, sourceId?: string) => Promise<EpgEntry[]>
 
   listFavorites: (kind: FavoriteKind) => FavoriteItem[]
   addFavorite: (req: {
@@ -565,6 +575,8 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 export class RemoteServer {
   private server: Server | null = null
   private deps: RemoteServerDeps | null = null
+  /** Partagé par tous les téléphones : la limite vaut pour le fournisseur. */
+  private liveNow: ReturnType<typeof createLiveNow> | null = null
   private tokenStore: PairingTokenStore
   private sseClients = new Set<ServerResponse>()
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
@@ -684,6 +696,7 @@ export class RemoteServer {
 
   attach(deps: RemoteServerDeps): void {
     this.deps = deps
+    this.liveNow = deps.getShortEpg ? createLiveNow(deps.getShortEpg) : null
   }
 
   /** Apply `AppSettings` (start, stop, or restart on port change). */
@@ -2503,6 +2516,49 @@ export class RemoteServer {
         page,
         pageSize
       } satisfies SearchResponse)
+      return
+    }
+
+    // GET /api/for-you?source=&kind=movie|series — « Pour toi », calculé sur le PC
+    if (method === 'GET' && path === '/api/for-you') {
+      const kind = url.searchParams.get('kind')
+      const request: ForYouRequest = { limit: FOR_YOU_LIMIT }
+      if (kind === 'movie' || kind === 'series') request.kind = kind
+      const sourceIds = resolveScopeIds(url.searchParams.get('source')) ?? [masterId]
+      const items = deps.forYou?.(request, sourceIds) ?? []
+      sendJson(res, 200, {
+        items: items.map((r) => ({
+          kind: r.kind,
+          id: r.itemId,
+          sourceId: r.sourceId,
+          title: displayName(r.name),
+          image: img(r.image),
+          reason: r.reason
+        }))
+      } satisfies ForYouResponse)
+      return
+    }
+
+    // GET /api/live/now?ch=<source>:<id>&ch=… — programme en cours des chaînes affichées
+    if (method === 'GET' && path === '/api/live/now') {
+      const raw = url.searchParams.getAll('ch')
+      if (raw.length > MAX_LIVE_NOW_CHANNELS) {
+        throw { status: 400, message: 'Trop de chaînes demandées.' } satisfies HttpError
+      }
+      // Seule une source connue peut atteindre le fournisseur.
+      const sources = new Set([masterId, ...connections.map((c) => c.id)])
+      const refs = raw.map((ref): ChannelRef => {
+        const cut = ref.lastIndexOf(':')
+        const sourceId = ref.slice(0, Math.max(cut, 0))
+        const digits = ref.slice(cut + 1)
+        const id = Number(digits)
+        if (!sources.has(sourceId) || !/^[1-9]\d*$/.test(digits) || !Number.isSafeInteger(id)) {
+          throw { status: 400, message: 'Référence de chaîne invalide.' } satisfies HttpError
+        }
+        return { id, sourceId }
+      })
+      const items = (await this.liveNow?.(refs)) ?? []
+      sendJson(res, 200, { items } satisfies LiveNowResponse)
       return
     }
 
