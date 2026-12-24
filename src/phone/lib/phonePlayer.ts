@@ -374,6 +374,11 @@ export function createPhonePlayer({ post, now }: PhonePlayerDeps) {
       await closing
     },
 
+    /** Attend que la position arrêtée soit enregistrée, avant de relire les données. */
+    async settled(): Promise<void> {
+      await closing
+    },
+
     /** Enregistre, arrête et oublie. */
     async stop(): Promise<void> {
       if (state) {

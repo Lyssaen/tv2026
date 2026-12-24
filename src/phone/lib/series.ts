@@ -28,7 +28,10 @@ export function pickEpisode<E extends { resumeSecs: number; watched: boolean }>(
 }): E | null {
   const { episodes } = season
   return (
-    episodes.find((e) => e.resumeSecs > 0) ?? episodes.find((e) => !e.watched) ?? episodes[0] ?? null
+    episodes.find((e) => e.resumeSecs > 0) ??
+    episodes.find((e) => !e.watched) ??
+    episodes[0] ??
+    null
   )
 }
 

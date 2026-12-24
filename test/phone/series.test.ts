@@ -126,7 +126,8 @@ describe('demandes de lecture', () => {
 })
 
 describe('reprises', () => {
-  const item = (over: Partial<ResumeItem>) => ({ title: 'T', positionSecs: 0, ...over }) as ResumeItem
+  const item = (over: Partial<ResumeItem>) =>
+    ({ title: 'T', positionSecs: 0, ...over }) as ResumeItem
 
   it('ouvre le film 7 de la source « b », pas celui de la principale', () => {
     expect(resumeRoute(item({ kind: 'movie', id: 7, sourceId: 'b' }))).toEqual({

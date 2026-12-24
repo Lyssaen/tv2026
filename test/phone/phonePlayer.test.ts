@@ -191,6 +191,22 @@ describe('lecteur du téléphone', () => {
     expect(halted).toBe(true)
   })
 
+  it('dit quand la dernière position est enregistrée, sans rien arrêter', async () => {
+    await player.start(film)
+    await flush()
+    let end!: () => void
+    post.mockImplementationOnce(() => new Promise<object>((done) => (end = () => done({}))))
+    video.at(20)
+    void player.stop()
+    let settled = false
+    void player.settled().then(() => (settled = true))
+    await flush()
+    expect(settled).toBe(false)
+    end()
+    await flush()
+    expect(settled).toBe(true)
+  })
+
   it('enregistre la position toutes les 15 s et à la fermeture, jamais avant 5 s ni en direct', async () => {
     await player.start({ ...film, startSecs: 0 })
     await flush()

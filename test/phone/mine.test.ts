@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import type { LibraryResponse, ResumeItem } from '@shared/types/phoneApi'
 import { libraryView, resumeCaption } from '@phone/lib/mine'
 
-const movie = (libraryId: number, title: string, source: 'download' | 'extra', addedAt: number) => ({
+const movie = (
+  libraryId: number,
+  title: string,
+  source: 'download' | 'extra',
+  addedAt: number
+) => ({
   libraryId,
   streamId: null,
   source,
