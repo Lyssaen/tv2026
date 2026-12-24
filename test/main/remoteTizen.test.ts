@@ -419,6 +419,31 @@ describe('tizen-app/ widget integrity & ES2017 packaging', () => {
     expect(() => validateTizenApp(tmp)).toThrow(/Chromium 94/)
   })
 
+  it('keeps long titles from overlapping their own lines, the badges or the player', () => {
+    const css = fs.readFileSync(path.join(tizenDir, 'css/app.css'), 'utf8')
+    const declared = (selector: string): string =>
+      [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+        .map((m) => m[2])
+        .join(';')
+
+    // Under 1.2, accents of the title font touch the descenders of the line above.
+    for (const sel of ['.hero-title', '.detail-title', '.osd-title', '.guide-title', '.poster-fb']) {
+      const lineHeight = /line-height:\s*([\d.]+)/.exec(declared(sel))?.[1]
+      expect(Number(lineHeight), sel).toBeGreaterThanOrEqual(1.2)
+    }
+    // File names have no spaces to wrap at.
+    for (const sel of ['.hero-title', '.detail-title', '.osd-title', '.guide-title', '.poster-title', '.poster-fb-title']) {
+      expect(declared(sel), sel).toContain('overflow-wrap: break-word')
+    }
+    for (const sel of ['.hero-title', '.osd-title', '.poster-title', '.poster-fb-title']) {
+      expect(declared(sel), sel).toMatch(/-webkit-line-clamp:\s*\d/)
+    }
+    // The page behind must not show through while the video opens.
+    expect(declared('body.player-active #appShell')).toContain('visibility: hidden')
+    expect(declared('body.player-active #detailOverlay')).toContain('visibility: hidden')
+  })
+
   it('supports standalone Xtream mode and automatic PC-offline fallback in tizen-app/js', async () => {
     const store = new Map<string, string>()
     const localStorage = {

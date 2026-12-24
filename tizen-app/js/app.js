@@ -510,7 +510,7 @@
     var imgSrc = safeImgUrl(item.image);
     return '<button type="button" class="poster-card focusable" data-kind="' + esc(kind) + '" data-id="' + esc(item.id) + '">' +
       '<div class="poster-img-wrap">' +
-        (imgSrc ? '<img src="' + esc(imgSrc) + '" alt="" data-hide-err="1" />' : '<div class="poster-fb">' + esc(item.title) + '</div>') +
+        (imgSrc ? '<img src="' + esc(imgSrc) + '" alt="" data-hide-err="1" />' : '<div class="poster-fb"><span class="poster-fb-title">' + esc(item.title) + '</span></div>') +
         (badge ? '<span class="tag-tl">' + esc(badge) + '</span>' : '') +
         (item.rating > 0 ? '<span class="tag-tr">★ ' + Number(item.rating).toFixed(1) + '</span>' : '') +
         (pct > 0 ? '<div class="prog-track"><div class="prog-fill" style="width:' + pct + '%"></div></div>' : '') +
