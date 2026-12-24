@@ -1,0 +1,31 @@
+/** Mise en forme partagée par les écrans. */
+
+/** Clé d'un titre : un id seul n'en est pas une. */
+export function titleKey(title: { kind: string; sourceId?: string; id: number | string }): string {
+  return `${title.kind}:${title.sourceId ?? ''}:${title.id}`
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+/** `38:05`, ou `01:02:03` à partir d'une heure. */
+export function fmtTime(secs: number): string {
+  const total = Math.max(0, Math.floor(secs || 0))
+  const h = Math.floor(total / 3600)
+  const rest = `${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`
+  return h > 0 ? `${pad(h)}:${rest}` : rest
+}
+
+/** `45 min`, `1h30`, ou rien si la durée est inconnue. */
+export function fmtDur(secs: number | null | undefined): string {
+  if (!secs || secs <= 0) return ''
+  const minutes = Math.round(secs / 60)
+  const h = Math.floor(minutes / 60)
+  return h > 0 ? `${h}h${pad(minutes % 60)}` : `${minutes} min`
+}
+
+/** `700 Mo`, `1,5 Go`, ou rien si la taille est inconnue. */
+export function fmtSize(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return ''
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1).replace('.', ',')} Go`
+  return `${Math.round(bytes / 1024 ** 2)} Mo`
+}
