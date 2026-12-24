@@ -27,6 +27,7 @@ import { scrubSecrets } from '../log/scrub'
 import { constantTimeEqual } from './auth'
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './ffmpegBinary'
 import { serveLocalMediaFile } from './mediaStream'
+import type { PhoneAudioTrack, PhoneVideoMode } from '@shared/index'
 
 const HLS_SEGMENT_SECS = 4
 const HLS_LIVE_SEGMENT_SECS = 2
@@ -36,13 +37,7 @@ const HLS_REAP_INTERVAL_MS = 15_000
 const FFPROBE_TIMEOUT_MS = 6_000
 const MEDIA_CSP = "default-src 'none'; sandbox"
 
-export interface HlsAudioTrack {
-  audioOrder: number
-  language: string | null
-  title: string | null
-  codec: string | null
-  channels: number | null
-}
+export type HlsAudioTrack = PhoneAudioTrack
 
 export interface LocalMediaProbe {
   durationSecs: number | null
@@ -50,7 +45,7 @@ export interface LocalMediaProbe {
   audioTracks: HlsAudioTrack[]
 }
 
-export type HlsVideoMode = 'copy-ts' | 'copy-fmp4' | 'transcode-h264'
+export type HlsVideoMode = PhoneVideoMode
 export type HlsClientTarget = 'safari' | 'tizen'
 
 export interface HlsStartInput {

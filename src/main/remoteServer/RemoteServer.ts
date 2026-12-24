@@ -39,7 +39,31 @@ import {
   type LibraryItem,
   type LiveCategory,
   type LiveStream,
+  type BrowseResponse,
+  type FavoriteEntry,
+  type FavoritesResponse,
+  type GuideSearchResponse,
+  type HlsStartResponse,
+  type LibraryEpisode,
+  type LibraryMovie,
+  type LibraryOther,
+  type LibraryResponse,
+  type LibrarySeries,
+  type MediaLinkResponse,
+  type MediaPayload,
+  type MovieDetail,
   type Page,
+  type PhoneConnection,
+  type PhoneState,
+  type RefreshState,
+  type RefreshTarget,
+  type ResumeItem,
+  type ResumeResponse,
+  type SearchLibraryHit,
+  type SearchResponse,
+  type SeriesDetail,
+  type TvPlayerState,
+  type TvStatus,
   type PlayerStatus,
   type PlayRequest,
   type RemoteNavAction,
@@ -100,9 +124,10 @@ const MEDIA_ACTIVITY_LIVE_GRACE_MS = 2_000
 const TV_BUSY_MSG =
   'La TV utilise déjà la connexion IPTV. Arrêtez la lecture sur la TV ou téléchargez le contenu (⬇) pour regarder à deux en même temps.'
 const TIZEN_BUSY_MSG =
-  'La TV Samsung utilise déjà cette connexion IPTV. Arrêtez la lecture sur la TV, téléchargez la vidéo (⬇) ou utilisez votre 2e source.'
+  'La TV utilise déjà cette connexion IPTV. Arrête la lecture sur la TV, télécharge la vidéo ou utilise ta deuxième source.'
 const TIZEN_HLS_BUSY_MSG =
-  'La TV Samsung utilise déjà la conversion vidéo du PC. Arrêtez la lecture sur la TV ou utilisez VLC pour les fichiers de la Bibliothèque.'
+  'La TV utilise déjà la conversion vidéo du PC. Arrête la lecture sur la TV, ou utilise VLC pour un fichier de la bibliothèque.'
+const TV_OFFLINE_MSG = 'La TV est hors ligne. Ouvre Zapp sur la TV, puis réessaie.'
 const VALID_NAV_ACTIONS = new Set<RemoteNavAction>([
   'up',
   'down',
@@ -144,31 +169,9 @@ export type TizenPlayerAction =
   | 'toggleLiveSync'
   | 'next'
 
-export interface TizenMediaPayload {
-  type: 'library' | 'movie' | 'episode' | 'live'
-  id: number
-  seriesId?: number
-  sourceId?: string
-}
-
-export interface TizenTvPlayerState {
-  active: boolean
-  state: 'idle' | 'playing' | 'paused'
-  title: string
-  live: boolean
-  local: boolean
-  positionSecs: number
-  durationSecs: number
-  audioTrack: string | null
-  subtitleTrack: string | null
-  payload?: TizenMediaPayload | null
-}
-
-export interface TizenTvStatus {
-  online: boolean
-  lastSeenAt: number | null
-  player: TizenTvPlayerState
-}
+export type TizenMediaPayload = MediaPayload
+export type TizenTvPlayerState = TvPlayerState
+export type TizenTvStatus = TvStatus
 
 export type TizenTvCommand =
   | {
@@ -194,24 +197,9 @@ const IDLE_TIZEN_PLAYER: TizenTvPlayerState = {
   subtitleTrack: null
 }
 
-export type RemoteRefreshTarget = 'all' | 'movie' | 'series' | 'live' | 'guide'
-
-export interface RemoteRefreshState {
-  running: boolean
-  target: RemoteRefreshTarget | null
-  step: string | null
-  summary: string | null
-  error: string | null
-  finishedAt: number | null
-}
-
-export interface RemoteConnectionInfo {
-  id: string
-  name: string
-  isMaster: boolean
-  includeInMix: boolean
-  maxConnections: number
-}
+export type RemoteRefreshTarget = RefreshTarget
+export type RemoteRefreshState = RefreshState
+export type RemoteConnectionInfo = PhoneConnection
 
 export interface RemoteServerDeps {
   platform: NodeJS.Platform
@@ -1798,7 +1786,7 @@ export class RemoteServer {
           live: deps.liveCounts(defaultIds).channels,
           library: deps.listLibrary().length
         }
-      })
+      } satisfies PhoneState)
       return
     }
 
@@ -1849,7 +1837,7 @@ export class RemoteServer {
           truncated: false,
           guideFetchedAt: null,
           guideProgrammes: 0
-        })
+        } satisfies GuideSearchResponse)
         return
       }
       const guideSourceIds = resolveScopeIds(url.searchParams.get('source'))
@@ -1876,7 +1864,7 @@ export class RemoteServer {
         truncated: result.truncated,
         guideFetchedAt: result.guideFetchedAt,
         guideProgrammes: result.guideProgrammes
-      })
+      } satisfies GuideSearchResponse)
       return
     }
 
@@ -1936,7 +1924,7 @@ export class RemoteServer {
       const progressMap = new Map<string, WatchProgress>()
       for (const p of deps.listProgress()) progressMap.set(`${p.kind}:${p.itemId}`, p)
 
-      const movies = items
+      const movies: LibraryMovie[] = items
         .filter((i) => i.kind === 'movie')
         .map((i) => {
           const p = i.streamId != null ? progressMap.get(`movie:${i.streamId}`) : undefined
@@ -1959,26 +1947,7 @@ export class RemoteServer {
         })
 
       // Group episodes by seriesId or seriesName
-      const seriesGroups = new Map<
-        string,
-        {
-          key: string
-          seriesId: number | null
-          title: string
-          image: string | null
-          totalSizeBytes: number
-          episodes: {
-            libraryId: number
-            streamId: number | null
-            season: number | null
-            episode: number | null
-            title: string
-            sizeBytes: number | null
-            resumeSecs: number
-            watched: boolean
-          }[]
-        }
-      >()
+      const seriesGroups = new Map<string, LibrarySeries>()
       for (const i of items.filter((x) => x.kind === 'episode')) {
         const key = i.seriesId != null ? `id:${i.seriesId}` : `name:${i.seriesName ?? i.title}`
         let g = seriesGroups.get(key)
@@ -1996,7 +1965,7 @@ export class RemoteServer {
         g.totalSizeBytes += i.sizeBytes ?? 0
         if (!g.image && i.image) g.image = img(i.image)
         const p = i.streamId != null ? progressMap.get(`series:${i.streamId}`) : undefined
-        g.episodes.push({
+        const episode: LibraryEpisode = {
           libraryId: i.id,
           streamId: i.streamId,
           season: i.season,
@@ -2005,7 +1974,8 @@ export class RemoteServer {
           sizeBytes: i.sizeBytes,
           resumeSecs: resumeStart(p ?? null) ?? 0,
           watched: Boolean(p?.watched)
-        })
+        }
+        g.episodes.push(episode)
       }
       for (const g of seriesGroups.values()) {
         g.episodes.sort(
@@ -2013,8 +1983,11 @@ export class RemoteServer {
         )
       }
 
-      const others = items
-        .filter((i) => i.kind === 'recording' || i.kind === 'file')
+      const others: LibraryOther[] = items
+        .filter(
+          (i): i is LibraryItem & { kind: LibraryOther['kind'] } =>
+            i.kind === 'recording' || i.kind === 'file'
+        )
         .map((i) => ({
           libraryId: i.id,
           kind: i.kind,
@@ -2030,42 +2003,38 @@ export class RemoteServer {
         movies,
         series: [...seriesGroups.values()],
         others
-      })
+      } satisfies LibraryResponse)
       return
     }
 
     // GET /api/resume — in-progress movies/episodes + smart "À suivre" next episode for recently finished episodes
     if (method === 'GET' && path === '/api/resume') {
-      const completed = new Set(deps.listCompletedMovieIds())
       const allProgress = deps.listProgress()
-      const watchedSeriesIds = new Set<number>()
-      const activeSeriesIds = new Set<number>()
-      const items: Array<{
-        kind: 'movie' | 'series' | 'live'
-        id: number
-        seriesId: number | null
-        title: string
-        image: string | null
-        positionSecs: number
-        durationSecs: number | null
-        local: boolean
-        nextUp?: boolean
-      }> = []
+      // Sans sourceId, une reprise est celle de la source principale.
+      const sourceOf = (p: WatchProgress): string | undefined =>
+        p.sourceId || deps.getMasterConnectionId?.()
+      const keyOf = (p: WatchProgress, id: number): string => `${sourceOf(p) ?? masterId}:${id}`
+      const watchedSeries = new Set<string>()
+      const activeSeries = new Set<string>()
+      const items: ResumeItem[] = []
 
       for (const p of allProgress) {
         if (p.kind === 'live' || (!p.watched && p.positionSecs > 0)) {
-          if (p.kind === 'series' && p.seriesId != null) activeSeriesIds.add(p.seriesId)
+          const sid = sourceOf(p)
+          if (p.kind === 'series' && p.seriesId != null) activeSeries.add(keyOf(p, p.seriesId))
           const isLocal =
             p.kind === 'movie'
-              ? completed.has(p.itemId)
+              ? deps.getCompletedDownloadPath(p.itemId, 'movie', sid) !== null
               : p.kind === 'series'
-                ? deps.getCompletedDownloadPath(p.itemId, 'series') !== null ||
+                ? deps.getCompletedDownloadPath(p.itemId, 'series', sid) !== null ||
                   deps.findLibraryByStream(p.itemId, 'episode') !== null
                 : false
           items.push({
             kind: p.kind,
             id: p.itemId,
             seriesId: p.seriesId,
+            sourceId: sid,
+            sourceName: childSourceName(sid),
             title: displayName(p.name),
             image: img(p.image),
             positionSecs: p.positionSecs,
@@ -2078,29 +2047,35 @@ export class RemoteServer {
 
       // Auto-suggest next episode ("À suivre") when the user finished the previous episode of a cached series.
       if (deps.getCachedSeriesInfo && items.length < 40) {
-        const watchedEpisodeIds = new Set(
-          allProgress.filter((p) => p.kind === 'series' && p.watched).map((p) => p.itemId)
+        const watchedEpisodes = new Set(
+          allProgress
+            .filter((p) => p.kind === 'series' && p.watched)
+            .map((p) => keyOf(p, p.itemId))
         )
         for (const p of allProgress) {
           if (items.length >= 40) break
           if (p.kind !== 'series' || !p.watched || p.seriesId == null) continue
-          if (activeSeriesIds.has(p.seriesId) || watchedSeriesIds.has(p.seriesId)) continue
-          watchedSeriesIds.add(p.seriesId)
-          const info = deps.getCachedSeriesInfo(p.seriesId)
+          const seriesKey = keyOf(p, p.seriesId)
+          if (activeSeries.has(seriesKey) || watchedSeries.has(seriesKey)) continue
+          watchedSeries.add(seriesKey)
+          const sid = sourceOf(p)
+          const info = deps.getCachedSeriesInfo(p.seriesId, sid)
           if (!info) continue
           const flat = info.seasons.flatMap((s) => s.episodes)
           const idx = flat.findIndex((e) => e.episodeId === p.itemId)
           if (idx < 0) continue
-          const next = flat.slice(idx + 1).find((e) => !watchedEpisodeIds.has(e.episodeId))
+          const next = flat.slice(idx + 1).find((e) => !watchedEpisodes.has(keyOf(p, e.episodeId)))
           if (!next) continue
           const pad = (n: number): string => String(n).padStart(2, '0')
           const isLocal =
-            deps.getCompletedDownloadPath(next.episodeId, 'series') !== null ||
+            deps.getCompletedDownloadPath(next.episodeId, 'series', sid) !== null ||
             deps.findLibraryByStream(next.episodeId, 'episode') !== null
           items.push({
             kind: 'series',
             id: next.episodeId,
             seriesId: p.seriesId,
+            sourceId: sid,
+            sourceName: childSourceName(sid),
             title: `${displayName(info.name)} S${pad(next.season)}E${pad(next.episodeNum)}`,
             image: img(next.image ?? info.cover ?? p.image),
             positionSecs: 0,
@@ -2110,13 +2085,13 @@ export class RemoteServer {
           })
         }
       }
-      sendJson(res, 200, { items })
+      sendJson(res, 200, { items } satisfies ResumeResponse)
       return
     }
 
     // GET /api/favorites
     if (method === 'GET' && path === '/api/favorites') {
-      const mapFav = (kind: FavoriteKind) =>
+      const mapFav = (kind: FavoriteKind): FavoriteEntry[] =>
         deps.listFavorites(kind).map((f) => ({
           kind,
           id: f.itemId,
@@ -2130,7 +2105,7 @@ export class RemoteServer {
         movies: mapFav('movie'),
         series: mapFav('series'),
         live: mapFav('live')
-      })
+      } satisfies FavoritesResponse)
       return
     }
 
@@ -2201,7 +2176,7 @@ export class RemoteServer {
             local: completed.has(m.streamId),
             lang: languageBadgeLabel({ audio: m.langAudio ?? null, subFr: Boolean(m.subFr) })
           }))
-        })
+        } satisfies BrowseResponse)
         return
       }
 
@@ -2273,7 +2248,7 @@ export class RemoteServer {
               lang: languageBadgeLabel({ audio: s.langAudio ?? null, subFr: Boolean(s.subFr) })
             }
           })
-        })
+        } satisfies BrowseResponse)
         return
       }
 
@@ -2318,7 +2293,7 @@ export class RemoteServer {
             image: img(c.icon),
             number: c.number
           }))
-        })
+        } satisfies BrowseResponse)
         return
       }
 
@@ -2357,7 +2332,7 @@ export class RemoteServer {
           scope,
           page,
           pageSize
-        })
+        } satisfies SearchResponse)
         return
       }
 
@@ -2456,7 +2431,7 @@ export class RemoteServer {
           : scope === 'all'
             ? matchedLib.slice(0, pageSize)
             : []
-      const library = librarySlice.map((i) => ({
+      const library: SearchLibraryHit[] = librarySlice.map((i) => ({
         libraryId: i.id,
         kind: i.kind,
         source: i.source,
@@ -2527,7 +2502,7 @@ export class RemoteServer {
         scope,
         page,
         pageSize
-      })
+      } satisfies SearchResponse)
       return
     }
 
@@ -2587,7 +2562,7 @@ export class RemoteServer {
         resumeSecs: resumeStart(prog) ?? 0,
         watched: Boolean(prog?.watched),
         favorite: isFav
-      })
+      } satisfies MovieDetail)
       return
     }
 
@@ -2653,7 +2628,7 @@ export class RemoteServer {
             }
           })
         }))
-      })
+      } satisfies SeriesDetail)
       return
     }
 
@@ -2663,10 +2638,7 @@ export class RemoteServer {
       const sourceId = cleanSourceId(body.sourceId)
       if (body.target === 'samsung') {
         if (!this.isTizenOnline()) {
-          throw {
-            status: 409,
-            message: 'TV Samsung hors ligne. Ouvrez l’application TV2026 sur votre TV Samsung.'
-          } satisfies HttpError
+          throw { status: 409, message: TV_OFFLINE_MSG } satisfies HttpError
         }
         const type = body.type
         const id = Number(body.id)
@@ -2829,7 +2801,10 @@ export class RemoteServer {
         : `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(streamUrl)}&x-success=${encodeURIComponent(origin + '/')}`
       const vlcAndroidUrl = `intent://${streamUrl.replace(/^https?:\/\//i, '')}#Intent;scheme=http;type=video/*;package=org.videolan.vlc;end`
 
-      let tizenMeta: Record<string, unknown> = {}
+      let tizenMeta: Pick<
+        MediaLinkResponse,
+        'resumeSecs' | 'needsAudioTranscode' | 'durationSecs' | 'videoCodec' | 'audioTracks'
+      > = {}
       if (isTizen) {
         let resumeSecs = 0
         if (type === 'movie') resumeSecs = resumeStart(deps.getProgress('movie', id, desc.sourceId)) ?? 0
@@ -2864,7 +2839,7 @@ export class RemoteServer {
         title: desc.title,
         local,
         ...tizenMeta
-      })
+      } satisfies MediaLinkResponse)
       return
     }
 
@@ -3018,12 +2993,12 @@ export class RemoteServer {
           ...session,
           durationSecs,
           playlistUrl: `${origin}${session.playlistPath}`
-        })
+        } satisfies HlsStartResponse)
       } catch (e) {
         onReleaseLock?.()
         throw {
           status: 502,
-          message: scrubSecrets((e as Error).message || 'Impossible de préparer la lecture Safari.')
+          message: scrubSecrets((e as Error).message || 'Impossible de préparer la lecture sur ce téléphone.')
         } satisfies HttpError
       }
       return
@@ -3141,10 +3116,7 @@ export class RemoteServer {
       const action = typeof body.action === 'string' ? body.action : ''
       if (body.target === 'samsung') {
         if (!this.isTizenOnline()) {
-          throw {
-            status: 409,
-            message: 'TV Samsung hors ligne. Ouvrez l’application TV2026 sur votre TV Samsung.'
-          } satisfies HttpError
+          throw { status: 409, message: TV_OFFLINE_MSG } satisfies HttpError
         }
         if (!VALID_TIZEN_PLAYER_ACTIONS.has(action as TizenPlayerAction)) {
           throw { status: 400, message: 'Action lecteur TV Samsung non prise en charge.' } satisfies HttpError
@@ -3179,10 +3151,7 @@ export class RemoteServer {
       }
       if (body.target === 'samsung') {
         if (!this.isTizenOnline()) {
-          throw {
-            status: 409,
-            message: 'TV Samsung hors ligne. Ouvrez l’application TV2026 sur votre TV Samsung.'
-          } satisfies HttpError
+          throw { status: 409, message: TV_OFFLINE_MSG } satisfies HttpError
         }
         this.enqueueTizenCommand({ type: 'nav', action })
         sendJson(res, 200, { ok: true, target: 'samsung' })
@@ -3206,10 +3175,7 @@ export class RemoteServer {
       if (!query) throw { status: 400, message: 'Requête vide.' } satisfies HttpError
       if (body.target === 'samsung') {
         if (!this.isTizenOnline()) {
-          throw {
-            status: 409,
-            message: 'TV Samsung hors ligne. Ouvrez l’application TV2026 sur votre TV Samsung.'
-          } satisfies HttpError
+          throw { status: 409, message: TV_OFFLINE_MSG } satisfies HttpError
         }
         this.enqueueTizenCommand({ type: 'search', query })
         sendJson(res, 200, { ok: true, target: 'samsung' })

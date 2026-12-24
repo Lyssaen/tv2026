@@ -2549,7 +2549,7 @@ describe('Samsung TV priority over phone VLC/Safari proxy on 1-connection IPTV',
       body: JSON.stringify({ type: 'movie', id: 99, sourceId: 'master' })
     })
     expect(blockedVlc.status).toBe(409)
-    expect(((await blockedVlc.json()) as { error: string }).error).toContain('TV Samsung')
+    expect(((await blockedVlc.json()) as { error: string }).error).toContain('La TV utilise déjà')
 
     //    - Phone /api/hls/start (Safari) on 'master' -> 409
     const blockedHls = await fetch(`${st.baseUrl}/api/hls/start`, {
