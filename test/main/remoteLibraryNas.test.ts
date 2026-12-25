@@ -3,6 +3,9 @@ import type { LibraryItem, PlayerStatus, SeriesInfo } from '@shared/index'
 import type { LibraryResponse } from '@shared/types/phoneApi'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
 
+// La CI n'installe pas le binaire d'Electron : l'importer pour de vrai y échoue.
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp', getAppPath: () => '/app' } }))
+
 const IDLE_PLAYER: PlayerStatus = {
   state: 'idle',
   positionSecs: 0,
