@@ -47,7 +47,7 @@ rien voir passer, un écran virtuel (paquet `xvfb`) :
 `test/e2e/phone.mjs` construit la page Zapp puis l'ouvre dans un navigateur masqué,
 contre un PC inventé (`test/e2e/phoneFixture.mjs`) : aucune fenêtre, aucun
 fournisseur. `PHONE_ONLY="recherche"` ne lance que les essais dont le nom contient
-ce texte. Pas lancé par la CI.
+ce texte. Lancé par la CI.
 
 ## Hors périmètre (tests d'intégration, à part)
 
