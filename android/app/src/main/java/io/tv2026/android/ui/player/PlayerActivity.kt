@@ -1,5 +1,7 @@
 package io.tv2026.android.ui.player
 
+import kotlinx.coroutines.flow.collectLatest
+import io.tv2026.android.core.data.memory
 import io.tv2026.android.core.player.isBluetoothOutput
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -40,7 +42,10 @@ import io.tv2026.android.core.player.VlcPlayerEngine
 import io.tv2026.android.ui.common.factory
 import io.tv2026.android.ui.theme.Tv2026Theme
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class PlayerViewModel(private val container: AppContainer, context: Context) : ViewModel() {
@@ -54,18 +59,22 @@ class PlayerViewModel(private val container: AppContainer, context: Context) : V
     val controller = PlaybackController(
         engine = engine,
         locks = container.connectionLocks,
-        progress = container.progress,
+        progress = container.playbackProgress,
         // A finished download plays from disk (offline, no provider connection).
         resolveUrl = { req ->
             val local = when (req.kind) {
                 PlayKind.MOVIE -> container.downloads.localFile(DownloadKind.MOVIE, req.id)
                 PlayKind.EPISODE -> container.downloads.localFile(DownloadKind.EPISODE, req.id)
-                PlayKind.LIVE -> null
+                PlayKind.LIVE, PlayKind.REPLAY -> null
             }
             local?.let { android.net.Uri.fromFile(it).toString() } ?: container.catalog.mediaUrl(req)
         },
         scope = viewModelScope,
         persistScope = container.appScope,
+        titles = container.titleChoices.memory { kind, id ->
+            if (kind == io.tv2026.android.core.db.CatalogKind.SERIES) container.database.catalogDao().seriesCopyIds(id)
+            else container.database.catalogDao().vodCopyIds(id)
+        },
     )
 
     /**
@@ -76,9 +85,16 @@ class PlayerViewModel(private val container: AppContainer, context: Context) : V
 
     init {
         viewModelScope.launch {
-            controller.state.map { it.request }.distinctUntilChanged().collect { req ->
+            // Latest only: a slow answer for the channel just left must not hold up, or land in,
+            // the banner of the one now playing.
+            controller.state.map { it.request }.distinctUntilChanged().collectLatest { req ->
+                if (req?.isLive == true) {
+                    runCatching { container.liveChannels.recordWatched(req.id) }
+                    onNow.value = null
+                    onNow.value = runCatching { container.catalog.shortEpg(req.id).firstOrNull()?.title }.getOrNull()
+                }
                 nextEpisode.value = null
-                val seriesId = req?.parentId?.takeIf { req.kind == PlayKind.EPISODE } ?: return@collect
+                val seriesId = req?.parentId?.takeIf { req.kind == PlayKind.EPISODE } ?: return@collectLatest
                 nextEpisode.value = runCatching {
                     val info = container.catalog.seriesInfo(seriesId)
                     info.episodeAfter(req.id)?.let(info::playRequest)
@@ -88,6 +104,57 @@ class PlayerViewModel(private val container: AppContainer, context: Context) : V
     }
 
     fun playNext() { nextEpisode.value?.let(controller::openNext) }
+
+    // ---- Live: zapping through the list the channel was opened from, "Récentes".
+
+    val zapper = io.tv2026.android.core.player.Zapper(viewModelScope, open = ::openChannel)
+    /** Whether Up/Down zap (a live channel opened from a list). */
+    val zapping = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** The channel the banner shows: the one being zapped to, else the one playing. */
+    val bannerChannel = zapper.target
+        .map { id -> id?.let { container.catalog.live(it) } }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    /** What is on now on the channel playing (provider's guide), for the banner. */
+    val onNow = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** The channel shown in the banner: what is on (local guide) and what follows. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val bannerGuide = bannerChannel
+        .mapLatest { ch ->
+            if (ch == null) return@mapLatest null to null
+            val now = System.currentTimeMillis() / 1000
+            runCatching { io.tv2026.android.core.epg.GuideLayout.nowAndNext(container.guideReader.row(ch, now - 6 * 3_600, now + 12 * 3_600), now) }
+                .getOrDefault(null to null)
+        }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null to null)
+    val favorites = container.liveChannels.favoriteIds
+        .map { it.toSet() }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptySet())
+
+    fun toggleFavorite(id: Long) { viewModelScope.launch { runCatching { container.liveChannels.toggleFavorite(id) } } }
+
+    fun startZapping(req: PlayRequest, list: io.tv2026.android.core.data.LiveList?) {
+        zapping.value = false
+        // At once, not after the lookups below: a zap waiting would open over [req].
+        zapper.stop()
+        if (!req.isLive) return
+        viewModelScope.launch {
+            // Opened from elsewhere (a reminder, "Ce soir"): its favourites, else its provider.
+            val l = list ?: io.tv2026.android.core.data.LiveList.around(
+                req.id, favorite = runCatching { container.liveChannels.favoriteIds.first().contains(req.id) }.getOrDefault(false),
+            )
+            val ids = runCatching { container.catalog.liveIds(l) }.getOrDefault(emptyList())
+            zapper.start(io.tv2026.android.core.player.ChannelRing(ids), req.id)
+            zapping.value = ids.size > 1
+        }
+    }
+
+    private fun openChannel(id: Long) {
+        viewModelScope.launch {
+            val ch = container.catalog.live(id) ?: return@launch
+            controller.open(PlayRequest(PlayKind.LIVE, id, "ts", ch.name, ch.number?.let { "Chaîne $it" }, image = ch.icon))
+        }
+    }
 
     /** Sound / picture sync for the current output (Bluetooth or not), in ms the sound is late. */
     val avOffsetMs = kotlinx.coroutines.flow.MutableStateFlow(0L)
@@ -163,11 +230,22 @@ class PlayerActivity : ComponentActivity() {
                     nextEpisode = next, onNext = vm::playNext,
                     avOffsetMs = vm.avOffsetMs.collectAsState().value, bluetooth = vm.bluetooth.collectAsState().value,
                     onAvOffset = vm::setAvOffset,
+                    zap = if (vm.zapping.collectAsState().value) LiveZap(
+                        channel = vm.bannerChannel.collectAsState().value,
+                        onNow = vm.onNow.collectAsState().value,
+                        guide = vm.bannerGuide.collectAsState().value,
+                        favorite = vm.bannerChannel.collectAsState().value?.streamId?.let { it in vm.favorites.collectAsState().value } ?: false,
+                        toggleFavorite = { vm.bannerChannel.value?.let { vm.toggleFavorite(it.streamId) } },
+                        hasPrevious = vm.zapper.hasPrevious.collectAsState().value,
+                        step = vm.zapper::step,
+                        previous = vm.zapper::previous,
+                    ) else null,
                 )
+                io.tv2026.android.ui.live.ReminderBanner()
                 }
             }
         }
-        if (savedInstanceState == null) intent.toPlayRequest()?.let(vm.controller::open) ?: finish()
+        if (savedInstanceState == null) intent.toPlayRequest()?.let { open(it, intent) } ?: finish()
         // Keep the auto-enter PiP flag in step with the playback state.
         if (hasPip) {
             lifecycleScope.launch {
@@ -181,7 +259,12 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.toPlayRequest()?.let(vm.controller::open)
+        intent.toPlayRequest()?.let { open(it, intent) }
+    }
+
+    private fun open(req: PlayRequest, intent: Intent) {
+        vm.controller.open(req)
+        vm.startZapping(req, intent.toLiveList())
     }
 
     /** PiP makes sense while something is (or is about to be) on screen. */
@@ -232,6 +315,10 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> c.seekBy(30_000)
             KeyEvent.KEYCODE_MEDIA_REWIND -> c.seekBy(-10_000)
             KeyEvent.KEYCODE_MEDIA_STOP -> finish()
+            // Remotes with channel keys: channel up = next in the list.
+            KeyEvent.KEYCODE_CHANNEL_UP -> if (vm.zapping.value) vm.zapper.step(+1) else return super.onKeyDown(keyCode, event)
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> if (vm.zapping.value) vm.zapper.step(-1) else return super.onKeyDown(keyCode, event)
+            KeyEvent.KEYCODE_LAST_CHANNEL -> if (vm.zapping.value) vm.zapper.previous() else return super.onKeyDown(keyCode, event)
             else -> return super.onKeyDown(keyCode, event)
         }
         return true
@@ -245,9 +332,26 @@ class PlayerActivity : ComponentActivity() {
         private const val X_SUBTITLE = "subtitle"
         private const val X_PARENT = "parent"
         private const val X_IMAGE = "image"
+        private const val X_REPLAY_START = "replay_start"
+        private const val X_START_TEXT = "start_text"
+        private const val X_DURATION = "duration_min"
+        private const val X_LIST = "list"
+        private const val X_LIST_PROVIDER = "list_provider"
+        private const val X_LIST_CATEGORY = "list_category"
+        private const val X_LIST_SPECIAL = "list_special"
+        private const val X_LIST_SEARCH = "list_search"
 
-        fun start(context: Context, req: PlayRequest) {
+        /** [list]: for a live channel, the list it was opened from (Up/Down zap through it). */
+        fun start(context: Context, req: PlayRequest, list: io.tv2026.android.core.data.LiveList? = null) {
             context.startActivity(
+                intent(context, req, list)
+                    // From another device (Sur la TV): started by the app, not a screen.
+                    .apply { if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+            )
+        }
+
+        /** The intent playing [req] (also for a reminder's notification). */
+        fun intent(context: Context, req: PlayRequest, list: io.tv2026.android.core.data.LiveList? = null): Intent =
                 Intent(context, PlayerActivity::class.java)
                     .putExtra(X_KIND, req.kind.name)
                     .putExtra(X_ID, req.id)
@@ -256,8 +360,26 @@ class PlayerActivity : ComponentActivity() {
                     .putExtra(X_SUBTITLE, req.subtitle)
                     .putExtra(X_PARENT, req.parentId ?: -1L)
                     .putExtra(X_IMAGE, req.image)
-                    // From another device (Sur la TV): started by the app, not a screen.
-                    .apply { if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+                    .putExtra(X_REPLAY_START, req.replayStart ?: -1L)
+                    .putExtra(X_START_TEXT, req.startText)
+                    .putExtra(X_DURATION, req.durationMin ?: -1)
+                    .apply {
+                        if (list != null) {
+                            putExtra(X_LIST, true)
+                            putExtra(X_LIST_PROVIDER, list.provider ?: -1)
+                            putExtra(X_LIST_CATEGORY, list.category)
+                            putExtra(X_LIST_SPECIAL, list.special?.name)
+                            putExtra(X_LIST_SEARCH, list.search)
+                        }
+                    }
+
+        private fun Intent.toLiveList(): io.tv2026.android.core.data.LiveList? {
+            if (!getBooleanExtra(X_LIST, false)) return null
+            return io.tv2026.android.core.data.LiveList(
+                provider = getIntExtra(X_LIST_PROVIDER, -1).takeIf { it >= 0 },
+                category = getStringExtra(X_LIST_CATEGORY),
+                special = getStringExtra(X_LIST_SPECIAL)?.let { runCatching { io.tv2026.android.core.data.LiveSpecial.valueOf(it) }.getOrNull() },
+                search = getStringExtra(X_LIST_SEARCH) ?: "",
             )
         }
 
@@ -268,6 +390,9 @@ class PlayerActivity : ComponentActivity() {
                 kind, id, getStringExtra(X_EXT) ?: "", getStringExtra(X_TITLE) ?: "", getStringExtra(X_SUBTITLE),
                 parentId = getLongExtra(X_PARENT, -1).takeIf { it >= 0 },
                 image = getStringExtra(X_IMAGE),
+                replayStart = getLongExtra(X_REPLAY_START, -1).takeIf { it >= 0 },
+                startText = getStringExtra(X_START_TEXT),
+                durationMin = getIntExtra(X_DURATION, -1).takeIf { it > 0 },
             )
         }
     }

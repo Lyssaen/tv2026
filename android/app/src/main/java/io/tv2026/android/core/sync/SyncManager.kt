@@ -57,6 +57,7 @@ class SyncManager(
     private val tmdbKey: TmdbKeyStore,
     private val updater: () -> CatalogUpdater,
     private val myList: () -> io.tv2026.android.core.data.MyList,
+    private val titleChoices: () -> io.tv2026.android.core.data.TitleChoices,
     /** A Wi-Fi or Ethernet network is up: sync never runs over mobile data. */
     private val localNetwork: StateFlow<Boolean>,
 ) {
@@ -94,6 +95,20 @@ class SyncManager(
                 all = { database.myListDao().all() },
                 put = { kind, id, title, image, at -> myList().put(kind, id, title, image, at) },
                 delete = { kind, id -> database.myListDao().delete(kind, id) },
+                ids = ids,
+            ),
+            io.tv2026.android.core.reminder.ReminderSource(database.reminderDao(), ids),
+            TitleChoiceSource(
+                all = { database.titleChoiceDao().all() },
+                // Through the repository: one change at a time with the player's own.
+                put = { titleChoices().synced(it) },
+                delete = { kind, id -> titleChoices().removed(kind, id) },
+                ids = ids,
+            ),
+            LiveFavSource(
+                all = { database.liveDao().favorites() },
+                put = { id, pos, at -> database.liveDao().upsertFavorites(listOf(io.tv2026.android.core.data.LiveFavoriteEntity(id, pos, at))) },
+                delete = { database.liveDao().deleteFavorite(it) },
                 ids = ids,
             ),
         ),
@@ -143,8 +158,9 @@ class SyncManager(
     @Volatile private var lastScanAt = 0L
 
     init {
-        // Local changes: positions and "Vu" (Room), providers and settings (their flows).
-        database.invalidationTracker.addObserver(object : InvalidationTracker.Observer(arrayOf("progress", "watched", "my_list")) {
+        // Local changes: positions, "Vu", "Ma liste", favourite channels, reminders (Room);
+        // providers and settings (their flows).
+        database.invalidationTracker.addObserver(object : InvalidationTracker.Observer(CHANGE_TABLES) {
             override fun onInvalidated(tables: Set<String>) = requestScan(slow = true)
         })
         scope.launch {
@@ -395,3 +411,6 @@ class SyncManager(
         const val MAX_PAIR_TRIES = 3
     }
 }
+
+/** Room tables whose changes are sent at once (the others: their own flows, or the 5-minute check). */
+internal val CHANGE_TABLES = arrayOf("progress", "watched", "my_list", "live_favorites", "reminders", "title_choices")

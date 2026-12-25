@@ -31,45 +31,9 @@ abstract class CatalogDao(private val db: RoomDatabase) {
      * SQLite's fast truncate) made the write ~3.5x slower. Run inside the transaction, so a
      * failure restores the old rows and indexes. The SQL is Room's own, from sqlite_master.
      */
-    /** Binds one row's values in column order. */
-    protected class RowBinder(private val st: androidx.sqlite.db.SupportSQLiteStatement) {
-        private var i = 1
-        fun reset() { i = 1; st.clearBindings() }
-        fun long(v: Long?) { if (v == null) st.bindNull(i) else st.bindLong(i, v); i++ }
-        fun double(v: Double?) { if (v == null) st.bindNull(i) else st.bindDouble(i, v); i++ }
-        fun text(v: String?) { if (v == null) st.bindNull(i) else st.bindString(i, v); i++ }
-        fun bool(v: Boolean) = long(if (v) 1L else 0L)
-    }
-
-    /**
-     * INSERT OR REPLACE many rows per statement (as many as fit in 999 parameters). Same rows,
-     * same order, same conflict rule as Room's @Insert, but the Android framework's per-
-     * statement work (connection, statement cache, …) happens once per ~50 rows instead of
-     * once per row — that work, not SQLite, was most of a 200k-row insert on a TV box.
-     */
-    protected fun <T> insertMany(table: String, columns: List<String>, rows: List<T>, bind: RowBinder.(T) -> Unit) {
-        val w = db.openHelper.writableDatabase
-        val per = (999 / columns.size).coerceAtLeast(1)
-        val one = columns.joinToString(",", "(", ")") { "?" }
-        fun compile(k: Int) = w.compileStatement(
-            "INSERT OR REPLACE INTO `$table` (${columns.joinToString(",") { "`$it`" }}) VALUES " + List(k) { one }.joinToString(","),
-        )
-        var full: androidx.sqlite.db.SupportSQLiteStatement? = null
-        try {
-            var start = 0
-            while (start < rows.size) {
-                val k = minOf(per, rows.size - start)
-                val st = if (k == per) full ?: compile(per).also { full = it } else compile(k)
-                val b = RowBinder(st).apply { reset() }
-                for (r in start until start + k) b.bind(rows[r])
-                st.executeInsert()
-                if (st !== full) st.close()
-                start += k
-            }
-        } finally {
-            full?.close()
-        }
-    }
+    /** See [insertMany] (BulkInsert.kt). */
+    protected fun <T> insertMany(table: String, columns: List<String>, rows: List<T>, bind: RowBinder.(T) -> Unit) =
+        db.openHelper.writableDatabase.insertMany(table, columns, rows, bind)
 
     protected suspend fun withoutIndexes(table: String, block: suspend () -> Unit) {
         val w = db.openHelper.writableDatabase
@@ -121,6 +85,10 @@ abstract class CatalogDao(private val db: RoomDatabase) {
     /** All copies of a title: the preferred one, then best first (the [main] provider's on a tie). */
     @Query("SELECT * FROM vod_streams WHERE group_key = (SELECT group_key FROM vod_streams WHERE stream_id = :id) AND group_key != '' ORDER BY is_primary DESC, version_rank DESC, (stream_id >> 40) = :main DESC, stream_id")
     abstract fun vodVersions(id: Long, main: Int): Flow<List<VodStreamEntity>>
+
+    /** Ids of all copies of the film [id] (itself included, even ungrouped). */
+    @Query("SELECT stream_id FROM vod_streams WHERE stream_id = :id OR (group_key != '' AND group_key = (SELECT group_key FROM vod_streams WHERE stream_id = :id))")
+    abstract suspend fun vodCopyIds(id: Long): List<Long>
 
     @Query("SELECT stream_id AS id, name, year, category_id, tmdb_id FROM vod_streams")
     abstract suspend fun vodGroupingRows(): List<GroupingRow>
@@ -211,8 +179,16 @@ abstract class CatalogDao(private val db: RoomDatabase) {
 
     // ------------------------------------------------------------ live
 
-    @RawQuery(observedEntities = [LiveStreamEntity::class])
+    @RawQuery(observedEntities = [LiveStreamEntity::class, io.tv2026.android.core.data.LiveFavoriteEntity::class, io.tv2026.android.core.data.LiveRecentEntity::class])
     abstract fun livePaging(query: SupportSQLiteQuery): PagingSource<Int, LiveStreamEntity>
+
+    /** A [LiveQuery] list whole (the guide grid's rows), followed. */
+    @RawQuery(observedEntities = [LiveStreamEntity::class, io.tv2026.android.core.data.LiveFavoriteEntity::class, io.tv2026.android.core.data.LiveRecentEntity::class])
+    abstract fun liveRows(query: SupportSQLiteQuery): Flow<List<LiveStreamEntity>>
+
+    /** The ids of a [LiveQuery] list (built with idsOnly), for zapping. */
+    @RawQuery
+    abstract suspend fun liveIds(query: SupportSQLiteQuery): List<Long>
 
     @Query("SELECT * FROM live_streams WHERE stream_id = :id")
     abstract suspend fun live(id: Long): LiveStreamEntity?
@@ -255,7 +231,39 @@ abstract class CatalogDao(private val db: RoomDatabase) {
         // Its "Ma liste" entries (unplayable now) and the new-episode checks of titles gone.
         deleteMyListRange(ProviderIds.first(provider), ProviderIds.last(provider))
         deleteOrphanNewEpisodes()
+        deleteLiveFavoritesRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        deleteRemindersRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        deleteLiveRecentRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        deleteGuide(provider)
+        deleteGuideStaging(provider)
     }
+
+    @Query("DELETE FROM epg_programmes WHERE provider = :provider")
+    protected abstract suspend fun deleteGuide(provider: Int)
+
+    /** An import cut short (or under way) for it. */
+    @Query("DELETE FROM epg_staging WHERE provider = :provider")
+    protected abstract suspend fun deleteGuideStaging(provider: Int)
+
+    /** A provider's channels' guide ids (trimmed), for the guide import. */
+    @Query("SELECT DISTINCT TRIM(epg_channel_id) FROM live_streams WHERE stream_id BETWEEN :first AND :last AND epg_channel_id IS NOT NULL AND TRIM(epg_channel_id) <> ''")
+    abstract suspend fun epgChannelIds(first: Long, last: Long): List<String>
+
+    /** A provider's channels under these guide ids (several channels may share one). */
+    @Query("SELECT * FROM live_streams WHERE stream_id BETWEEN :first AND :last AND TRIM(epg_channel_id) IN (:ids) ORDER BY position")
+    abstract suspend fun liveByGuideIds(first: Long, last: Long, ids: List<String>): List<LiveStreamEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM live_streams WHERE stream_id BETWEEN :first AND :last AND has_archive = 1)")
+    abstract suspend fun hasReplay(first: Long, last: Long): Boolean
+
+    @Query("DELETE FROM live_favorites WHERE stream_id BETWEEN :first AND :last")
+    protected abstract suspend fun deleteLiveFavoritesRange(first: Long, last: Long)
+
+    @Query("DELETE FROM reminders WHERE stream_id BETWEEN :first AND :last")
+    protected abstract suspend fun deleteRemindersRange(first: Long, last: Long)
+
+    @Query("DELETE FROM live_recent WHERE stream_id BETWEEN :first AND :last")
+    protected abstract suspend fun deleteLiveRecentRange(first: Long, last: Long)
 
     @Query("DELETE FROM my_list WHERE id BETWEEN :first AND :last")
     protected abstract suspend fun deleteMyListRange(first: Long, last: Long)

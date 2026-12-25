@@ -94,8 +94,10 @@ class SyncEngine(
             val source = byType[r.type] ?: continue
             val held = dao.get(r.type, r.key)
             if (held != null && !r.newerThan(held.record())) continue
-            val ok = runCatching { source.apply(r.key, r.value) }.getOrDefault(false)
-            put(r, pending = !ok)
+            val applied = runCatching { source.apply(r.key, r.value) }
+            // Unreadable (cut JSON, impossible values): never applicable, so not kept waiting.
+            if (applied.exceptionOrNull() is IllegalArgumentException) continue
+            put(r, pending = !applied.getOrDefault(false))
             changed = true
             if (r.type == SyncTypes.PROVIDER) providers = true
         }
@@ -136,4 +138,20 @@ object SyncTypes {
     const val PROGRESS = "progress"
     const val WATCHED = "watched"
     const val MY_LIST = "mylist"
+    const val LIVE_FAVORITE = "livefav"
+    const val REMINDER = "reminder"
+    const val TITLE_CHOICE = "titlechoice"
+
+    /** Every kind synced (a test checks none is left out). */
+    val ALL: List<String> = listOf(PROVIDER, SETTING, PROGRESS, WATCHED, MY_LIST, LIVE_FAVORITE, REMINDER, TITLE_CHOICE)
+
+    /** The kinds this version syncs, as kept by [SyncPrefs]. */
+    fun signature(): String = ALL.sorted().joinToString(",")
+
+    /**
+     * A kind synced now that wasn't when [stored] was kept: what the others sent before was
+     * skipped here (unknown then), so they are asked for everything again.
+     */
+    fun resendNeeded(stored: String?): Boolean =
+        stored == null || !stored.split(',').toSet().containsAll(ALL)
 }

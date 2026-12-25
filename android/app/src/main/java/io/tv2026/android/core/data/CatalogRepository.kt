@@ -63,6 +63,11 @@ class CatalogRepository(
         if (providerStore.credentials(p) != null) write()
     }
 
+    /** The same for a provider's other data (its guide): false when it was removed meanwhile. */
+    suspend fun writeIfKept(p: Int, write: suspend () -> Unit): Boolean = writes.withLock {
+        (providerStore.credentials(p) != null).also { if (it) write() }
+    }
+
     private val _providers = MutableStateFlow(providerStore.list())
     val providers: StateFlow<List<ProviderInfo>> = _providers.asStateFlow()
 
@@ -111,6 +116,8 @@ class CatalogRepository(
             writes.withLock { dao.deleteProvider(id) }
             regroup(force = true)
         }
+        // Again once its rows are gone: what follows the providers reads the catalogue as it is now.
+        changed()
     }
 
     /** Equally good copies of a title: this provider's is preferred. */
@@ -334,13 +341,46 @@ class CatalogRepository(
         }.flow
 
     /** Channels of [provider] (null: all providers). */
-    fun livePager(categoryId: String?, search: String, provider: Int? = null): Flow<PagingData<LiveStreamEntity>> =
-        Pager(PAGING) {
-            dao.livePaging(CatalogQuery.build("live_streams", categoryId, search, SortOrder.PROVIDER, "position",
-                idRange = provider?.let { Triple("stream_id", ProviderIds.first(it), ProviderIds.last(it)) }))
-        }.flow
+    fun livePager(list: LiveList): Flow<PagingData<LiveStreamEntity>> =
+        Pager(PAGING) { dao.livePaging(io.tv2026.android.core.db.LiveQuery.build(list)) }.flow
+
+    /** The same list's channel ids, in order (the player zaps through them). */
+    private val replay = io.tv2026.android.core.epg.ReplayResolver(
+        table = { id -> clientFor(id).getFullEpg(ProviderIds.remote(id)) },
+        timezone = { p -> client(p).getAccountInfo().serverTimezone },
+    )
+
+    /** The catch-up of a guide programme of [ch], ready for the player. */
+    suspend fun replayRequest(ch: LiveStreamEntity, p: io.tv2026.android.core.epg.EpgProgrammeEntity): PlayRequest {
+        val text = replay.startText(ch.streamId, ProviderIds.provider(ch.streamId), p.start)
+        val minutes = ((p.stop - p.start + 59) / 60).toInt()
+        val day = io.tv2026.android.core.epg.GuideLayout.dayLabel(p.start, System.currentTimeMillis() / 1000)
+        val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(p.start * 1000))
+        return PlayRequest(
+            PlayKind.REPLAY, ch.streamId, "ts", p.title, "${ch.name} · $day $time", image = ch.icon,
+            replayStart = p.start, startText = text, durationMin = minutes,
+        )
+    }
+
+    /** A provider's channels by guide id (the first in list order when several share one). */
+    suspend fun channelsForGuide(provider: Int, ids: List<String>): Map<String, LiveStreamEntity> =
+        if (ids.isEmpty()) emptyMap()
+        else dao.liveByGuideIds(ProviderIds.first(provider), ProviderIds.last(provider), ids.take(900))
+            .groupBy { it.epgChannelId!!.trim() }.mapValues { it.value.first() }
+
+    fun liveRows(list: LiveList): Flow<List<LiveStreamEntity>> = dao.liveRows(io.tv2026.android.core.db.LiveQuery.build(list, idsOnly = false))
+
+    suspend fun liveIds(list: LiveList): List<Long> = dao.liveIds(io.tv2026.android.core.db.LiveQuery.build(list, idsOnly = true))
 
     suspend fun vod(id: Long): VodStreamEntity? = dao.vod(id)
+    suspend fun live(id: Long): LiveStreamEntity? = dao.live(id)
+
+    /** A provider's channels' guide ids, and whether any has replay (see GuideRefresher). */
+    suspend fun guideChannels(p: Int): Pair<Set<String>, Boolean> =
+        dao.epgChannelIds(ProviderIds.first(p), ProviderIds.last(p)).toSet() to dao.hasReplay(ProviderIds.first(p), ProviderIds.last(p))
+
+    /** The provider's XMLTV guide, streamed (blocking). */
+    fun openGuide(p: Int): java.io.InputStream = client(p).openXmltv()
     suspend fun vodInfo(id: Long): VodInfo =
         clientFor(id).getVodInfo(ProviderIds.remote(id)).copy(streamId = id)
 
@@ -374,6 +414,9 @@ class CatalogRepository(
             PlayKind.MOVIE -> c.buildMovieUrl(id, req.ext)
             PlayKind.EPISODE -> c.buildEpisodeUrl(id, req.ext)
             PlayKind.LIVE -> c.buildLiveUrl(id, req.ext.ifBlank { "ts" })
+            PlayKind.REPLAY -> c.buildTimeshiftUrl(
+                id, req.startText ?: throw IllegalArgumentException("replay without start"), (req.durationMin ?: 60).toDouble(),
+            )
         }
     }
 

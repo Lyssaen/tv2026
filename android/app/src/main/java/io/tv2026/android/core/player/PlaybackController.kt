@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-enum class PlayKind { MOVIE, EPISODE, LIVE }
+enum class PlayKind { MOVIE, EPISODE, LIVE, REPLAY }
 
 /** What to play. Carries ids only: the credentialed URL is built at open time, never passed around. */
 data class PlayRequest(
@@ -30,6 +30,10 @@ data class PlayRequest(
     val parentId: Long? = null,
     /** Poster / cover for "Continuer à regarder". */
     val image: String? = null,
+    /** REPLAY: the programme's start (epoch s), its provider-local start text, its length. */
+    val replayStart: Long? = null,
+    val startText: String? = null,
+    val durationMin: Int? = null,
 ) {
     val isLive: Boolean get() = kind == PlayKind.LIVE
 }
@@ -74,6 +78,8 @@ class PlaybackController(
     private val scope: CoroutineScope,
     /** Outlives [scope] so the final progress save survives the screen closing. */
     private val persistScope: CoroutineScope = scope,
+    /** What each film / series was watched with (version, subtitles, audio). */
+    private val titles: TitleMemory? = null,
 ) {
     private val internal = MutableStateFlow(PlaybackUi())
     val state: StateFlow<PlaybackUi> =
@@ -89,6 +95,26 @@ class PlaybackController(
     private var saveJob: Job? = null
     private var lastPositionMs = 0L
     private var lastDurationMs = 0L
+    /** The title's languages, put back once per opening (the file's tracks are listed late). */
+    private var remembered: Remembered? = null
+    private var subtitleApplied = false
+    private var audioApplied = false
+    /** Tracks picked by hand in this video: kept through a reload or reconnect (same file, same ids). */
+    private var handSubtitle: HandPick? = null
+    private var handAudio: HandPick? = null
+
+    /**
+     * A track picked by hand. Its [id] holds for the engine it was picked on; after a switch
+     * of engine ([stale]: VLC and ExoPlayer number tracks differently) it is found again by
+     * its [name], the same on both.
+     */
+    private class HandPick(val id: Int, val name: String?, val stale: Boolean = false) {
+        fun on(tracks: List<Track>): Int? = when {
+            id < 0 -> -1
+            !stale -> id
+            else -> tracks.firstOrNull { it.name == name }?.id
+        }
+    }
 
     fun open(req: PlayRequest) = open(req, nextEpisode = false)
 
@@ -108,10 +134,13 @@ class PlaybackController(
                 val network = url.startsWith("http://", true) || url.startsWith("https://", true)
                 if (network) token = locks.forMedia(req.id).also { lock = it }.acquire(LockHolder.PLAYBACK)
                 internal.update { it.copy(phase = Phase.STARTING) }
+                remembered = titles?.let { t -> runCatching { t.played(req); t.choice(req) }.getOrNull() }
+                handSubtitle = null; handAudio = null
                 val resumeMs = if (req.isLive) 0L else progress.get(req) ?: 0L
                 lastPositionMs = resumeMs
                 val src = MediaSource(url, isLive = req.isLive, isNetwork = network)
                 source = src
+                subtitleApplied = false; audioApplied = false
                 engine.open(src, resumeMs)
                 internal.update { it.copy(resumedFromMs = resumeMs) }
                 watch(req)
@@ -163,6 +192,10 @@ class PlaybackController(
         val req = internal.value.request ?: return
         if (internal.value.phase == Phase.ENDED || internal.value.phase == Phase.FAILED) { retry(); return }
         val pos = maxOf(lastPositionMs, engine.snapshot.value.positionMs)
+        subtitleApplied = false; audioApplied = false
+        // The other engine's track numbers mean nothing here.
+        handSubtitle = handSubtitle?.let { HandPick(it.id, it.name, stale = true) }
+        handAudio = handAudio?.let { HandPick(it.id, it.name, stale = true) }
         engine.open(src, if (req.isLive) 0 else pos)
         internal.update { it.copy(phase = Phase.STARTING, resumedFromMs = 0) }
     }
@@ -198,6 +231,7 @@ class PlaybackController(
             engine.snapshot.collect { s ->
                 if (s.positionMs > 0) lastPositionMs = s.positionMs
                 if (s.durationMs > 0) lastDurationMs = s.durationMs
+                applyRemembered(s)
                 when (s.state) {
                     EngineState.PLAYING -> internal.update {
                         if (it.phase != Phase.ACTIVE) it.copy(phase = Phase.ACTIVE, message = null) else it
@@ -221,6 +255,49 @@ class PlaybackController(
         }
     }
 
+    /** The title's subtitles / audio, once each list of tracks is known (not recorded again). */
+    private fun applyRemembered(s: EngineSnapshot) {
+        if (remembered == null && handSubtitle == null && handAudio == null) return
+        if (s.state != EngineState.PLAYING) return
+        val apply = TitleTracks.apply(s, remembered)
+        if (!subtitleApplied && s.subtitleTracks.isNotEmpty()) {
+            subtitleApplied = true
+            val id = handSubtitle?.on(s.subtitleTracks)
+            handSubtitle = id?.let { HandPick(it, handSubtitle?.name) }
+            (id ?: apply.subtitle)?.let(engine::selectSubtitle)
+        }
+        if (!audioApplied && s.audioTracks.isNotEmpty()) {
+            audioApplied = true
+            val id = handAudio?.on(s.audioTracks)?.takeIf { it >= 0 }
+            handAudio = id?.let { HandPick(it, handAudio?.name) }
+            (id ?: apply.audio)?.let(engine::selectAudio)
+        }
+    }
+
+    /** Subtitles picked in the player: selected, and remembered for the title (by language). */
+    fun chooseSubtitle(trackId: Int) {
+        engine.selectSubtitle(trackId)
+        handSubtitle = HandPick(trackId, engine.snapshot.value.subtitleTracks.firstOrNull { it.id == trackId }?.name)
+        val lang = if (trackId < 0) TrackChoice.OFF
+        else engine.snapshot.value.subtitleTracks.firstOrNull { it.id == trackId }?.let(TrackChoice::remember) ?: return
+        remember(subtitle = lang)
+    }
+
+    /** Audio picked in the player: selected, and remembered for the title (by language). */
+    fun chooseAudio(trackId: Int) {
+        engine.selectAudio(trackId)
+        handAudio = HandPick(trackId, engine.snapshot.value.audioTracks.firstOrNull { it.id == trackId }?.name)
+        val lang = engine.snapshot.value.audioTracks.firstOrNull { it.id == trackId }?.let(TrackChoice::remember) ?: return
+        remember(audio = lang)
+    }
+
+    private fun remember(subtitle: String? = null, audio: String? = null) {
+        val req = internal.value.request ?: return
+        val t = titles ?: return
+        remembered = (remembered ?: Remembered(null, null)).let { it.copy(subtitle = subtitle ?: it.subtitle, audio = audio ?: it.audio) }
+        persistScope.launch { runCatching { t.chose(req, subtitle, audio) } }
+    }
+
     private fun reconnect(req: PlayRequest) {
         val src = source ?: return
         // The snapshot can repeat ERROR/ENDED while other fields change: one attempt at a time.
@@ -234,6 +311,7 @@ class PlaybackController(
         scope.launch {
             delay(RECONNECT_DELAY_MS * attempt)
             if (internal.value.phase != Phase.RECONNECTING || source !== src) return@launch
+            subtitleApplied = false; audioApplied = false
             engine.open(src, if (req.isLive) 0 else lastPositionMs)
             internal.update { it.copy(phase = Phase.STARTING) }
             // Reset the counter once playback has held for a while.

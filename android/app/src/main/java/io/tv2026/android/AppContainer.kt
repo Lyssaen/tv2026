@@ -44,6 +44,9 @@ class AppContainer(context: Context) {
     val catalog = CatalogRepository(database.catalogDao(), providerStore)
     /** "Ma liste": films and series put aside, first in Accueil. */
     val myList = io.tv2026.android.core.data.MyList(database.myListDao(), database.catalogDao())
+    val titleChoices = io.tv2026.android.core.data.TitleChoices(database.titleChoiceDao())
+    /** Direct: favourite channels and channels watched lately. */
+    val liveChannels = io.tv2026.android.core.data.LiveChannels(database.liveDao())
     val progress = RoomProgressStore(
         database.progressDao(),
         nextEpisode = { req ->
@@ -51,6 +54,16 @@ class AppContainer(context: Context) {
         },
         onStarted = myList::started,
     )
+    /** The player's resume points: replays kept per programme on this device, the rest as above. */
+    val playbackProgress = context.getSharedPreferences("replay_resume", Context.MODE_PRIVATE).let { prefs ->
+        io.tv2026.android.core.epg.ReplayAwareProgress(
+            progress,
+            get = { k -> prefs.getLong(k, -1).takeIf { it >= 0 } },
+            put = { k, v -> prefs.edit().putLong(k, v).apply() },
+            remove = { k -> prefs.edit().remove(k).apply() },
+            keys = { prefs.all.keys },
+        )
+    }
     val tmdbKey = TmdbKeyStore(context)
     /**
      * Debuggable builds only: a local fake TMDB for emulator tests (shared pref "dev" →
@@ -72,15 +85,53 @@ class AppContainer(context: Context) {
     /** Actors of a title and the titles of an actor (TMDB). */
     val cast = CastRepository(database.castDao(), database.catalogDao(), tmdbKey, tmdbClient)
     /** New episodes of the series being followed: checked after each update. */
-    val newEpisodes = io.tv2026.android.core.data.NewEpisodes(database.newEpisodesDao(), database.progressDao(), catalog::seriesInfo)
+    val newEpisodes = io.tv2026.android.core.data.NewEpisodes(
+        database.newEpisodesDao(), database.progressDao(), catalog::seriesInfo,
+        lastPlayed = { ids -> titleChoices.of(io.tv2026.android.core.db.CatalogKind.SERIES, ids)?.let { it.copyId to it.updatedAt } },
+    )
     init {
         // Unchanged series aren't asked again: only after an upgrade that reset them (see
         // MIGRATION_12_13) does this ask the provider, so new episodes are right at once.
-        appScope.launch { runCatching { newEpisodes.check() } }
+        appScope.launch {
+            // Once after the language rule changed (the copy watched last): what the old one
+            // stored is checked again, even with nothing new at the provider.
+            val meta = context.getSharedPreferences("new_episodes", Context.MODE_PRIVATE)
+            // 3: also moves a card the old rule left on another language's copy.
+            val recheck = meta.getInt("rule", 1) < 3
+            // Only once every series answered: offline at this start, it is due again at the next.
+            runCatching { newEpisodes.check(recheck) }.onSuccess { complete -> if (recheck && complete) meta.edit().putInt("rule", 3).apply() }
+        }
     }
+    /** Direct's programme guide (XMLTV), per provider. */
+    val guideReader = io.tv2026.android.core.epg.GuideReader(database.guideDao(), channels = { p, ids -> catalog.channelsForGuide(p, ids) })
+    /** Programme reminders; their alarms follow the table (local changes and synced ones). */
+    val reminders = io.tv2026.android.core.reminder.Reminders(
+        database.reminderDao(), io.tv2026.android.core.reminder.AndroidAlarms(context), now = { System.currentTimeMillis() / 1000 },
+        fired = io.tv2026.android.core.reminder.PrefsStringSet(context.getSharedPreferences("reminders", android.content.Context.MODE_PRIVATE), "fired"),
+    )
+    /** A reminder due while the app is on a TV screen: shown as a banner (see ReminderReceiver). */
+    val reminderAlert = kotlinx.coroutines.flow.MutableStateFlow<io.tv2026.android.core.reminder.ReminderEntity?>(null)
+    /** One of the app's screens is visible (kept by Tv2026App). */
+    @Volatile var onScreen = false
+    init {
+        appScope.launch { reminders.all.collect { runCatching { reminders.reconcile() } } }
+    }
+    val guide = io.tv2026.android.core.epg.GuideRefresher(
+        importer = io.tv2026.android.core.epg.GuideImporter(database.guideDao()),
+        prefs = context.getSharedPreferences("guide_meta", Context.MODE_PRIVATE),
+        providers = { catalog.providers.value.map { it.id } },
+        channels = catalog::guideChannels,
+        source = catalog::openGuide,
+        log = { Log.i("tv2026.guide", it) },
+        // A guide can weigh 100 MB or more: on Wi-Fi only, unless the user allowed mobile data.
+        allowed = { network.downloadsAllowed.value },
+        ifKept = catalog::writeIfKept,
+    )
     val updater = CatalogUpdater(
         catalog, context.getSharedPreferences("catalog_meta", Context.MODE_PRIVATE), appScope,
         afterUpdate = {
+            // Due ones only (over 20 h old): updates run twice a day, a guide can weigh 100 MB.
+            appScope.launch { runCatching { guide.refresh(force = false) } }
             cast.clearCaches()
             appScope.launch { runCatching { myList.refreshGroups() } }
             genres.start()
@@ -91,7 +142,7 @@ class AppContainer(context: Context) {
     /** The household's devices kept in step (Réglages › Appareils de la maison). */
     val sync = io.tv2026.android.core.sync.SyncManager(
         context, appScope, database, io.tv2026.android.core.sync.SyncPrefs(context),
-        catalog, providerStore, settings, tmdbKey, updater = { updater }, myList = { myList },
+        catalog, providerStore, settings, tmdbKey, updater = { updater }, myList = { myList }, titleChoices = { titleChoices },
         localNetwork = network.local,
     )
 

@@ -98,3 +98,52 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_genre_lookups_kind_tmdb_id` ON `genre_lookups` (`kind`, `tmdb_id`)")
     }
 }
+
+/** Direct: favourite channels (synced) and channels watched lately. */
+val MIGRATION_14_15 = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `live_favorites` (`stream_id` INTEGER NOT NULL, `position` INTEGER NOT NULL, `added_at` INTEGER NOT NULL, PRIMARY KEY(`stream_id`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `live_recent` (`stream_id` INTEGER NOT NULL, `watched_at` INTEGER NOT NULL, PRIMARY KEY(`stream_id`))")
+    }
+}
+
+/** Direct: the programme guide (XMLTV), and its staging table while one downloads. */
+val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        for (t in listOf("epg_programmes", "epg_staging")) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS `$t` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `provider` INTEGER NOT NULL, `channel` TEXT NOT NULL, `start` INTEGER NOT NULL, `stop` INTEGER NOT NULL, `title` TEXT NOT NULL, `description` TEXT)")
+        }
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_epg_programmes_provider_channel_start` ON `epg_programmes` (`provider`, `channel`, `start`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_epg_staging_provider` ON `epg_staging` (`provider`)")
+    }
+}
+
+/** v17: programme reminders (Direct → guide). */
+val MIGRATION_16_17 = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `reminders` (`stream_id` INTEGER NOT NULL, `start` INTEGER NOT NULL, `stop` INTEGER NOT NULL, `channel_name` TEXT NOT NULL, `title` TEXT NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`stream_id`, `start`))")
+    }
+}
+
+/** v18: title index of the guide (programme search), filled from the guide already there. */
+val MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `epg_fts` USING FTS4(`title` TEXT NOT NULL, tokenize=unicode61, content=`epg_programmes`)")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_epg_fts_BEFORE_UPDATE BEFORE UPDATE ON `epg_programmes` BEGIN DELETE FROM `epg_fts` WHERE `docid`=OLD.`rowid`; END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_epg_fts_BEFORE_DELETE BEFORE DELETE ON `epg_programmes` BEGIN DELETE FROM `epg_fts` WHERE `docid`=OLD.`rowid`; END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_epg_fts_AFTER_UPDATE AFTER UPDATE ON `epg_programmes` BEGIN INSERT INTO `epg_fts`(`docid`, `title`) VALUES (NEW.`rowid`, NEW.`title`); END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_epg_fts_AFTER_INSERT AFTER INSERT ON `epg_programmes` BEGIN INSERT INTO `epg_fts`(`docid`, `title`) VALUES (NEW.`rowid`, NEW.`title`); END")
+        db.execSQL("INSERT INTO `epg_fts`(`epg_fts`) VALUES('rebuild')")
+    }
+}
+
+/** v19: what each film / series was last watched with (version, subtitles, audio). */
+val MIGRATION_18_19 = object : Migration(18, 19) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `title_choices` (`kind` TEXT NOT NULL, `copy_id` INTEGER NOT NULL, `subtitle` TEXT, " +
+                "`audio` TEXT, `updated_at` INTEGER NOT NULL, `subtitle_at` INTEGER NOT NULL DEFAULT 0, " +
+                "`audio_at` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`kind`, `copy_id`))",
+        )
+    }
+}

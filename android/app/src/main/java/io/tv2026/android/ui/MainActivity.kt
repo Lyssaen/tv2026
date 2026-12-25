@@ -1,5 +1,8 @@
 package io.tv2026.android.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.verticalScroll
+import io.tv2026.android.ui.common.compactHeight
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.runtime.mutableIntStateOf
 import io.tv2026.android.ui.common.LocalPageFocus
@@ -83,7 +86,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         openRequest.value = intent?.getStringExtra(EXTRA_OPEN)
-        setContent { Tv2026Theme { AppRoot(openRequest) } }
+        setContent {
+            Tv2026Theme {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                    AppRoot(openRequest)
+                    io.tv2026.android.ui.live.ReminderBanner()
+                }
+            }
+        }
         checkCatalogUpdates()
     }
 
@@ -106,6 +116,10 @@ class MainActivity : ComponentActivity() {
                 kotlinx.coroutines.delay(UPDATE_FIRST_CHECK_MS)
                 while (true) {
                     c.updater.updateIfDue(c.settings.autoUpdateHours.value)
+                    // The guide, once a day: here rather than at process start, which alarms and
+                    // boot also cause (no import in a process nobody looks at).
+                    // App scope: the player covering this screen doesn't cancel an import.
+                    c.appScope.launch { runCatching { c.guide.refresh(force = false) } }
                     kotlinx.coroutines.delay(UPDATE_CHECK_EVERY_MS)
                 }
             }
@@ -349,6 +363,31 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                     BackHandler(enabled = onTab && pageHasFocus && currentTab != null) {
                         runCatching { tabFocus.getValue(currentTab!!).requestFocus() }
                     }
+                }
+            }
+        } else if (onTab && compactHeight()) {
+            // Phone in landscape: the tabs on the side, the height left to the page (a bottom
+            // bar took a fifth of it: two rows of the guide).
+            Scaffold { padding ->
+                Row(Modifier.fillMaxSize().padding(padding)) {
+                    // The Scaffold already keeps clear of the system bars (insets once, not twice);
+                    // six tabs don't fit every phone's height: the rail scrolls, centred when it fits.
+                    NavigationRail(windowInsets = androidx.compose.foundation.layout.WindowInsets(0)) {
+                        Column(
+                            Modifier.fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                        ) {
+                            Tab.entries.forEach { tab ->
+                                NavigationRailItem(
+                                    selected = isCurrent(tab),
+                                    onClick = { if (tab == currentTab) enterCurrent++ else goTo(tab) },
+                                    icon = { Icon(tab.icon, null) },
+                                    label = { Text(tab.label, maxLines = 1, softWrap = false) },
+                                )
+                            }
+                        }
+                    }
+                    host(Modifier.weight(1f).fillMaxHeight())
                 }
             }
         } else {

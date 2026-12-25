@@ -48,6 +48,9 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 body.player-active { background: transparent; }
+/* Tant que l'image n'est pas là (ouverture, reprise), la page restait visible sous le lecteur :
+ * son titre se mélangeait à celui de la vidéo. visibility garde le défilement et la mise en page. */
+body.player-active #appShell, body.player-active #detailOverlay { visibility: hidden; }
 .hidden { display: none !important; }
 button, input, select { font-family: inherit; color: inherit; }
 h1, h2, h3 { letter-spacing: -0.02em; }
@@ -74,6 +77,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
   display: flex; align-items: center; justify-content: center;
 }
 .brand-name { font-family: var(--display); font-size: 32px; font-weight: 700; }
+
+/* --- Titres longs --- */
+/* 1.2 = hauteur réelle de la police de titre : en dessous, les accents (É, Â) touchent les
+ * jambages (g, ç) de la ligne du dessus. Un nom de fichier sans espace doit pouvoir se couper. */
+.hero-title, .detail-title, .osd-title, .guide-title, .poster-title, .poster-fb-title { overflow-wrap: break-word; }
+.hero-title, .osd-title, .poster-title, .poster-fb-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 
 /* --- Boutons et champs génériques --- */
 .tv-input {
@@ -257,8 +268,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .home-rows { position: relative; }
 .hero-eyebrow { font-size: 24px; font-weight: 600; color: var(--butter); margin-bottom: 18px; }
 .hero-title {
-  margin: 0 0 22px; max-width: 980px; font-family: var(--display); font-size: 96px; line-height: 0.98;
-  font-weight: 800; letter-spacing: -0.03em; max-height: 196px; overflow: hidden;
+  margin: 0 0 22px; max-width: 980px; font-family: var(--display); font-size: 80px; line-height: 1.2;
+  font-weight: 800; letter-spacing: -0.03em; max-height: 192px;
 }
 .hero-meta { display: flex; align-items: center; flex-wrap: wrap; font-size: 24px; color: var(--text-2); margin-bottom: 20px; }
 .hero-meta > * { margin-right: 18px; }
@@ -330,7 +341,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .guide-card-head { display: flex; align-items: center; margin-bottom: 12px; }
 .guide-live-pill { font-size: 18px; font-weight: 800; padding: 4px 12px; border-radius: 8px; background: var(--pink); color: #22050e; margin-right: 14px; letter-spacing: 0.04em; }
 .guide-time { font-size: 22px; font-weight: 700; color: var(--muted); }
-.guide-title { font-family: var(--display); font-size: 32px; font-weight: 700; line-height: 1.15; margin-bottom: 8px; }
+.guide-title { font-family: var(--display); font-size: 32px; font-weight: 700; line-height: 1.2; margin-bottom: 8px; }
 .guide-desc { font-size: 22px; color: var(--text-2); line-height: 1.4; max-height: 62px; overflow: hidden; margin-bottom: 14px; }
 .guide-prog { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-bottom: 16px; }
 .guide-prog-fill { height: 100%; background: var(--pink); }
@@ -351,8 +362,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .poster-img-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .poster-fb {
   width: 100%; height: 100%; display: flex; align-items: flex-end; padding: 18px; text-align: left;
-  font-family: var(--display); font-size: 28px; font-weight: 700; line-height: 1.1; color: var(--text); background: #2a1d3d;
+  font-family: var(--display); font-size: 26px; font-weight: 700; line-height: 1.2; color: var(--text); background: #2a1d3d;
 }
+/* 6 lignes : le titre reste sous les badges, même sur les affiches réduites de l'accueil. */
+.poster-fb-title { width: 100%; -webkit-line-clamp: 6; max-height: 188px; }
 .tag-tl, .tag-tr { position: absolute; top: 12px; font-size: 20px; font-weight: 700; padding: 3px 10px; border-radius: 8px; background: var(--ink); }
 .tag-tl { left: 12px; color: var(--teal-light); }
 .tag-tr { right: 12px; color: var(--butter); }
@@ -360,7 +373,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .prog-track { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; background: rgba(16, 13, 24, 0.75); }
 .prog-fill { height: 100%; background: var(--coral); }
 .poster-meta { padding: 16px 2px 6px; }
-.poster-title { font-size: 22px; font-weight: 600; line-height: 1.25; max-height: 56px; overflow: hidden; }
+.poster-title { font-size: 22px; font-weight: 600; line-height: 1.25; max-height: 55px; }
 .poster-sub { font-size: 22px; color: var(--muted); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .poster-card:focus .poster-title { color: var(--coral-light); }
 .row-track .poster-card { width: 210px; }
@@ -403,7 +416,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .detail-crumb { font-size: 22px; color: var(--muted); display: flex; align-items: center; margin-bottom: 60px; }
 .detail-back { height: 48px; padding: 0 18px; margin-right: 16px; background: transparent; color: var(--text-2); font-family: inherit; cursor: pointer; }
 .detail-main { max-width: 1060px; }
-.detail-title { margin: 0 0 22px; font-family: var(--display); font-size: 92px; line-height: 0.98; font-weight: 800; letter-spacing: -0.03em; }
+.detail-title { margin: 0 0 22px; font-family: var(--display); font-size: 76px; line-height: 1.2; font-weight: 800; letter-spacing: -0.03em; }
 .detail-meta { display: flex; align-items: center; flex-wrap: wrap; font-size: 24px; color: var(--text-2); margin-bottom: 22px; }
 .detail-meta > * { margin: 0 18px 8px 0; }
 .detail-meta .score { color: var(--butter); font-weight: 700; }
@@ -490,9 +503,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 }
 .player-osd.osd-hidden { opacity: 0; pointer-events: none; }
 .osd-top { display: flex; justify-content: space-between; align-items: flex-start; }
-.osd-heading { max-width: 1300px; }
-.osd-title { font-family: var(--display); font-size: 52px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
-.osd-badge { font-size: 20px; font-weight: 700; padding: 6px 16px; border-radius: 999px; background: var(--teal-bg); color: var(--teal-light); white-space: nowrap; }
+.osd-heading { max-width: 1300px; min-width: 0; margin-right: 32px; }
+.osd-title { font-family: var(--display); font-size: 52px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; max-height: 125px; }
+.osd-badge { font-size: 20px; font-weight: 700; padding: 6px 16px; border-radius: 999px; background: var(--teal-bg); color: var(--teal-light); white-space: nowrap; flex-shrink: 0; }
 .osd-bottom { padding: 0; }
 .osd-progress-row { display: flex; align-items: center; font-size: 24px; font-weight: 600; margin-bottom: 26px; }
 .osd-bar-track { flex: 1; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.2); overflow: hidden; margin: 0 24px; }
