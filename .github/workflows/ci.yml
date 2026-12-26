@@ -26,6 +26,8 @@ jobs:
   checks:
     name: Lint, typecheck & tests
     runs-on: ubuntu-latest
+    # Six à sept minutes d'ordinaire.
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -64,12 +66,24 @@ jobs:
       - name: Build (electron-vite bundle)
         run: pnpm run build
 
-      # Le navigateur sans fenêtre de la version de Playwright du lockfile.
+      - name: Version de Playwright
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache du navigateur (Playwright)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # Le navigateur sans fenêtre de la version de Playwright du lockfile. Déjà dans le
+      # cache, il n'est pas retéléchargé ; ses paquets système sont vérifiés à chaque fois.
       - name: Install headless browser (Playwright)
         run: pnpm exec playwright install --with-deps --only-shell chromium
 
       - name: Tests de la page du téléphone (navigateur)
-        run: pnpm run test:phone
+        # Sans `test:phone`, qui reconstruirait la page que l'étape « Build » vient de faire.
+        run: node test/e2e/phone.mjs
 
       - name: Vérifier paquet TV Samsung Tizen (.wgt) & script déploiement
         run: |
