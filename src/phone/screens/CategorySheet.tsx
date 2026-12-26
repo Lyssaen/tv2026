@@ -12,7 +12,7 @@ import { ALL_CATEGORIES } from './Catalogue'
 const SEARCH_FROM = 9
 
 export function CategorySheet({ data }: { data?: unknown }): ReactElement {
-  const list = catalogues[(data as { kind: BrowseKind }).kind]
+  const list = catalogues[(data as { kind?: BrowseKind } | undefined)?.kind ?? 'movie']
   const noun = list.kind === 'live' ? 'chaîne' : 'titre'
   const { categories, filters } = useSyncExternalStore(list.subscribe, list.get, list.get)
   const { back } = useNav()

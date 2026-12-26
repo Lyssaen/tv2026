@@ -55,10 +55,19 @@ async function expectNoOverlap(page) {
 async function expectTouchTargets(page) {
   report(`${nameOf(page)} : boutons d’au moins 44 px`, await findSmallTargets(page))
 }
+/** En dessous de 16 px, iOS zoome sur la page quand on touche un champ. */
+async function expectNoZoom(page) {
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll('select, textarea, input:not([type=range], [type=checkbox])')]
+      .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16)
+      .map((el) => `${el.getAttribute('aria-label') ?? el.tagName} : ${getComputedStyle(el).fontSize}`)
+  )
+  report(`${nameOf(page)} : champs d’au moins 16 px`, small)
+}
 async function expectVisible(page, labels) {
   report(`${nameOf(page)} : ${labels.join(', ')} visibles`, await findHidden(page, labels))
 }
-/** Les trois contrôles valables partout, et une capture à regarder. */
+/** Les contrôles valables partout, et une capture à regarder. */
 async function expectSoundLayout(page, shot) {
   // Les animations d'ouverture et les images finies.
   await page.evaluate(() =>
@@ -73,6 +82,7 @@ async function expectSoundLayout(page, shot) {
   await expectNoOverflow(page)
   await expectNoOverlap(page)
   await expectTouchTargets(page)
+  await expectNoZoom(page)
   await capture(page, shot)
 }
 const capture = (page, shot) =>
@@ -3655,6 +3665,27 @@ scenario('écran d’accueil, déjà installée', { userAgent: IPHONE_UA }, asyn
   check('pas d’astuce', !(await hint(page).count()))
 })
 
+scenario('plein écran de la page, Android', { userAgent: ANDROID_UA }, async ({ page }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await openMenu(page)
+  await expectSoundLayout(page, 'menu-android')
+  await inSheet(page, /^Plein écran/).tap()
+  check(
+    'la page passe en plein écran',
+    await until(page, () => document.fullscreenElement === document.documentElement)
+  )
+  check('… et la feuille se ferme', await vanishes(sheet(page)))
+  await openMenu(page)
+  await inSheet(page, 'Quitter le plein écran').tap()
+  check('le menu en fait sortir', await until(page, () => !document.fullscreenElement))
+})
+
+scenario('plein écran de la page, iPhone', { userAgent: IPHONE_UA }, async ({ page }) => {
+  await page.getByRole('heading', { name: 'En direct' }).waitFor()
+  await openMenu(page)
+  check('pas proposé', !(await inSheet(page, /plein écran/i).count()))
+})
+
 /** Change ce que le PC répond : `edit` reçoit les données et les modifie. */
 async function edited(page, path, edit) {
   await page.unroute(path)
@@ -4002,6 +4033,7 @@ scenario(
     fixture.answer('/api/hls/start', { until: later().until })
     await zapp(page, 'launch', EPISODE, 'phone')
     await preparing(page).waitFor()
+    check('pas de plein écran sans vidéo', await button(page, 'Plein écran').isDisabled())
     await button(page, 'Fermer').click()
     check('la page revient', await appears(button(page, 'Menu')))
     check(

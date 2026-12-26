@@ -32,11 +32,12 @@ export function SortSelect({
   onChange: (value: string) => void
 }): ReactElement {
   return (
+    // 16 px : en dessous, iOS zoome sur la page.
     <select
       aria-label="Trier"
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="min-h-11 flex-none rounded-full border border-gray-700 bg-surface px-3 text-sm font-semibold"
+      className="min-h-11 flex-none rounded-full border border-gray-700 bg-surface px-3 text-base font-semibold"
     >
       {options.map((option) => (
         <option key={option.value} value={option.value}>

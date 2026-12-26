@@ -160,7 +160,12 @@ function Controls({
           />
         )}
         <div className="grid grid-cols-2 gap-2">
-          <Button tone="secondary" className="px-2!" disabled={idle} onClick={onFullscreen}>
+          <Button
+            tone="secondary"
+            className="px-2!"
+            disabled={idle || phase === 'preparing'}
+            onClick={onFullscreen}
+          >
             Plein écran
           </Button>
           <Button

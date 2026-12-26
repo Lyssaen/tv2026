@@ -14,7 +14,11 @@ import {
   type Target
 } from './target'
 
-const TOAST_MS = 2800
+const TOAST_MIN_MS = 2800
+const TOAST_MAX_MS = 10_000
+/** Le temps de lire : un refus de lecture tient sur trois lignes, « Ajouté aux favoris » sur une. */
+const toastMs = (text: string): number =>
+  Math.min(TOAST_MAX_MS, Math.max(TOAST_MIN_MS, text.length * 70))
 /** Tant que l'état n'a jamais été lu, on réessaie : d'abord vite, puis à ce rythme au plus. */
 const RETRY_FIRST_MS = 1000
 const RETRY_MAX_MS = 15_000
@@ -96,11 +100,13 @@ let pendingTimer: ReturnType<typeof setTimeout> | undefined
 
 export const phoneStore = {
   get: (): PhoneStoreState => state,
-  /** `toast` s'efface seul après 2,8 s ; `pending` à son échéance. */
+  /** `toast` s'efface seul, après le temps de le lire ; `pending` à son échéance. */
   set(patch: Partial<PhoneStoreState>): void {
     if ('toast' in patch) {
       clearTimeout(toastTimer)
-      if (patch.toast) toastTimer = setTimeout(() => phoneStore.set({ toast: null }), TOAST_MS)
+      if (patch.toast) {
+        toastTimer = setTimeout(() => phoneStore.set({ toast: null }), toastMs(patch.toast))
+      }
     }
     if ('pending' in patch) {
       clearTimeout(pendingTimer)

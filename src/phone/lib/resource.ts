@@ -15,6 +15,8 @@ export interface Resource<T = unknown> {
 
 const EMPTY: Resource = {}
 const cache = new Map<string, Resource>()
+/** Une page gardée des jours sur l'écran d'accueil ne garde pas tout ce qu'elle a montré. */
+const MAX_CACHED = 60
 const busy = new Set<string>()
 const listeners = new Set<() => void>()
 /** Les envois en cours, et les pages que chacun concerne. */
@@ -40,6 +42,13 @@ const pending = (key: string): Promise<unknown>[] =>
 
 export const peek = <T>(key: string): Resource<T> => (cache.get(key) ?? EMPTY) as Resource<T>
 
+/** La plus anciennement écrite sort la première : jamais la page affichée, relue à son arrivée. */
+function keep(key: string, value: Resource): void {
+  cache.delete(key)
+  cache.set(key, value)
+  if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!)
+}
+
 export async function refresh<T>(
   key: string,
   read: () => Promise<T>,
@@ -58,7 +67,7 @@ export async function refresh<T>(
     }
     if (signal.aborted) return
     if (at !== versions.get(key) || pending(key).length > 0) continue
-    cache.set(key, next)
+    keep(key, next)
     return notify()
   }
 }
@@ -68,7 +77,7 @@ export function patch<T>(key: string, change: (data: T) => T): void {
   const kept = peek<T>(key)
   if (kept.data === undefined) return
   touch(key)
-  cache.set(key, { ...kept, data: change(kept.data) })
+  keep(key, { ...kept, data: change(kept.data) })
   notify()
 }
 

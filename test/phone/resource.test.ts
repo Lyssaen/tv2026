@@ -49,6 +49,18 @@ describe('données des pages', () => {
     expect(R.peek('k').data).toBe(1)
   })
 
+  it('oublie les pages les plus anciennes, jamais la dernière lue', async () => {
+    const read = (key: string) => R.refresh(key, () => Promise.resolve(key), signal())
+    await read('accueil')
+    for (let i = 0; i < 59; i++) await read(`movie:${i}`)
+    await read('accueil')
+    await read('movie:59')
+    expect(R.peek('movie:0').data).toBeUndefined()
+    expect(R.peek('movie:1').data).toBe('movie:1')
+    expect(R.peek('accueil').data).toBe('accueil')
+    expect(R.peek('movie:59').data).toBe('movie:59')
+  })
+
   it('n’écrase pas un changement par une lecture partie avant lui', async () => {
     await R.refresh('k', () => Promise.resolve({ favorite: false }), signal())
     const replies = [later<Page>(), later<Page>()]

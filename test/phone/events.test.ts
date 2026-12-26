@@ -287,6 +287,16 @@ describe('état', () => {
     await elapse(800)
     expect(phoneStore.get().toast).toBeNull()
 
+    // Un refus de trois lignes laisse le temps de le lire ; aucun ne reste indéfiniment.
+    phoneStore.set({ toast: 'x'.repeat(120) })
+    await elapse(8_000)
+    expect(phoneStore.get().toast).not.toBeNull()
+    await elapse(500)
+    expect(phoneStore.get().toast).toBeNull()
+    phoneStore.set({ toast: 'x'.repeat(1000) })
+    await elapse(10_000)
+    expect(phoneStore.get().toast).toBeNull()
+
     phoneStore.set({ pending: { screen: 'pc', title: 'Film', until: Date.now() + 12_000 } })
     await elapse(11_999)
     expect(phoneStore.get().pending).not.toBeNull()
