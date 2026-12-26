@@ -1651,9 +1651,22 @@ export class RemoteServer {
       })
       return
     }
-    // Its address while it was being built. `?pair=` is kept: it may be the only proof of pairing.
+    // Its address while it was being built. `?pair=` may be the only proof of pairing: a valid one
+    // is kept, as the launch token derived here. Nothing of the requested address is echoed.
     if (method === 'GET' && path === '/zapp') {
-      res.writeHead(302, { Location: `/${url.search}`, 'Cache-Control': 'no-store' })
+      const pair = url.searchParams.get('pair')
+      let location = '/'
+      if (pair !== null) {
+        location = isValidLaunchToken(pair, token)
+          ? `/?pair=${encodeURIComponent(derivePwaLaunchToken(token))}`
+          : '/?pair=expired'
+      }
+      res.writeHead(302, {
+        Location: location,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY'
+      })
       res.end()
       return
     }

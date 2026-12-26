@@ -130,11 +130,18 @@ describe('page Zapp du téléphone', () => {
     const plain = await go('/zapp', { cookie })
     expect([plain.status, plain.headers.get('location')]).toEqual([302, '/'])
     expect(plain.headers.get('cache-control')).toBe('no-store')
+    expect(plain.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(plain.headers.get('x-frame-options')).toBe('DENY')
     const launch = await launchPath()
     const withToken = await go(launch.replace('/?', '/zapp?'))
     expect([withToken.status, withToken.headers.get('location')]).toEqual([302, launch])
     // Suivie, l'adresse gardée d'un essai ouvre la page.
     expect(await (await fetch(`${base}${launch.replace('/?', '/zapp?')}`)).text()).toBe(INDEX)
+    // Rien d'autre de l'adresse demandée ne passe dans la redirection.
+    for (const query of ['?pair=perime', '?pair=', '?pair=//ailleurs.example&x=1'])
+      expect((await go(`/zapp${query}`)).headers.get('location')).toBe('/?pair=expired')
+    expect((await go('/zapp?x=//ailleurs.example')).headers.get('location')).toBe('/')
+    expect(await (await fetch(`${base}/zapp?pair=perime`)).text()).toContain('Le QR code a changé')
     expect(log).not.toHaveBeenCalled()
   })
 
