@@ -79,6 +79,16 @@ export async function refreshLive(force: boolean, sourceId?: string): Promise<Re
 const EPG_TTL_MS = 60_000
 const epgCache = new Map<string, { at: number; entries: EpgEntry[] }>()
 
+/** The app stays open for days: beyond this many channels, the oldest answer goes. */
+const EPG_MAX_CACHED = 500
+const FULL_EPG_MAX_CACHED = 100
+
+function rememberEpg(cache: typeof epgCache, max: number, key: string, entries: EpgEntry[]): void {
+  cache.delete(key)
+  cache.set(key, { at: Date.now(), entries })
+  if (cache.size > max) cache.delete(cache.keys().next().value!)
+}
+
 /**
  * Now/next programmes for one channel. Cached in memory for 60s.
  */
@@ -101,7 +111,7 @@ export async function getShortEpg(
   const client = getXtreamClient(sid)
   try {
     const entries = await client.getShortEpg(streamId, limit)
-    epgCache.set(key, { at: Date.now(), entries })
+    rememberEpg(epgCache, EPG_MAX_CACHED, key, entries)
     return entries
   } finally {
     await client.close()
@@ -130,7 +140,7 @@ export async function getFullEpg(streamId: number, sourceId?: string): Promise<E
   const client = getXtreamClient(sid)
   try {
     const entries = await client.getFullEpg(streamId)
-    fullEpgCache.set(key, { at: Date.now(), entries })
+    rememberEpg(fullEpgCache, FULL_EPG_MAX_CACHED, key, entries)
     return entries
   } finally {
     await client.close()
