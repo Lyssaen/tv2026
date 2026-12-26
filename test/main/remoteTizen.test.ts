@@ -1257,6 +1257,7 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
       isAvailable: () => true,
       hasActiveRemoteSession: () => activeHls !== null && !activeHls.local,
       getActiveSession: () => activeHls,
+      isServingTv: () => activeHls?.client === 'tizen',
       start: async (input: HlsStartInput): Promise<HlsSessionInfo> => {
         activeHls = {
           sessionId: 'hls-test-1',
@@ -1478,6 +1479,7 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
       isAvailable: () => true,
       hasActiveRemoteSession: () => activeHls !== null && !activeHls.local,
       getActiveSession: () => activeHls,
+      isServingTv: () => activeHls?.client === 'tizen',
       start: async (input: HlsStartInput): Promise<HlsSessionInfo> => {
         activeHls = {
           sessionId: 'hls-fallback-1',
@@ -2415,6 +2417,7 @@ describe('Samsung TV priority over phone VLC/Safari proxy on 1-connection IPTV',
       isAvailable: () => true,
       hasActiveRemoteSession: () => Boolean(active && !active.local),
       getActiveSession: () => active,
+      isServingTv: () => active?.client === 'tizen',
       start: vi.fn(async (input: HlsStartInput) => {
         active = {
           sessionId: 'hls-test-1',

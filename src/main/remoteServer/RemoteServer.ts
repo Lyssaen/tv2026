@@ -3051,13 +3051,15 @@ export class RemoteServer {
       const client = isTvClient(body.client) ? 'tizen' : 'safari'
       const normSid = this.normalizeLockSourceId(deps, desc.sourceId)
 
-      if (client !== 'tizen' && this.hlsManager.getActiveSession()?.client === 'tizen') {
+      const refuseIfServingTv = (): void => {
+        if (client === 'tizen' || !this.hlsManager.isServingTv()) return
         deps.log(
           'warn',
           'Télécommande téléphone : lecture Safari refusée (conversion vidéo déjà utilisée par la TV Samsung)'
         )
         throw { status: 409, message: TIZEN_HLS_BUSY_MSG } satisfies HttpError
       }
+      refuseIfServingTv()
 
       let source: string
       let userAgent: string | undefined
@@ -3117,6 +3119,14 @@ export class RemoteServer {
           deps.log('warn', `Télécommande /api/hls/start : ${scrubSecrets((e as Error).message)}`)
           throw { status: 502, message: 'Flux indisponible auprès du fournisseur.' } satisfies HttpError
         }
+      }
+
+      // The TV may have asked while this phone was waiting for the connection.
+      try {
+        refuseIfServingTv()
+      } catch (e) {
+        onReleaseLock?.()
+        throw e
       }
 
       try {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { createReadStream, mkdtempSync, rmSync, statSync, writeFileSync } from 'fs'
+import { createReadStream, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
@@ -699,5 +699,134 @@ describe.skipIf(process.platform === 'win32')('arrêter une conversion', () => {
     expect(manager.getActiveSession()?.client).toBe('safari')
     expect((await post('/api/hls/start', { ...MOVIE, client: 'tizen' })).status).toBe(200)
     expect(manager.getActiveSession()?.client).toBe('tizen')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('priorité de la TV pendant la préparation', () => {
+  const FILE = { type: 'library', id: 10 }
+  const FILM = { type: 'movie', id: 43 }
+
+  /** Un PC dont `ffprobe` cherche jusqu'à `probed()`, et dont la connexion se fait attendre. */
+  async function setup(gate?: Promise<void>) {
+    const ffmpeg = fakeFfmpeg()
+    ffmpeg.ready()
+    const dir = makeTempDir()
+    const ffprobe = join(dir, 'ffprobe')
+    const probed = join(dir, 'probed')
+    writeFileSync(
+      ffprobe,
+      `#!/bin/sh\nwhile [ ! -e '${probed}' ]; do sleep 0.05; done\necho '{}'\n`,
+      { mode: 0o755 }
+    )
+    const manager = new HlsTranscodeManager({
+      resolveFfmpeg: () => ffmpeg.bin,
+      resolveFfprobe: () => ffprobe
+    })
+    const lock = new ConnectionLock()
+    const deps = makeDeps({
+      localFile: join(dir, 'film.mkv'),
+      upstreamUrl: () => 'http://127.0.0.1:9/film.mkv',
+      lock
+    })
+    const acquire = vi.fn(async () => {
+      await gate
+      return lock.acquire('playback')
+    })
+    deps.streamLock = { ...deps.streamLock!, acquire }
+    const { baseUrl, cookie } = await startPairedServer(deps, manager)
+    const start = async (body: object) => {
+      const res = await fetch(`${baseUrl}/api/hls/start`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+    }
+    return { manager, lock, acquire, start, probed: () => writeFileSync(probed, '') }
+  }
+
+  it.each([FILE, FILM])('refuse le téléphone avant même que la TV ait une session (%o)', async (asked) => {
+    const { manager, lock, start, probed } = await setup()
+    const tv = start({ ...FILE, client: 'tizen' })
+    await vi.waitFor(() => expect(manager.isServingTv()).toBe(true))
+    expect(manager.getActiveSession()).toBeNull()
+
+    const phone = await start(asked)
+    expect(phone.status).toBe(409)
+    expect(phone.body.error).toContain('conversion vidéo du PC')
+    probed()
+    expect((await tv).status).toBe(200)
+    expect(manager.getActiveSession()?.client).toBe('tizen')
+    expect(lock.current()).toBeNull()
+  })
+
+  it('refuse aussi le téléphone qui attendait la connexion quand la TV est arrivée', async () => {
+    let open!: () => void
+    const { manager, lock, acquire, start, probed } = await setup(
+      new Promise<void>((resolve) => (open = resolve))
+    )
+    const phone = start(FILM)
+    await vi.waitFor(() => expect(acquire).toHaveBeenCalled())
+    const tv = start({ ...FILE, client: 'tizen' })
+    await vi.waitFor(() => expect(manager.isServingTv()).toBe(true))
+    open()
+    expect((await phone).status).toBe(409)
+    // La TV lit un fichier du PC : la connexion prise pour le téléphone est rendue.
+    expect(lock.current()).toBeNull()
+    probed()
+    expect((await tv).status).toBe(200)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('préparation qui échoue avant la session', () => {
+  const tmp = process.env.TMPDIR
+  afterEach(() => {
+    if (tmp === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = tmp
+  })
+  const INPUT = {
+    source: 'http://127.0.0.1:9/film.mkv',
+    local: false,
+    live: false,
+    title: 'Film',
+    client: 'tizen' as const
+  }
+
+  it('sans dossier temporaire, la TV ne garde pas la place', async () => {
+    const manager = new HlsTranscodeManager({ resolveFfmpeg: () => '/absent/ffmpeg' })
+    const onReleaseLock = vi.fn()
+    process.env.TMPDIR = join(makeTempDir(), 'absent')
+    await expect(manager.start({ ...INPUT, onReleaseLock })).rejects.toThrow('ENOENT')
+    expect(manager.isServingTv()).toBe(false)
+    expect(manager.hasActiveRemoteSession()).toBe(false)
+    expect(onReleaseLock).toHaveBeenCalledTimes(1)
+  })
+
+  it('ffmpeg impossible à lancer : la place est rendue, le dossier effacé', async () => {
+    // Un nom que `spawn` refuse aussitôt, sans passer par son événement `error`.
+    const manager = new HlsTranscodeManager({ resolveFfmpeg: () => 'ffmpeg\0' })
+    const dir = makeTempDir()
+    process.env.TMPDIR = dir
+    const onReleaseLock = vi.fn()
+    await expect(manager.start({ ...INPUT, onReleaseLock })).rejects.toThrow()
+    expect(manager.isServingTv()).toBe(false)
+    expect(onReleaseLock).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(readdirSync(dir)).toEqual([]))
+  })
+
+  it('un échec dépassé ne prend pas la place de la suivante', async () => {
+    const ffmpeg = fakeFfmpeg()
+    const manager = new HlsTranscodeManager({ resolveFfmpeg: () => ffmpeg.bin })
+    const dir = makeTempDir()
+    process.env.TMPDIR = join(dir, 'absent')
+    const failed = manager.start({ ...INPUT, client: 'safari' })
+    process.env.TMPDIR = dir
+    const tv = manager.start(INPUT)
+    await expect(failed).rejects.toThrow()
+    expect(manager.isServingTv()).toBe(true)
+    expect(manager.hasActiveRemoteSession()).toBe(true)
+    ffmpeg.ready()
+    expect((await tv).client).toBe('tizen')
+    manager.stopAll()
   })
 })
