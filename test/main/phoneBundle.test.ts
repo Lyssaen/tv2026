@@ -5,13 +5,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { COOKIE_MAX_AGE_SECS } from '@main/remoteServer/auth'
 import { loadPhoneBundle, PHONE_CSP } from '@main/remoteServer/phoneBundle'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
+import { pairPhone } from './pairPhone'
 
 const INDEX = '<!doctype html><title>Zapp</title><div id="root"></div>'
 
 let dir: string
 let base: string
 let cookie: string
-let pairUrl: string
 let pin: string
 let srv: RemoteServer
 const log = vi.fn()
@@ -46,10 +46,8 @@ beforeAll(async () => {
   srv.attach(makeDeps(loadPhoneBundle(dir)))
   const st = await srv.configure({ enabled: true, port: 0 })
   base = st.baseUrl!
-  pairUrl = st.pairUrl!
   pin = st.pairingPin!
-  const paired = await fetch(pairUrl, { redirect: 'manual' })
-  cookie = paired.headers.get('set-cookie')!.split(';')[0]!
+  cookie = await pairPhone(st)
 })
 
 afterAll(async () => {
@@ -118,6 +116,9 @@ describe('page Zapp du téléphone', () => {
       expect(await icon.text()).toBe(INDEX)
       const qr = await fetch(`${baseUrl}/pair?t=${token}`, { redirect: 'manual' })
       expect([qr.status, qr.headers.get('location')]).toEqual([302, '/'])
+      // Même sans la page construite.
+      old.attach(makeDeps(null))
+      expect((await fetch(`${baseUrl}/pair?t=${token}`, { redirect: 'manual' })).status).toBe(302)
     } finally {
       await old.stop()
       rmSync(data, { recursive: true, force: true })
@@ -173,7 +174,7 @@ describe('page Zapp du téléphone', () => {
 
     // Un nouvel appareil voit la page d'appairage, et s'appaire ; la TV aussi.
     expect(await (await fetch(`${base}/`)).text()).toContain('id="pinForm"')
-    expect((await fetch(pairUrl, { redirect: 'manual' })).status).toBe(302)
+    expect(await pairPhone({ baseUrl: base, pairingPin: pin })).toBe(cookie)
     const tv = await fetch(`${base}/pair-pin`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

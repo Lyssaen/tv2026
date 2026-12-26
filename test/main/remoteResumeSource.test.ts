@@ -12,6 +12,7 @@ import {
 } from '@shared/index'
 import { deriveSessionValue } from '@main/remoteServer/auth'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
+import { pairPhone } from './pairPhone'
 
 const dir = mkdtempSync(join(tmpdir(), 'tv2026-resume-'))
 vi.mock('electron', () => ({ app: { getPath: () => dir } }))
@@ -163,8 +164,7 @@ async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   servers.push(srv)
   srv.attach(makeDeps(overrides))
   const st = await srv.configure({ enabled: true, port: 0 })
-  const paired = await fetch(st.pairUrl!, { redirect: 'manual' })
-  const Cookie = paired.headers.get('set-cookie')!.split(';')[0]!
+  const Cookie = await pairPhone(st)
   const token = new URL(st.pairUrl!).searchParams.get('t')!
   const tvPost = async (path: string, body: unknown): Promise<unknown> => {
     const r = await fetch(`${st.baseUrl}${path}`, {

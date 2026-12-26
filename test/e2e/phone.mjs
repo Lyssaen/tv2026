@@ -2519,7 +2519,7 @@ scenario('démarrage lent : aucun message', { allowErrors: /extension/ }, async 
   // Ou glisse dans la page un script que la page refuse.
   await page.evaluate(() => {
     const script = document.createElement('script')
-    script.src = 'http://extension.invalid/a.js'
+    script.src = 'https://extension.invalid/a.js'
     document.head.appendChild(script)
   })
   await page.waitForTimeout(1500)

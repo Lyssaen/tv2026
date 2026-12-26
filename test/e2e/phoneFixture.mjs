@@ -1274,7 +1274,7 @@ export async function startPhoneFixture({
   const server = createServer((req, res) => {
     handle(req, res).catch((e) => {
       console.error('phoneFixture :', e)
-      if (!res.headersSent) send(res, 500, 'text/plain', String(e))
+      if (!res.headersSent) send(res, 500, 'text/plain', 'Erreur interne.')
     })
   })
   let port = 0

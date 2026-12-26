@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EpgEntry, PlayerStatus, RecoItem } from '@shared/index'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
+import { pairPhone } from './pairPhone'
 
 const IDLE_PLAYER: PlayerStatus = {
   state: 'idle',
@@ -84,8 +85,7 @@ async function start(overrides?: Partial<RemoteServerDeps>): Promise<{
   servers.push(srv)
   srv.attach(makeDeps(overrides))
   const st = await srv.configure({ enabled: true, port: 0 })
-  const paired = await fetch(st.pairUrl!, { redirect: 'manual' })
-  const Cookie = paired.headers.get('set-cookie')!.split(';')[0]!
+  const Cookie = await pairPhone(st)
   return {
     get: async (path) => {
       const r = await fetch(`${st.baseUrl}${path}`, { headers: { Cookie } })

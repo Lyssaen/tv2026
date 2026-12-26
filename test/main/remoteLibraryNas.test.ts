@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LibraryItem, PlayerStatus, SeriesInfo } from '@shared/index'
 import type { LibraryResponse } from '@shared/types/phoneApi'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
+import { pairPhone } from './pairPhone'
 
 // La CI n'installe pas le binaire d'Electron : l'importer pour de vrai y échoue.
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', getAppPath: () => '/app' } }))
@@ -124,8 +125,7 @@ async function library(
   servers.push(srv)
   srv.attach(makeDeps(overrides))
   const st = await srv.configure({ enabled: true, port: 0 })
-  const paired = await fetch(st.pairUrl!, { redirect: 'manual' })
-  const Cookie = paired.headers.get('set-cookie')!.split(';')[0]!
+  const Cookie = await pairPhone(st)
   const r = await fetch(`${st.baseUrl}/api/library`, { headers: { Cookie } })
   expect(r.status).toBe(200)
   const text = await r.text()

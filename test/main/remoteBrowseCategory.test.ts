@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrowseResponse } from '@shared/types/phoneApi'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
+import { pairPhone } from './pairPhone'
 
 const servers: RemoteServer[] = []
 afterEach(async () => {
@@ -50,8 +51,7 @@ async function browse(query: string): Promise<BrowseResponse> {
   servers.push(srv)
   srv.attach(deps)
   const st = await srv.configure({ enabled: true, port: 0 })
-  const paired = await fetch(st.pairUrl!, { redirect: 'manual' })
-  const Cookie = paired.headers.get('set-cookie')!.split(';')[0]!
+  const Cookie = await pairPhone(st)
   const r = await fetch(`${st.baseUrl}/api/browse?kind=movie&${query}`, { headers: { Cookie } })
   expect(r.status).toBe(200)
   return (await r.json()) as BrowseResponse
