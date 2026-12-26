@@ -19,6 +19,7 @@ vi.mock('electron', () => ({ app: { getPath: () => dir } }))
 const { initDatabase, closeDatabase, getDb } = await import('@main/store/db')
 const downloadsRepo = await import('@main/store/downloadsRepo')
 const libraryRepo = await import('@main/store/libraryRepo')
+const connectionsStore = await import('@main/secrets/connectionsStore')
 const progressRepo = await import('@main/store/progressRepo')
 const { createProgressSink } = await import('@main/player/progressTracker')
 const { handlers } = await import('@main/ipc/handlers')
@@ -498,6 +499,25 @@ describe('fichier de la Bibliothèque : la progression suit sa source', () => {
     await handlers[InvokeChannels.PLAYER_PLAY]({ kind: 'local', libraryId })
     expect(play.mock.calls[0]![0]).toMatchObject({ sourceId: 'b', filePath: join(dir, 'b.mkv') })
     play.mockRestore()
+  })
+
+  it('le bureau ne range pas sous la principale un fichier de source inconnue', async () => {
+    const master = vi.spyOn(connectionsStore, 'getMasterConnectionId').mockReturnValue('a')
+    const play = vi.spyOn(playerController, 'play').mockResolvedValue(IDLE_PLAYER)
+    const file = libraryRepo.getLibraryItem(addFile('scan.mkv', 901))!
+    await handlers[InvokeChannels.PLAYER_PLAY]({ kind: 'local', libraryId: file.id, streamId: 901 })
+    const played = play.mock.calls[0]![0]
+    play.mockRestore()
+    master.mockRestore()
+    createProgressSink(vi.fn()).position({ ...played, mediaKind: 'series' }, 700, 1500, {
+      ended: false,
+      final: true
+    })
+    // Relu comme le fait l'app : sans source.
+    expect(
+      fileProgress((s) => progressRepo.getProgress('series', 901, s), file.sourceId, file)
+        ?.positionSecs
+    ).toBe(700)
   })
 
   it('le bureau enregistre et reprend sous la source du fichier', () => {
